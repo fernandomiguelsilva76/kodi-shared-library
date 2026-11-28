@@ -60,7 +60,7 @@ jobs:
         with:
           path: dist/site
 
-      - name: GitHub release
+      - name: GitHub release (tag pushed by hand)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
@@ -68,6 +68,26 @@ jobs:
             dist/KodiSharedLibrary-Setup-*.exe
             dist/site/repository.kodisharedlibrary-*.zip
             dist/site/repo/service.sharedlibrary/service.sharedlibrary-*.zip
+
+      # Every new add-on version on main gets its own release (tag vX.Y.Z), with the release notes
+      # taken from the add-on's <news>. Tags created with GITHUB_TOKEN do not start another run.
+      - name: GitHub release (new add-on version on main)
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $tag = "v$env:VERSION"
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) { "Release $tag already exists"; exit 0 }
+          $news = ([xml](Get-Content addon/service.sharedlibrary/addon.xml)).addon.extension |
+            Where-Object { $_.point -eq 'xbmc.addon.metadata' } | ForEach-Object { $_.news }
+          $notes = ($news -split "`n" | Select-Object -First 1)
+          $files = @(Get-ChildItem dist/KodiSharedLibrary-Setup-*.exe, dist/site/repository.kodisharedlibrary-*.zip,
+                     dist/site/repo/service.sharedlibrary/service.sharedlibrary-*.zip | ForEach-Object FullName)
+          gh release create $tag @files --title $tag --notes "$notes" --target $env:GITHUB_SHA
+          exit $LASTEXITCODE
 
   pages:
     # GitHub Pages only accepts deployments from the default branch.
