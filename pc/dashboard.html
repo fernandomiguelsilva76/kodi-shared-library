@@ -414,6 +414,8 @@ function render() {
   const tl = {scan: 'Library update', clean: 'Library clean'};
   $('#tasks').innerHTML = d.tasks.map(t => `<dt>${tl[t.task] || esc(t.task)}</dt><dd>${+t.running
       ? `<span class="status warn">Running now</span> <span class="muted">on ${esc(t.last_by)}</span>`
+      : +t.interrupted
+      ? `<span class="status warn">Interrupted</span> <span class="muted">on ${esc(t.last_by)} (TV off). The next TV that is on takes over.</span>`
       : (t.mins === null || t.mins === '' ? '<span class="muted">Not run yet</span>' : `${esc(ago(t.mins))} <span class="muted">on ${esc(t.last_by)}</span>`)}</dd>`).join('');
   $('#sources').innerHTML = d.sources.map(s => `<dt class="strong" style="color:var(--ink)">${esc(s.name)}</dt><dd class="muted" style="word-break:break-all">${esc(s.path)}</dd>`).join('')
     || '<dt class="muted">None yet</dt><dd></dd>';

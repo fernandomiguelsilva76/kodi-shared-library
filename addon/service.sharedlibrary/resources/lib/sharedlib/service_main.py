@@ -78,6 +78,20 @@ class Service(xbmc.Monitor):
                 kodi.log('Service error: %r' % e, xbmc.LOGERROR)
             if self.waitForAbort(TICK_SECONDS):
                 break
+        self.release_task('interrupted: Kodi was closed')
+
+    def release_task(self, why):
+        """Kodi is closing: hand back the task so another TV can take over at once."""
+        if not self.running:
+            return
+        cfg = actions.current_cfg()
+        try:
+            with server.connect(cfg, timeout=3) as conn:
+                server.finish(conn, self.running, kodi.state()['device_id'], why)
+            kodi.log('Released the %s task (%s)' % (self.running, why))
+        except Exception as e:
+            kodi.log('Could not release the %s task: %s' % (self.running, e), xbmc.LOGWARNING)
+        self.running = None
 
     def tick(self):
         cfg = actions.current_cfg()

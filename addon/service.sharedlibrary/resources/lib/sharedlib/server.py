@@ -171,7 +171,7 @@ def ensure_guard(conn, db_name):
     tables = {list(r.values())[0] for r in conn.query('SHOW TABLES FROM %s' % db_q)}
     existing = {r['TRIGGER_NAME']: r['ACTION_STATEMENT'] for r in conn.query(
         "SELECT TRIGGER_NAME, ACTION_STATEMENT FROM information_schema.TRIGGERS "
-        "WHERE TRIGGER_SCHEMA = %s AND TRIGGER_NAME LIKE 'ksl\_%%'", (db_name,))}
+        "WHERE TRIGGER_SCHEMA = %s AND TRIGGER_NAME LIKE 'ksl\\_%%'", (db_name,))}
 
     wanted = {}   # name -> (timing/event, table, body, version marker)
     for tbl, (pk, info) in GUARDED_TABLES.items():
@@ -303,13 +303,21 @@ def tasks_available(conn):
     return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'tasks'", ()))
 
 
+# A lease is free when it expired, or when the TV holding it stopped checking in (switched off mid-task):
+# then another TV takes over at once instead of waiting for the lease to run out.
+OWNER_OFFLINE_MINUTES = 12
+LEASE_FREE = ("(lease_until IS NULL OR lease_until < NOW() OR lease_owner IN "
+              "(SELECT c.device_id FROM kodi_shared.clients c WHERE c.last_seen < NOW() - INTERVAL %d MINUTE))"
+              % OWNER_OFFLINE_MINUTES)
+
+
 def try_acquire(conn, task, owner, by, min_age_minutes, lease_minutes=TASK_LEASE_MINUTES):
     """True when this TV now owns the task: nobody holds a live lease and the last run finished
     more than min_age_minutes ago."""
     conn.query(
         "UPDATE kodi_shared.tasks SET lease_owner = %s, lease_until = NOW() + INTERVAL %s MINUTE, "
         "last_started = NOW(), last_by = %s "
-        "WHERE task = %s AND (lease_until IS NULL OR lease_until < NOW()) "
+        "WHERE task = %s AND " + LEASE_FREE + " "
         "AND (last_finished IS NULL OR last_finished < NOW() - INTERVAL %s MINUTE)",
         (owner, int(lease_minutes), by, task, int(min_age_minutes)))
     return conn.affected_rows == 1
@@ -329,12 +337,12 @@ def finish(conn, task, owner, result):
 def record_external(conn, task, by, result):
     """A scan/clean started by someone else (by hand, Radarr/Sonarr, another add-on) also counts."""
     conn.query("UPDATE kodi_shared.tasks SET last_started = IFNULL(last_started, NOW()), last_finished = NOW(), "
-               "last_by = %s, last_result = %s WHERE task = %s AND (lease_until IS NULL OR lease_until < NOW())",
+               "last_by = %s, last_result = %s WHERE task = %s AND " + LEASE_FREE,
                (by, result[:255], task))
 
 
 def lease_active(conn, task):
-    v = conn.scalar("SELECT COUNT(*) FROM kodi_shared.tasks WHERE task = %s AND lease_until > NOW()", (task,))
+    v = conn.scalar("SELECT COUNT(*) FROM kodi_shared.tasks WHERE task = %s AND NOT " + LEASE_FREE, (task,))
     return bool(v and int(v))
 
 
@@ -369,8 +377,14 @@ def blocked_count(conn, days=30):
 
 
 def task_status_ago(conn):
-    return conn.query("SELECT task, last_by, last_result, (lease_until > NOW()) AS running, "
-                      "TIMESTAMPDIFF(MINUTE, last_finished, NOW()) AS mins_ago FROM kodi_shared.tasks ORDER BY task DESC")
+    """running = 1 while the owning TV is on and working; interrupted = 1 when it was switched off mid-task."""
+    return conn.query(
+        "SELECT t.task, t.last_by, t.last_result, "
+        "IF(t.lease_until > NOW() AND IFNULL(c.last_seen > NOW() - INTERVAL %d MINUTE, 0), 1, 0) AS running, "
+        "IF(t.lease_until > NOW() AND NOT IFNULL(c.last_seen > NOW() - INTERVAL %d MINUTE, 0), 1, 0) AS interrupted, "
+        "TIMESTAMPDIFF(MINUTE, t.last_finished, NOW()) AS mins_ago FROM kodi_shared.tasks t "
+        "LEFT JOIN kodi_shared.clients c ON c.device_id = t.lease_owner ORDER BY t.task DESC"
+        % (OWNER_OFFLINE_MINUTES, OWNER_OFFLINE_MINUTES))
 
 
 def ago(minutes):

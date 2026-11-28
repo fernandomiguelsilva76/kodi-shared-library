@@ -683,6 +683,9 @@ def _updates_info(conn):
         for t in server.task_status_ago(conn):
             if t['running'] == '1':
                 last[t['task']] = _c(ORANGE, 'running now on %s' % t['last_by'])
+            elif t.get('interrupted') == '1':
+                last[t['task']] = _c(ORANGE, 'interrupted on %s (TV off); the next TV that is on takes over'
+                                     % t['last_by'])
             elif t['mins_ago'] is not None:
                 last[t['task']] = 'last %s on %s' % (server.ago(t['mins_ago']), t['last_by'])
             else:

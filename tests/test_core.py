@@ -345,7 +345,8 @@ class LogicTests(unittest.TestCase):
         sql = c.sql[-1]
         # Lease and "is it due" must be decided in the same UPDATE, or two TVs could both start.
         self.assertTrue(sql.startswith('UPDATE kodi_shared.tasks SET lease_owner'))
-        self.assertIn("WHERE task = 'scan' AND (lease_until IS NULL OR lease_until < NOW())", sql)
+        self.assertIn("WHERE task = 'scan' AND (lease_until IS NULL OR lease_until < NOW() OR lease_owner IN "
+                      "(SELECT c.device_id FROM kodi_shared.clients c WHERE c.last_seen < NOW() - INTERVAL 12 MINUTE))", sql)
         self.assertIn('last_finished < NOW() - INTERVAL 360 MINUTE', sql)
         c.affected_rows = 0                     # another TV got it first / not due yet
         self.assertFalse(server.try_acquire(c, 'scan', 'dev2', 'Bedroom', 360))
@@ -353,6 +354,9 @@ class LogicTests(unittest.TestCase):
         self.assertIn("lease_owner = 'dev1'", c.sql[-1])  # only the owner can finish
         server.record_external(c, 'clean', 'Bedroom', 'by hand')
         self.assertIn('lease_until IS NULL OR lease_until < NOW()', c.sql[-1])  # never overrides a live lease
+        server.task_status_ago(c)
+        self.assertIn('AS interrupted', c.sql[-1])
+        self.assertIn('LEFT JOIN kodi_shared.clients c ON c.device_id = t.lease_owner', c.sql[-1])
 
     def test_backup_settings_are_validated(self):
         c = FakeConn()

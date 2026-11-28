@@ -91,8 +91,11 @@ function Get-Overview {
         clients  = Rows ("SELECT name, IFNULL(ip, ''), kodi_version, IFNULL(db_name, ''), addon_version, " +
                          "DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i'), TIMESTAMPDIFF(MINUTE, last_seen, NOW()) " +
                          "FROM kodi_shared.clients ORDER BY name") @('name', 'ip', 'kodi_version', 'db_name', 'addon_version', 'last_seen', 'mins')
-        tasks    = Rows ("SELECT task, IFNULL(last_by, ''), IFNULL(last_result, ''), IF(lease_until > NOW(), 1, 0), " +
-                         "TIMESTAMPDIFF(MINUTE, last_finished, NOW()) FROM kodi_shared.tasks ORDER BY task DESC") @('task', 'last_by', 'last_result', 'running', 'mins')
+        tasks    = Rows ("SELECT t.task, IFNULL(t.last_by, ''), IFNULL(t.last_result, ''), " +
+                         "IF(t.lease_until > NOW() AND IFNULL(c.last_seen > NOW() - INTERVAL 12 MINUTE, 0), 1, 0), " +
+                         "IF(t.lease_until > NOW() AND NOT IFNULL(c.last_seen > NOW() - INTERVAL 12 MINUTE, 0), 1, 0), " +
+                         "TIMESTAMPDIFF(MINUTE, t.last_finished, NOW()) FROM kodi_shared.tasks t " +
+                         "LEFT JOIN kodi_shared.clients c ON c.device_id = t.lease_owner ORDER BY t.task DESC") @('task', 'last_by', 'last_result', 'running', 'interrupted', 'mins')
         sources  = Rows "SELECT path, name FROM kodi_shared.sources ORDER BY name" @('path', 'name')
         guard    = [ordered]@{
             limits  = Rows "SELECT tbl, max_deletes, window_min FROM kodi_shared.guard_config ORDER BY tbl" @('tbl', 'max', 'window')
@@ -181,7 +184,7 @@ function Get-DemoOverview {
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
-        tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI SALA'; last_result = 'ok'; running = '0'; mins = '12' },
+        tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
                     [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })
         sources = @([pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/MOVIES/'; name = 'MOVIES' },
                     [pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/SERIES/'; name = 'SERIES' })
