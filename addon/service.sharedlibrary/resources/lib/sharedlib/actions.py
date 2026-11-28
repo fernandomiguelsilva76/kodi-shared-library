@@ -1,0 +1,340 @@
+# -*- coding: utf-8 -*-
+"""Menu shown when the add-on is opened (Add-ons > Program add-ons > Shared Video Library),
+plus the switches between the shared and the local library used by the service."""
+import xbmcgui
+
+from . import discovery, kodi, library, server, xmlfiles
+from .mysql import MySQLError
+
+ADV_XML = 'special://profile/advancedsettings.xml'
+SOURCES_XML = 'special://profile/sources.xml'
+
+
+def adv_path():
+    return kodi.translate(ADV_XML)
+
+
+def sources_path():
+    return kodi.translate(SOURCES_XML)
+
+
+def current_cfg():
+    """Shared DB settings currently in advancedsettings.xml, or None."""
+    try:
+        vdb = xmlfiles.read_videodatabase(adv_path())
+    except xmlfiles.XmlFileError:
+        return None
+    if not vdb:
+        return None
+    return {'host': vdb.get('host'), 'port': int(vdb.get('port') or 3306),
+            'user': vdb.get('user'), 'password': vdb.get('pass', '')}
+
+
+# -- switching between shared and local library ---------------------------------
+def save_watched_for(direction):
+    """Saves the watched state of the library in use, to merge into the one we switch to."""
+    try:
+        watched = library.export_watched()
+    except kodi.RpcError as e:
+        kodi.log('Could not export watched state: %s' % e)
+        watched = []
+    data = {'created': kodi.timestamp(), 'direction': direction, 'watched': watched, 'seeds': []}
+    kodi.save_json('pending.json', data)
+    kodi.save_json('watched-backup-%s.json' % kodi.timestamp(), data)
+    return data
+
+
+def go_offline(cfg):
+    """Server unreachable: use this TV's local library for now; remember how to come back."""
+    xmlfiles.remove_videodatabase(adv_path())
+    kodi.update_state(offline=True, offline_cfg=cfg)
+
+
+def go_online():
+    """Server is back: merge what was watched offline and switch back to the shared library."""
+    st = kodi.state()
+    cfg = st.get('offline_cfg')
+    if not cfg:
+        return False
+    ok_, msg = server.test_connection(cfg)
+    if not ok_:
+        kodi.ok('The server is still unreachable.\n%s' % msg)
+        return False
+    save_watched_for('to_shared')
+    xmlfiles.apply_videodatabase(adv_path(), cfg['host'], cfg['port'], cfg['user'], cfg['password'])
+    kodi.update_state(offline=False, offline_cfg=None, pending_first_run=True)
+    return True
+
+
+# -- setup wizard -------------------------------------------------------------
+def _manual_config():
+    d = xbmcgui.Dialog()
+    host = d.input('IP address of the PC running MariaDB')
+    if not host:
+        return None
+    port = d.input('Port', '3306', type=xbmcgui.INPUT_NUMERIC) or '3306'
+    user = d.input('User', 'kodi') or 'kodi'
+    pw = d.input('Password (in C:\\ProgramData\\KodiSharedLibrary\\secrets.json on the PC)',
+                 option=xbmcgui.ALPHANUM_HIDE_INPUT)
+    if not pw:
+        return None
+    return {'hosts': [host], 'port': int(port), 'user': user, 'password': pw}
+
+
+def setup():
+    version, major = kodi.kodi_version()
+    if major and major < 19:
+        kodi.ok('This add-on needs Kodi 19 or newer.')
+        return
+
+    existing = current_cfg()
+    if existing and not kodi.yesno('This TV already uses the shared library (server %s).\n'
+                                   'Set it up again?' % existing['host']):
+        return
+
+    # 1. Find the server configuration.
+    progress = xbmcgui.DialogProgress()
+    progress.create(kodi.ADDON_NAME, 'Looking for the configuration in the NFS share...')
+    try:
+        found, marker = discovery.find_config()
+    finally:
+        progress.close()
+    if not found:
+        if not kodi.yesno('kodi-shared-library.json was not found in this TV\'s video sources.\n'
+                          'Run the setup on the PC (or add the NFS movies source first).\n'
+                          'Enter the server details by hand?'):
+            return
+        found, marker = _manual_config(), None
+        if not found:
+            return
+
+    # 2. Test the connection (nothing changes on this TV until this works).
+    cfg, last_err = None, ''
+    for host in found['hosts']:
+        candidate = {'host': host, 'port': int(found.get('port') or 3306),
+                     'user': found.get('user') or 'kodi', 'password': found['password']}
+        ok_, msg = server.test_connection(candidate)
+        if ok_:
+            cfg = candidate
+            break
+        last_err = msg
+    if not cfg:
+        kodi.ok('Could not connect to the server. Nothing was changed.\n%s' % last_err)
+        return
+
+    device_id = kodi.state()['device_id']
+    name = kodi.device_name()
+    sources_changed = False
+    try:
+        with server.connect(cfg) as conn:
+            # 3. Kodi versions must match (each major version uses its own database).
+            others = server.other_clients(conn, device_id)
+            blocking, info = server.version_problems(version, major, others)
+            if blocking and not kodi.yesno(
+                    'WARNING - different Kodi versions:\n%s\n\nWith different versions the TVs end up with '
+                    'separate libraries. Continue anyway?' % '\n'.join(blocking), yes='Continue', no='Cancel'):
+                return
+
+            # 4. Sources must be identical on every TV: a library clean on one TV removes the
+            #    content of any source the other TVs have and it doesn't.
+            mine = xmlfiles.read_video_sources(sources_path())
+            canonical = server.canonical_sources(conn)
+            if not canonical:
+                if not mine:
+                    kodi.ok('This TV has no video sources. Add the NFS movies source first.')
+                    return
+                server.publish_sources(conn, mine, name)
+                canonical = server.canonical_sources(conn)
+            missing, extra = server.compare_sources(mine, canonical)
+            if extra:
+                lines = '\n'.join('- %s' % s['path'] for s in extra)
+                if not kodi.yesno('This TV has sources the other TVs don\'t:\n%s\n\nAll TVs must have the same '
+                                  'sources. Add these to the shared list (the other TVs add them by themselves)?'
+                                  % lines, yes='Add', no='Cancel'):
+                    kodi.ok('Setup cancelled. Nothing was changed.')
+                    return
+                server.publish_sources(conn, extra, name)
+            if missing:
+                lines = '\n'.join('- %s' % s['path'] for s in missing)
+                if not kodi.yesno('The other TVs have sources this TV doesn\'t:\n%s\n\nAll TVs must have the same '
+                                  'sources so a library clean never removes anything by mistake. Add them here?'
+                                  % lines, yes='Add', no='Cancel'):
+                    kodi.ok('Setup cancelled. Nothing was changed.')
+                    return
+                xmlfiles.add_video_sources(sources_path(), missing)
+                sources_changed = True
+
+            # 5. Save what this TV knows today (watched state, 'Set content' settings) before switching.
+            if not existing:
+                progress.create(kodi.ADDON_NAME, 'Saving this TV\'s watched state...')
+                try:
+                    pending = save_watched_for('to_shared')
+                    pending['seeds'] = library.local_path_seeds(major)
+                    kodi.save_json('pending.json', pending)
+                finally:
+                    progress.close()
+
+            # 6. Point Kodi at the shared database.
+            xmlfiles.apply_videodatabase(adv_path(), cfg['host'], cfg['port'], cfg['user'], cfg['password'])
+            server.heartbeat(conn, device_id, name, kodi.local_ip(), version, major, None, kodi.ADDON_VERSION)
+    except xmlfiles.XmlFileError as e:
+        kodi.ok(str(e))
+        return
+    except MySQLError as e:
+        kodi.ok('Server error: %s\nNothing was changed on this TV.' % e.msg)
+        return
+
+    kodi.update_state(configured=True, marker_path=marker, pending_first_run=True, last_block_id=-1,
+                      offline=False, offline_cfg=None)
+    msg = 'Setup complete.'
+    if info:
+        msg += '\n' + '\n'.join(info)
+    if sources_changed:
+        msg += '\nMissing sources were added to this TV.'
+    kodi.ask_restart(msg)
+
+
+# -- other menu entries ---------------------------------------------------------
+def _with_conn(fn):
+    cfg = current_cfg()
+    if not cfg:
+        kodi.ok('This TV does not use the shared library yet. Choose "Set up this TV".')
+        return None
+    try:
+        with server.connect(cfg) as conn:
+            return fn(conn)
+    except MySQLError as e:
+        kodi.ok('Server error: %s' % e.msg)
+    except OSError as e:
+        kodi.ok('Cannot reach the server %s: %s' % (cfg['host'], e))
+    return None
+
+
+def status():
+    cfg = current_cfg()
+    st = kodi.state()
+    version, major = kodi.kodi_version()
+    lines = ['[B]This TV[/B]: %s - Kodi %s' % (kodi.device_name(), version)]
+    if not cfg:
+        if st.get('offline'):
+            lines.append('[COLOR orange]Offline mode: using the local library until the server is back.[/COLOR]')
+        else:
+            lines.append('Shared library: [COLOR red]not set up[/COLOR]')
+        xbmcgui.Dialog().textviewer(kodi.ADDON_NAME, '\n'.join(lines))
+        return
+    lines.append('Server: %s:%s' % (cfg['host'], cfg['port']))
+    reach = discovery.marker_reachable(st.get('marker_path'))
+    if reach is not None:
+        lines.append('NFS share: %s' % ('[COLOR green]reachable[/COLOR]' if reach else '[COLOR red]UNREACHABLE[/COLOR]'))
+
+    def body(conn):
+        db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
+        lines.append('Database: %s (MariaDB %s)' % (db or 'not created yet', conn.server_version))
+        if db:
+            guarded = server.ensure_guard(conn, db)
+            lines.append('Mass-delete guard: [COLOR green]active[/COLOR] on %s' % ', '.join(guarded))
+        limits, ov = server.guard_status(conn)
+        lines.append('Limits: ' + ', '.join('%s %s per %s min' % (c['tbl'], c['max_deletes'], c['window_min'])
+                                           for c in limits))
+        if ov.get('active') == '1':
+            lines.append('[COLOR orange]Temporary permission active until %s (%s)[/COLOR]'
+                         % (ov['allow_until'], ov['set_by']))
+        lines.append('')
+        lines.append('[B]Other TVs[/B]')
+        others = server.other_clients(conn, st['device_id'])
+        for o in others:
+            lines.append('- %s: Kodi %s, %s, last seen %s' % (o['name'], o['kodi_version'], o['db_name'], o['last_seen']))
+        if not others:
+            lines.append('- none registered')
+        blocking, info = server.version_problems(version, major, others)
+        lines.extend('[COLOR red]%s[/COLOR]' % m for m in blocking)
+        lines.extend('[COLOR orange]%s[/COLOR]' % m for m in info)
+        missing, extra = server.compare_sources(xmlfiles.read_video_sources(sources_path()),
+                                                server.canonical_sources(conn))
+        lines.append('')
+        if missing or extra:
+            lines.append('[COLOR red]Sources differ from the other TVs![/COLOR]')
+            lines.extend('- missing here: %s' % s['path'] for s in missing)
+            lines.extend('- only here: %s' % s['path'] for s in extra)
+        else:
+            lines.append('Sources: [COLOR green]same as the other TVs[/COLOR]')
+        lines.append('')
+        lines.append('[B]Latest removals[/B]')
+        for r in server.recent_deletes(conn):
+            flag = ' [COLOR red]BLOCKED[/COLOR]' if r['blocked'] == '1' else ''
+            lines.append('- %s %s: %s (%s)%s' % (r['ts'][:16], r['tbl'], r['info'], r['client_host'], flag))
+        return True
+
+    _with_conn(body)
+    xbmcgui.Dialog().textviewer(kodi.ADDON_NAME, '\n'.join(lines))
+
+
+def allow_mass_delete():
+    if not kodi.yesno('The guard blocks removing many items at once (for example a library clean while the '
+                      'NFS share is offline).\n\nOnly allow it if you REALLY want to remove many items now. '
+                      'It is allowed for 15 minutes, on every TV.', yes='Allow 15 min', no='Cancel'):
+        return
+    if _with_conn(lambda c: server.allow_mass_delete(c, 15, kodi.device_name()) or True):
+        kodi.ok('Allowed for 15 minutes. Run the clean or removal now.')
+
+
+def cancel_allow():
+    if _with_conn(lambda c: server.allow_mass_delete(c, 0, kodi.device_name()) or True):
+        kodi.notify('Guard restored.')
+
+
+def restore_watched():
+    pending = kodi.load_json('pending.json')
+    if not pending or not pending.get('watched'):
+        kodi.ok('There is no saved watched state left to restore.')
+        return
+    applied, remaining = library.apply_watched(pending['watched'])
+    pending['watched'] = remaining
+    kodi.save_json('pending.json', pending)
+    kodi.ok('Updated %d items. %d are not in the library yet (scan, then try again).' % (applied, len(remaining)))
+
+
+def back_online():
+    try:
+        if go_online():
+            kodi.ask_restart('Switched back to the shared library.')
+    except xmlfiles.XmlFileError as e:
+        kodi.ok(str(e))
+
+
+def disable():
+    if not current_cfg() and not kodi.state().get('offline'):
+        kodi.ok('This TV already uses its local library.')
+        return
+    if not kodi.yesno('Switch this TV back to its own local library, for good?\n\nThe shared library stays as it '
+                      'is for the other TVs. The current watched state is carried over; new movies need a scan.',
+                      yes='Use local library', no='Cancel'):
+        return
+    if current_cfg():
+        save_watched_for('to_local')
+        try:
+            xmlfiles.remove_videodatabase(adv_path())
+        except xmlfiles.XmlFileError as e:
+            kodi.ok(str(e))
+            return
+    kodi.update_state(configured=False, offline=False, offline_cfg=None)
+    kodi.ask_restart('Done. You can now disable or uninstall this add-on if you like.')
+
+
+def menu():
+    st = kodi.state()
+    configured = current_cfg() is not None
+    entries = []
+    if st.get('offline'):
+        entries.append(('Switch back to the shared library', back_online))
+    entries.append(('Set up this TV' if not configured else 'Set up again', setup))
+    entries.append(('Status and safeguards', status))
+    if configured:
+        entries += [('Allow a mass removal (15 min)', allow_mass_delete),
+                    ('Cancel the permission', cancel_allow),
+                    ('Restore saved watched state', restore_watched)]
+    if configured or st.get('offline'):
+        entries.append(('Switch this TV back to the local library', disable))
+    choice = xbmcgui.Dialog().select(kodi.ADDON_NAME, [e[0] for e in entries])
+    if choice >= 0:
+        entries[choice][1]()

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<settings>
+    <category label="General">
+        <setting id="device_name" type="text" label="Name of this TV (optional, shown to the other TVs)" default=""/>
+    </category>
+</settings>

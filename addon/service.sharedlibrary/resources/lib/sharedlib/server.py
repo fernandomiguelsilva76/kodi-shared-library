@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""Everything that talks to the shared MariaDB server (no Kodi imports)."""
+import re
+
+from .mysql import Connection, MySQLError, quote_ident
+from .xmlfiles import normalize_path
+
+GUARD_VERSION = 'ksl-guard-v1'
+
+# table -> (primary key column, SQL expression describing the deleted row)
+GUARDED_TABLES = {
+    'movie': ('idMovie', 'OLD.c00'),
+    'tvshow': ('idShow', 'OLD.c00'),
+    'episode': ('idEpisode', "CONCAT_WS(' ', OLD.c00, CONCAT('S', OLD.c12, 'E', OLD.c13))"),
+    'musicvideo': ('idMVideo', 'OLD.c00'),
+    'files': ('idFile', 'OLD.strFilename'),
+}
+
+
+def connect(cfg, database=None, timeout=8.0):
+    return Connection(cfg['host'], int(cfg.get('port') or 3306), cfg['user'], cfg['password'],
+                      database=database, timeout=timeout)
+
+
+def test_connection(cfg):
+    """Returns (ok, message)."""
+    try:
+        with connect(cfg) as c:
+            c.query('SELECT 1')
+            has_guard = c.scalar("SELECT COUNT(*) FROM information_schema.ROUTINES "
+                                 "WHERE ROUTINE_SCHEMA='kodi_shared' AND ROUTINE_NAME='guard_check'")
+            if not has_guard or int(has_guard) == 0:
+                return False, ('The server answers, but the safeguard schema (kodi_shared) is missing. '
+                               'Run the setup on the PC.')
+            return True, 'MariaDB %s' % c.server_version
+    except MySQLError as e:
+        return False, 'Server error: %s' % e.msg
+    except Exception as e:
+        return False, 'Cannot reach %s:%s (%s)' % (cfg.get('host'), cfg.get('port'), e)
+
+
+def video_db_name(conn, kodi_major, known_versions):
+    """Name of the MyVideos database this Kodi version uses (None if it doesn't exist yet)."""
+    rows = conn.query("SHOW DATABASES LIKE 'MyVideos%%'", ())
+    names = [list(r.values())[0] for r in rows]
+    nums = sorted(int(m.group(1)) for m in (re.match(r'^MyVideos(\d+)$', n) for n in names) if m)
+    wanted = known_versions.get(kodi_major)
+    if wanted is not None:
+        return ('MyVideos%d' % wanted) if wanted in nums else None
+    return ('MyVideos%d' % nums[-1]) if nums else None
+
+
+# -- client registry / versions ---------------------------------------------
+def heartbeat(conn, device_id, name, ip, version, major, db_name, addon_version):
+    conn.query(
+        "INSERT INTO kodi_shared.clients (device_id, name, ip, kodi_version, kodi_major, db_name, "
+        "addon_version, first_seen, last_seen) VALUES (%s,%s,%s,%s,%s,%s,%s,NOW(),NOW()) "
+        "ON DUPLICATE KEY UPDATE name=VALUES(name), ip=VALUES(ip), kodi_version=VALUES(kodi_version), "
+        "kodi_major=VALUES(kodi_major), db_name=VALUES(db_name), addon_version=VALUES(addon_version), "
+        "last_seen=NOW()",
+        (device_id, name, ip, version, major, db_name, addon_version))
+
+
+def other_clients(conn, device_id, days=60):
+    return conn.query(
+        "SELECT name, ip, kodi_version, kodi_major, db_name, last_seen FROM kodi_shared.clients "
+        "WHERE device_id <> %s AND last_seen > NOW() - INTERVAL %s DAY ORDER BY last_seen DESC",
+        (device_id, days))
+
+
+def version_problems(my_version, my_major, others):
+    """Returns (blocking list, info list) of human readable messages."""
+    blocking, info = [], []
+    for o in others:
+        try:
+            o_major = int(o.get('kodi_major') or 0)
+        except ValueError:
+            o_major = 0
+        if o_major and o_major != my_major:
+            if o_major > my_major:
+                blocking.append('"%s" runs Kodi %s and this TV runs %s. Update this TV.'
+                                % (o['name'], o['kodi_version'], my_version))
+            else:
+                blocking.append('"%s" still runs Kodi %s and this TV already runs %s. Update that TV.'
+                                % (o['name'], o['kodi_version'], my_version))
+        elif o.get('kodi_version') and o['kodi_version'] != my_version:
+            info.append('"%s" runs Kodi %s (this TV: %s). The library is not affected, but keep them equal.'
+                        % (o['name'], o['kodi_version'], my_version))
+    return blocking, info
+
+
+# -- canonical sources ------------------------------------------------------
+def canonical_sources(conn):
+    return conn.query("SELECT path, name FROM kodi_shared.sources ORDER BY name")
+
+
+def publish_sources(conn, sources, by):
+    for s in sources:
+        conn.query("INSERT IGNORE INTO kodi_shared.sources (path, name, added_by, added_at) "
+                   "VALUES (%s,%s,%s,NOW())", (s['path'], s.get('name') or '', by))
+
+
+def compare_sources(mine, canonical):
+    """Returns (missing here, extra here) as lists of source dicts."""
+    mine_n = {normalize_path(s['path']): s for s in mine}
+    canon_n = {normalize_path(s['path']): s for s in canonical}
+    missing = [canon_n[k] for k in canon_n if k not in mine_n]
+    extra = [mine_n[k] for k in mine_n if k not in canon_n]
+    return missing, extra
+
+
+# -- mass delete guard ------------------------------------------------------
+def ensure_guard(conn, db_name):
+    """Creates/refreshes the BEFORE DELETE triggers on the video database. Returns list of tables guarded."""
+    db_q = quote_ident(db_name)
+    tables = {list(r.values())[0] for r in conn.query('SHOW TABLES FROM %s' % db_q)}
+    existing = {r['TRIGGER_NAME']: r['ACTION_STATEMENT'] for r in conn.query(
+        "SELECT TRIGGER_NAME, ACTION_STATEMENT FROM information_schema.TRIGGERS "
+        "WHERE TRIGGER_SCHEMA = %s AND TRIGGER_NAME LIKE 'ksl\\_guard\\_%%'", (db_name,))}
+    guarded = []
+    for tbl, (pk, info) in sorted(GUARDED_TABLES.items()):
+        if tbl not in tables:
+            continue
+        trig = 'ksl_guard_%s' % tbl
+        body = ("CALL kodi_shared.guard_check('%s', '%s', OLD.%s, CONCAT_WS(' | ', '%s', %s))"
+                % (db_name, tbl, pk, GUARD_VERSION, info))
+        if trig in existing and GUARD_VERSION in (existing[trig] or ''):
+            guarded.append(tbl)
+            continue
+        if trig in existing:
+            conn.query('DROP TRIGGER %s.%s' % (db_q, quote_ident(trig)))
+        conn.query('CREATE TRIGGER %s.%s BEFORE DELETE ON %s.%s FOR EACH ROW %s'
+                   % (db_q, quote_ident(trig), db_q, quote_ident(tbl), body))
+        guarded.append(tbl)
+    return guarded
+
+
+def guard_status(conn):
+    cfg = conn.query("SELECT tbl, max_deletes, window_min FROM kodi_shared.guard_config ORDER BY tbl")
+    ov = conn.query("SELECT allow_until, set_by, (allow_until > NOW()) AS active "
+                    "FROM kodi_shared.guard_override WHERE id = 1")
+    return cfg, (ov[0] if ov else {})
+
+
+def allow_mass_delete(conn, minutes, by):
+    conn.query('CALL kodi_shared.allow_mass_delete(%s, %s)', (int(minutes), by))
+
+
+def blocked_events_since(conn, last_id):
+    return conn.query(
+        "SELECT id, ts, tbl, info, client_host FROM kodi_shared.delete_log "
+        "WHERE blocked = 1 AND id > %s ORDER BY id", (int(last_id),))
+
+
+def last_block_id(conn):
+    v = conn.scalar("SELECT IFNULL(MAX(id), 0) FROM kodi_shared.delete_log WHERE blocked = 1")
+    return int(v or 0)
+
+
+def recent_deletes(conn, limit=15):
+    return conn.query(
+        "SELECT ts, tbl, info, client_host, blocked FROM kodi_shared.delete_log "
+        "WHERE tbl IN ('movie','tvshow','episode','musicvideo') ORDER BY id DESC LIMIT %s", (int(limit),))
+
+
+# -- seeding source content settings ----------------------------------------
+def seed_paths(conn, db_name, seeds):
+    """Copies 'Set content' (scraper) settings of sources into the shared DB, only where missing.
+    Returns number of paths inserted."""
+    db_q = quote_ident(db_name)
+    cols = {r['Field'] for r in conn.query('SHOW COLUMNS FROM %s.`path`' % db_q)}
+    existing = {r['strPath'] for r in conn.query(
+        "SELECT strPath FROM %s.`path` WHERE strContent IS NOT NULL AND strContent <> ''" % db_q)}
+    inserted = 0
+    for seed in seeds:
+        path = seed.get('strPath')
+        if not path or path in existing:
+            continue
+        row = conn.query('SELECT idPath FROM %s.`path` WHERE strPath = %%s' % db_q, (path,))
+        use = [c for c in sorted(seed) if c in cols and c not in ('idPath', 'idParentPath', 'strHash')]
+        if row:
+            sets = ', '.join('%s = %%s' % quote_ident(c) for c in use if c != 'strPath')
+            vals = [seed[c] for c in use if c != 'strPath'] + [row[0]['idPath']]
+            conn.query('UPDATE %s.`path` SET %s WHERE idPath = %%s' % (db_q, sets), vals)
+        else:
+            conn.query('INSERT INTO %s.`path` (%s) VALUES (%s)'
+                       % (db_q, ', '.join(quote_ident(c) for c in use), ', '.join(['%s'] * len(use))),
+                       [seed[c] for c in use])
+        inserted += 1
+    return inserted

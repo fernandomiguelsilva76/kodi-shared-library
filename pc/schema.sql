@@ -1,0 +1,147 @@
+-- Kodi Shared Library: control and safeguard schema.
+-- Runs as root and is idempotent (safe to run again).
+-- __KODI_HOST__, __KODI_PW__, __BACKUP_PW__ and __ROOT_PW__ are replaced by the installer.
+
+CREATE DATABASE IF NOT EXISTS kodi_shared CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci;
+USE kodi_shared;
+
+CREATE TABLE IF NOT EXISTS meta (
+  k VARCHAR(64) PRIMARY KEY,
+  v VARCHAR(255)
+) ENGINE=InnoDB;
+
+-- Every TV registers here (Kodi version, database in use, last seen).
+CREATE TABLE IF NOT EXISTS clients (
+  device_id     VARCHAR(64) PRIMARY KEY,
+  name          VARCHAR(128),
+  ip            VARCHAR(64),
+  kodi_version  VARCHAR(32),
+  kodi_major    INT,
+  db_name       VARCHAR(64),
+  addon_version VARCHAR(32),
+  first_seen    DATETIME,
+  last_seen     DATETIME
+) ENGINE=InnoDB;
+
+-- Video sources that EVERY TV must have (identical), so a library clean never removes content by mistake.
+CREATE TABLE IF NOT EXISTS sources (
+  path      VARCHAR(700) PRIMARY KEY,
+  name      VARCHAR(255),
+  added_by  VARCHAR(128),
+  added_at  DATETIME
+) ENGINE=InnoDB;
+
+-- Mass-delete guard limits (per library table, within a window of minutes).
+-- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
+CREATE TABLE IF NOT EXISTS guard_config (
+  tbl         VARCHAR(32) PRIMARY KEY,
+  max_deletes INT NOT NULL,
+  window_min  INT NOT NULL
+) ENGINE=MyISAM;
+INSERT IGNORE INTO guard_config (tbl, max_deletes, window_min) VALUES
+  ('movie',      10, 30),
+  ('tvshow',      5, 30),
+  ('episode',   200, 30),
+  ('musicvideo', 10, 30),
+  ('files',     250, 30);
+
+CREATE TABLE IF NOT EXISTS guard_override (
+  id          TINYINT PRIMARY KEY,
+  allow_until DATETIME NULL,
+  set_by      VARCHAR(128)
+) ENGINE=MyISAM;
+INSERT IGNORE INTO guard_override (id, allow_until, set_by) VALUES (1, NULL, NULL);
+
+CREATE TABLE IF NOT EXISTS delete_log (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  ts          DATETIME(3) NOT NULL,
+  db_name     VARCHAR(64),
+  tbl         VARCHAR(32),
+  row_id      INT,
+  info        VARCHAR(1024),
+  client_host VARCHAR(255),
+  blocked     TINYINT NOT NULL DEFAULT 0,
+  KEY k_tbl_ts (tbl, ts),
+  KEY k_blocked (blocked, id)
+) ENGINE=MyISAM;
+
+DELIMITER $$
+
+-- Called by the BEFORE DELETE triggers on the library tables.
+-- If more rows are deleted within the window than the limit allows, it raises an error:
+-- Kodi rolls back the whole clean and nothing is deleted.
+-- Cost: one indexed COUNT per deleted row; nothing runs on reads or scans.
+DROP PROCEDURE IF EXISTS guard_check $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE guard_check(
+  IN p_db VARCHAR(64), IN p_tbl VARCHAR(32), IN p_id INT, IN p_info VARCHAR(1024))
+SQL SECURITY DEFINER
+BEGIN
+  DECLARE v_max   INT DEFAULT 10;
+  DECLARE v_win   INT DEFAULT 30;
+  DECLARE v_cnt   INT DEFAULT 0;
+  DECLARE v_allow DATETIME DEFAULT NULL;
+  DECLARE CONTINUE HANDLER FOR NOT FOUND BEGIN END;
+
+  SELECT max_deletes, window_min INTO v_max, v_win FROM kodi_shared.guard_config WHERE tbl = p_tbl;
+  SELECT allow_until INTO v_allow FROM kodi_shared.guard_override WHERE id = 1;
+
+  IF v_allow IS NULL OR v_allow < NOW() THEN
+    SELECT COUNT(*) INTO v_cnt FROM kodi_shared.delete_log
+      WHERE tbl = p_tbl AND blocked = 0 AND ts > NOW(3) - INTERVAL v_win MINUTE;
+    IF v_cnt >= v_max THEN
+      INSERT INTO kodi_shared.delete_log (ts, db_name, tbl, row_id, info, client_host, blocked)
+        VALUES (NOW(3), p_db, p_tbl, p_id, LEFT(p_info, 1024), USER(), 1);
+      SIGNAL SQLSTATE '45000'
+        SET MESSAGE_TEXT = 'Kodi Shared Library: mass delete blocked. See the Shared Video Library add-on.';
+    END IF;
+  END IF;
+
+  INSERT INTO kodi_shared.delete_log (ts, db_name, tbl, row_id, info, client_host, blocked)
+    VALUES (NOW(3), p_db, p_tbl, p_id, LEFT(p_info, 1024), USER(), 0);
+END $$
+
+-- Temporary permission (60 minutes max) for an intentional large removal.
+DROP PROCEDURE IF EXISTS allow_mass_delete $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE allow_mass_delete(IN p_minutes INT, IN p_by VARCHAR(128))
+SQL SECURITY DEFINER
+BEGIN
+  DECLARE v_min INT DEFAULT 0;
+  SET v_min = IFNULL(p_minutes, 0);
+  IF v_min < 0 THEN SET v_min = 0; END IF;
+  IF v_min > 60 THEN SET v_min = 60; END IF;
+  UPDATE kodi_shared.guard_override
+     SET allow_until = IF(v_min = 0, NULL, NOW() + INTERVAL v_min MINUTE),
+         set_by = LEFT(p_by, 128)
+   WHERE id = 1;
+END $$
+
+DELIMITER ;
+
+INSERT IGNORE INTO meta (k, v) VALUES ('schema_version', '1');
+INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
+
+-- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
+CREATE USER IF NOT EXISTS 'kodi'@'__KODI_HOST__' IDENTIFIED BY '__KODI_PW__';
+ALTER USER 'kodi'@'__KODI_HOST__' IDENTIFIED BY '__KODI_PW__';
+GRANT ALL PRIVILEGES ON `MyVideos%`.* TO 'kodi'@'__KODI_HOST__';
+GRANT ALL PRIVILEGES ON `MyMusic%`.*  TO 'kodi'@'__KODI_HOST__';
+GRANT SELECT ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
+GRANT INSERT, UPDATE, DELETE ON kodi_shared.clients TO 'kodi'@'__KODI_HOST__';
+GRANT INSERT, UPDATE, DELETE ON kodi_shared.sources TO 'kodi'@'__KODI_HOST__';
+GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
+
+-- Local read-only account used by the backups.
+CREATE USER IF NOT EXISTS 'kodi_backup'@'localhost' IDENTIFIED BY '__BACKUP_PW__';
+ALTER USER 'kodi_backup'@'localhost' IDENTIFIED BY '__BACKUP_PW__';
+GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT ON *.* TO 'kodi_backup'@'localhost';
+
+-- The same local accounts also on 127.0.0.1: with skip-name-resolve (faster connections)
+-- a TCP connection to 127.0.0.1 no longer counts as 'localhost'.
+CREATE USER IF NOT EXISTS 'kodi_backup'@'127.0.0.1' IDENTIFIED BY '__BACKUP_PW__';
+ALTER USER 'kodi_backup'@'127.0.0.1' IDENTIFIED BY '__BACKUP_PW__';
+GRANT SELECT, SHOW VIEW, TRIGGER, LOCK TABLES, EVENT ON *.* TO 'kodi_backup'@'127.0.0.1';
+CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED BY '__ROOT_PW__';
+ALTER USER 'root'@'127.0.0.1' IDENTIFIED BY '__ROOT_PW__';
+GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION;
+
+FLUSH PRIVILEGES;

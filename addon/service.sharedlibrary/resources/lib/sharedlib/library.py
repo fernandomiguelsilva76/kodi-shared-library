@@ -1,0 +1,99 @@
+# -*- coding: utf-8 -*-
+"""Local library helpers: watched state export/restore and 'Set content' settings of the local DB."""
+import os
+import re
+import sqlite3
+
+from . import kodi
+
+MOVIE_PROPS = ['file', 'playcount', 'lastplayed', 'resume']
+
+
+def library_counts():
+    movies = kodi.rpc('VideoLibrary.GetMovies', {'limits': {'start': 0, 'end': 1}}) or {}
+    shows = kodi.rpc('VideoLibrary.GetTVShows', {'limits': {'start': 0, 'end': 1}}) or {}
+    return (movies.get('limits', {}).get('total', 0), shows.get('limits', {}).get('total', 0))
+
+
+def _items(kind):
+    if kind == 'movie':
+        res = kodi.rpc('VideoLibrary.GetMovies', {'properties': MOVIE_PROPS}) or {}
+        return [(m['movieid'], m) for m in res.get('movies', [])]
+    res = kodi.rpc('VideoLibrary.GetEpisodes', {'properties': MOVIE_PROPS}) or {}
+    return [(e['episodeid'], e) for e in res.get('episodes', [])]
+
+
+def export_watched():
+    """Watched / in-progress items of the current library, keyed by file path."""
+    out = []
+    for kind in ('movie', 'episode'):
+        for _id, it in _items(kind):
+            resume = it.get('resume') or {}
+            if it.get('playcount') or resume.get('position'):
+                out.append({'type': kind, 'file': it.get('file'), 'playcount': it.get('playcount') or 0,
+                            'lastplayed': it.get('lastplayed') or '',
+                            'position': resume.get('position') or 0, 'total': resume.get('total') or 0})
+    return out
+
+
+def apply_watched(entries):
+    """Merges saved watched state into the shared library. Never lowers a play count and never
+    overwrites an existing resume point. Returns (applied, entries still not found)."""
+    index = {}
+    for kind in ('movie', 'episode'):
+        for _id, it in _items(kind):
+            index[(kind, it.get('file'))] = (_id, it)
+    applied, remaining = 0, []
+    for e in entries:
+        hit = index.get((e['type'], e['file']))
+        if not hit:
+            remaining.append(e)
+            continue
+        _id, cur = hit
+        params = {}
+        cur_resume = cur.get('resume') or {}
+        if e['playcount'] > (cur.get('playcount') or 0):
+            params['playcount'] = e['playcount']
+            if e.get('lastplayed'):
+                params['lastplayed'] = e['lastplayed']
+        elif not e['playcount'] and not cur.get('playcount') and e['position'] and not cur_resume.get('position'):
+            params['resume'] = {'position': e['position'], 'total': e['total']}
+        if params:
+            if e['type'] == 'movie':
+                params['movieid'] = _id
+                kodi.rpc('VideoLibrary.SetMovieDetails', params)
+            else:
+                params['episodeid'] = _id
+                kodi.rpc('VideoLibrary.SetEpisodeDetails', params)
+            applied += 1
+    return applied, remaining
+
+
+def local_video_db_file(kodi_major):
+    folder = kodi.translate('special://database/')
+    wanted = kodi.VIDEO_DB_VERSIONS.get(kodi_major)
+    if wanted:
+        path = os.path.join(folder, 'MyVideos%d.db' % wanted)
+        return path if os.path.exists(path) else None
+    nums = []
+    for name in os.listdir(folder):
+        m = re.match(r'^MyVideos(\d+)\.db$', name)
+        if m:
+            nums.append(int(m.group(1)))
+    return os.path.join(folder, 'MyVideos%d.db' % max(nums)) if nums else None
+
+
+def local_path_seeds(kodi_major):
+    """'Set content' settings (scraper, recursion, ...) of the local SQLite library."""
+    path = local_video_db_file(kodi_major)
+    if not path:
+        return []
+    con = sqlite3.connect(path, timeout=10)
+    try:
+        cols = [r[1] for r in con.execute('PRAGMA table_info(path)')]
+        keep = [c for c in cols if c not in ('idPath', 'idParentPath', 'strHash')]
+        rows = con.execute("SELECT %s FROM path WHERE strContent IS NOT NULL AND strContent <> ''"
+                           % ', '.join('"%s"' % c for c in keep)).fetchall()
+        return [dict(zip(keep, r)) for r in rows]
+    finally:
+        con.close()

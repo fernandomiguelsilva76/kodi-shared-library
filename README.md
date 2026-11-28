@@ -1,0 +1,93 @@
+# Kodi Shared Library
+
+One video library for every Kodi in the house. Watch a movie on one TV, delete it with Janitor,
+and it is gone from every TV. Watched state and resume points are shared too.
+
+It uses Kodi's built-in MySQL/MariaDB support, plus an installer and an add-on that remove the
+manual steps and add safeguards so nothing gets deleted by mistake.
+
+| Part | Where | What it does |
+|---|---|---|
+| `KodiSharedLibrary-Setup-x.y.z.exe` | Windows PC (the one serving NFS) | Installs and tunes MariaDB, creates the safeguards, firewall rule and daily backups, writes a config file into the NFS share |
+| **Shared Video Library** add-on (`service.sharedlibrary`) | Every Kodi | Sets the TV up by itself, keeps sources and versions in step, reports blocked deletions, falls back to the local library when the server is down |
+| **Kodi Shared Library Repository** (`repository.kodisharedlibrary`) | Every Kodi | Installs and updates the add-on |
+
+Tested target: Kodi 21 (Omega) on Google TV / Android TV, Windows 10/11 PC. Works with Kodi 19+.
+
+## Installation
+
+### 1. PC (once)
+
+1. Download `KodiSharedLibrary-Setup-x.y.z.exe` from [Releases](../../releases/latest) and run it.
+   Windows SmartScreen may warn because the installer is not signed: *More info > Run anyway*.
+2. When asked, pick the folder(s) your NFS server shares with the TVs (for example `D:\Media`).
+3. A console window shows each step. MariaDB is installed with `winget` if it is not there yet.
+
+Tip: give the PC a fixed IP in your router (DHCP reservation).
+
+### 2. Each TV (once per TV, start with the TV that has the most complete library)
+
+1. Kodi > Settings > System > Add-ons > enable **Unknown sources**.
+2. Install the repository, either way:
+   - **From the NFS share:** Add-ons > *Install from zip file* > your NFS movies folder >
+     `repository.kodisharedlibrary-*.zip`, or
+   - **From the web:** Settings > File manager > *Add source* > `https://fernandomiguelsilva76.github.io/kodi-shared-library/`,
+     then Add-ons > *Install from zip file* > that source > `repository.kodisharedlibrary-*.zip`.
+3. Add-ons > *Install from repository* > **Kodi Shared Library Repository** > Services > **Shared Video Library**.
+4. Open **Shared Video Library** (Add-ons > Program add-ons) > **Set up this TV**, then let Kodi restart.
+
+On the **first TV**, the add-on copies your sources' content settings to the shared library and offers a
+scan; when the scan ends, that TV's watched state is restored.
+On the **next TVs**, the library is already there; each TV merges its own watched state into it
+(a play count is never lowered).
+
+## Safeguards
+
+| Risk | Safeguard |
+|---|---|
+| A library clean while the NFS share is offline removes everything | `BEFORE DELETE` triggers in MariaDB block more than *N* removals within 30 minutes (10 movies, 5 TV shows, 200 episodes, 250 files). The whole clean is rolled back and every TV is told. Works even if the add-on is uninstalled. |
+| One TV lacks a source the others have, so its clean deletes that content | The add-on keeps one shared list of sources and adds any missing source to every TV. Setup refuses to continue with different sources. |
+| Kodi auto-updates on one TV only (Play Store) and the libraries split | Every TV registers its Kodi version; mismatches are shown on screen. Turn off Play Store auto-update for Kodi and update all TVs together. |
+| `advancedsettings.xml` / `sources.xml` damaged by the add-on | Files that don't parse are never touched; every change keeps a timestamped `.bak`, and is written atomically. |
+| Something goes wrong anyway | Daily backup at 04:00 (30 kept) and a safety backup before any restore. Start menu > Kodi Shared Library > **Restore a backup**. |
+| Automatic clean after a scan | Setup turns `cleanonupdate` off. Clean only on purpose. |
+
+Need to remove many items on purpose? Add-on > **Allow a mass removal (15 min)**.
+
+## If the server is unreachable
+
+Kodi does not fall back to its local library on its own, so the library looks empty
+(files are still playable via Videos > Files, and nothing is deleted).
+When Kodi starts and the server cannot be reached, the add-on offers to **use the TV's local library
+for now**. When the server is back it offers to switch back, carrying over what you watched meanwhile.
+
+## Going back to the local library
+
+Add-on > **Switch this TV back to the local library**. The current watched state is carried over to the
+local library, and the shared library stays as it is for the other TVs. After that you may disable or uninstall the add-on.
+
+Just disabling the add-on is **not** enough: `advancedsettings.xml` would still point Kodi at the shared server.
+
+## Performance
+
+- MariaDB is tuned for Kodi: `optimizer_search_depth=1` (Kodi's library views have many joins) and
+  `skip-name-resolve` (no reverse DNS lookup per connection).
+- The triggers only run on deletes (one indexed count per deleted row); browsing, playback and scans are not affected.
+- The add-on service connects once every 5 minutes for a few small queries, checks the triggers once an hour,
+  and never shows dialogs while something is playing.
+- Prefer wired Ethernet for the PC; Wi-Fi TVs are fine.
+
+## Uninstalling
+
+Uninstalling from Windows removes the backup task and firewall rule. MariaDB, the library databases and the backups
+(`C:\ProgramData\KodiSharedLibrary`, Administrators only) are kept on purpose.
+
+## Development
+
+```
+python -m unittest discover -s tests -v   # offline tests (fake MySQL server, XML handling, guard SQL)
+python build.py                           # add-on zips + Kodi repository site in dist/site
+```
+
+Pushing to `main` publishes the Kodi repository to GitHub Pages. Pushing a tag `vX.Y.Z` also builds
+the Windows installer and creates a GitHub release. Bump the add-on version in `addon.xml` so TVs pick up updates.

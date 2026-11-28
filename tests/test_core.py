@@ -1,0 +1,288 @@
+"""Offline tests: MySQL client (against a fake server), XML editing and guard logic.
+Run: python -m unittest discover -s tests -v
+"""
+import os
+import socket
+import struct
+import sys
+import tempfile
+import threading
+import types
+import unittest
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, 'addon', 'service.sharedlibrary', 'resources', 'lib'))
+
+# Minimal Kodi stubs so modules that import xbmc* can be loaded.
+for name in ('xbmc', 'xbmcaddon', 'xbmcgui', 'xbmcvfs'):
+    sys.modules.setdefault(name, types.ModuleType(name))
+sys.modules['xbmc'].LOGINFO = 1
+sys.modules['xbmc'].LOGWARNING = 2
+sys.modules['xbmc'].LOGERROR = 3
+sys.modules['xbmc'].Monitor = object
+sys.modules['xbmcvfs'].translatePath = lambda p: p
+
+
+class _Addon(object):
+    def getAddonInfo(self, key):
+        return {'id': 'service.sharedlibrary', 'version': '0', 'profile': tempfile.mkdtemp()}.get(key, '')
+
+    def getSetting(self, key):
+        return ''
+
+
+sys.modules['xbmcaddon'].Addon = _Addon
+
+from sharedlib import mysql, server, xmlfiles  # noqa: E402
+from sharedlib.discovery import candidate_dirs  # noqa: E402
+
+
+# ---------------------------------------------------------------- fake server
+def _lenenc(b):
+    if len(b) < 251:
+        return bytes([len(b)]) + b
+    return b'\xfc' + struct.pack('<H', len(b)) + b
+
+
+class FakeMySQL(threading.Thread):
+    SALT = b'abcdefgh' + b'ijklmnopqrst'
+
+    def __init__(self, password, auth_switch=False):
+        threading.Thread.__init__(self, daemon=True)
+        self.password = password
+        self.auth_switch = auth_switch
+        self.sock = socket.socket()
+        self.sock.bind(('127.0.0.1', 0))
+        self.sock.listen(1)
+        self.port = self.sock.getsockname()[1]
+        self.queries = []
+
+    def send(self, conn, seq, payload):
+        conn.sendall(struct.pack('<I', len(payload))[:3] + bytes([seq]) + payload)
+
+    def recv(self, conn):
+        hdr = b''
+        while len(hdr) < 4:
+            hdr += conn.recv(4 - len(hdr))
+        n = hdr[0] | hdr[1] << 8 | hdr[2] << 16
+        data = b''
+        while len(data) < n:
+            data += conn.recv(n - len(data))
+        return hdr[3], data
+
+    def ok(self, conn, seq, status=2):
+        self.send(conn, seq, b'\x00\x00\x00' + struct.pack('<HH', status, 0))
+
+    def resultset(self, conn, seq, cols, rows, more=False):
+        self.send(conn, seq, bytes([len(cols)])); seq += 1
+        for c in cols:
+            self.send(conn, seq, _lenenc(b'def') + _lenenc(b'') * 3 + _lenenc(c.encode()) + _lenenc(c.encode()) +
+                      b'\x0c\x21\x00\x00\x00\x00\x00\xfd\x00\x00\x00\x00\x00'); seq += 1
+        self.send(conn, seq, b'\xfe\x00\x00\x02\x00'); seq += 1
+        for r in rows:
+            self.send(conn, seq, b''.join(b'\xfb' if v is None else _lenenc(v.encode()) for v in r)); seq += 1
+        status = 0x0002 | (0x0008 if more else 0)
+        self.send(conn, seq, b'\xfe\x00\x00' + struct.pack('<H', status)); seq += 1
+        return seq
+
+    def run(self):
+        conn, _ = self.sock.accept()
+        caps = 0x0200 | 0x8000 | 0x80000
+        hs = (b'\x0a' + b'10.11.0-MariaDB-fake\x00' + struct.pack('<I', 7) + self.SALT[:8] + b'\x00' +
+              struct.pack('<H', caps & 0xffff) + b'\x2d' + struct.pack('<H', 2) + struct.pack('<H', caps >> 16) +
+              bytes([21]) + b'\x00' * 10 + self.SALT[8:] + b'\x00' + b'mysql_native_password\x00')
+        self.send(conn, 0, hs)
+        seq, resp = self.recv(conn)
+        pos = 32
+        end = resp.index(b'\x00', pos)
+        user = resp[pos:end].decode()
+        pos = end + 1
+        alen = resp[pos]
+        auth = resp[pos + 1:pos + 1 + alen]
+        salt = self.SALT
+        if self.auth_switch:
+            salt = b'ZYXWVUTSRQPONMLKJIHG'
+            self.send(conn, seq + 1, b'\xfe' + b'mysql_native_password\x00' + salt + b'\x00')
+            seq, auth = self.recv(conn)
+        if user != 'kodi' or auth != mysql.scramble_native(self.password, salt):
+            self.send(conn, seq + 1, b'\xff' + struct.pack('<H', 1045) + b'#28000' + b'Access denied')
+            conn.close()
+            return
+        self.ok(conn, seq + 1)
+        while True:
+            try:
+                seq, pkt = self.recv(conn)
+            except Exception:
+                return
+            if pkt[:1] == b'\x01':
+                conn.close()
+                return
+            q = pkt[1:].decode()
+            self.queries.append(q)
+            if q.startswith('SELECT'):
+                self.resultset(conn, 1, ['a', 'b'], [['1', None], ['x' * 300, "it's"]])
+            elif q.startswith('CALL'):
+                s = self.resultset(conn, 1, ['r'], [['ok']], more=True)
+                self.ok(conn, s)
+            elif q.startswith('FAIL'):
+                self.send(conn, 1, b'\xff' + struct.pack('<H', 1644) + b'#45000' + b'mass delete blocked')
+            else:
+                self.ok(conn, 1)
+
+
+class MySQLClientTests(unittest.TestCase):
+    def _connect(self, **kw):
+        srv = FakeMySQL('s3cret', **kw)
+        srv.start()
+        return srv, mysql.Connection('127.0.0.1', srv.port, 'kodi', 's3cret', timeout=3)
+
+    def test_select_and_types(self):
+        srv, c = self._connect()
+        with c:
+            rows = c.query('SELECT a, b')
+        self.assertEqual(rows[0], {'a': '1', 'b': None})
+        self.assertEqual(rows[1]['a'], 'x' * 300)       # length > 250 uses 0xfc length prefix
+        self.assertEqual(rows[1]['b'], "it's")
+
+    def test_call_multi_results(self):
+        srv, c = self._connect()
+        with c:
+            self.assertEqual(c.query('CALL p()'), [{'r': 'ok'}])
+            self.assertEqual(c.query('DO 1'), [])        # connection still in sync afterwards
+
+    def test_error(self):
+        srv, c = self._connect()
+        with c:
+            with self.assertRaises(mysql.MySQLError) as ctx:
+                c.query('FAIL')
+            self.assertEqual(ctx.exception.code, 1644)
+            self.assertEqual(ctx.exception.sqlstate, '45000')
+            self.assertEqual(c.query('DO 1'), [])
+
+    def test_auth_switch(self):
+        srv, c = self._connect(auth_switch=True)
+        with c:
+            self.assertEqual(len(c.query('SELECT 1')), 2)
+
+    def test_wrong_password(self):
+        srv = FakeMySQL('other')
+        srv.start()
+        with self.assertRaises(mysql.MySQLError) as ctx:
+            mysql.Connection('127.0.0.1', srv.port, 'kodi', 's3cret', timeout=3)
+        self.assertEqual(ctx.exception.code, 1045)
+
+    def test_escape(self):
+        self.assertEqual(mysql.format_query('a=%s b=%s c=%s', ("O'Brien\\", None, 5)),
+                         "a='O\\'Brien\\\\' b=NULL c=5")
+        self.assertEqual(mysql.format_query("LIKE 'x%%'", ()), "LIKE 'x%'")
+
+
+# ---------------------------------------------------------------- xml files
+class XmlTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.mkdtemp()
+        self.adv = os.path.join(self.dir, 'advancedsettings.xml')
+        self.src = os.path.join(self.dir, 'sources.xml')
+
+    def test_apply_keeps_other_settings_and_backs_up(self):
+        with open(self.adv, 'w') as f:
+            f.write('<advancedsettings><cache><memorysize>1</memorysize></cache>'
+                    '<videolibrary><hideemptyseries>true</hideemptyseries></videolibrary></advancedsettings>')
+        backup = xmlfiles.apply_videodatabase(self.adv, '192.168.1.10', 3306, 'kodi', 'p&w<d')
+        self.assertTrue(os.path.exists(backup))
+        vdb = xmlfiles.read_videodatabase(self.adv)
+        self.assertEqual(vdb['host'], '192.168.1.10')
+        self.assertEqual(vdb['pass'], 'p&w<d')
+        text = open(self.adv).read()
+        self.assertIn('<memorysize>1</memorysize>', text)
+        self.assertIn('<hideemptyseries>true</hideemptyseries>', text)
+        self.assertIn('<cleanonupdate>false</cleanonupdate>', text)
+        xmlfiles.remove_videodatabase(self.adv)
+        self.assertIsNone(xmlfiles.read_videodatabase(self.adv))
+        self.assertIn('<memorysize>1</memorysize>', open(self.adv).read())
+
+    def test_broken_file_is_never_touched(self):
+        with open(self.adv, 'w') as f:
+            f.write('<advancedsettings><oops></advancedsettings>')
+        with self.assertRaises(xmlfiles.XmlFileError):
+            xmlfiles.apply_videodatabase(self.adv, 'h', 1, 'u', 'p')
+        self.assertEqual(open(self.adv).read(), '<advancedsettings><oops></advancedsettings>')
+
+    def test_new_file(self):
+        xmlfiles.apply_videodatabase(self.adv, 'h', 3306, 'u', 'p')
+        self.assertEqual(xmlfiles.read_videodatabase(self.adv)['type'], 'mysql')
+
+    def test_sources_only_added(self):
+        with open(self.src, 'w') as f:
+            f.write('<sources><video><default pathversion="1"/><source><name>Movies</name>'
+                    '<path pathversion="1">nfs://PC/Media/Movies/</path></source></video></sources>')
+        n, _ = xmlfiles.add_video_sources(self.src, [{'name': 'Movies', 'path': 'nfs://pc/Media/Movies'},
+                                                     {'name': 'Movies', 'path': 'nfs://pc/Media/TV/'}])
+        self.assertEqual(n, 1)
+        got = xmlfiles.read_video_sources(self.src)
+        self.assertEqual([s['path'] for s in got], ['nfs://PC/Media/Movies/', 'nfs://pc/Media/TV/'])
+        self.assertEqual(got[1]['name'], 'Movies (2)')
+
+
+# ---------------------------------------------------------------- logic
+class FakeConn(object):
+    def __init__(self, triggers=None):
+        self.sql = []
+        self.triggers = triggers or {}
+
+    def query(self, sql, params=None):
+        sql = mysql.format_query(sql, params)
+        self.sql.append(sql)
+        if sql.startswith('SHOW TABLES'):
+            return [{'t': t} for t in ('movie', 'episode', 'files', 'tvshow', 'path')]
+        if 'information_schema.TRIGGERS' in sql:
+            return [{'TRIGGER_NAME': k, 'ACTION_STATEMENT': v} for k, v in self.triggers.items()]
+        if sql.startswith('SHOW DATABASES'):
+            return [{'d': 'MyVideos121'}, {'d': 'MyVideos131'}]
+        return []
+
+
+class LogicTests(unittest.TestCase):
+    def test_guard_triggers_created_once(self):
+        c = FakeConn()
+        guarded = server.ensure_guard(c, 'MyVideos131')
+        self.assertEqual(guarded, ['episode', 'files', 'movie', 'tvshow'])  # musicvideo table absent
+        creates = [s for s in c.sql if s.startswith('CREATE TRIGGER')]
+        self.assertEqual(len(creates), 4)
+        self.assertIn("BEFORE DELETE ON `MyVideos131`.`movie`", creates[2])
+        self.assertIn("kodi_shared.guard_check('MyVideos131', 'movie', OLD.idMovie", creates[2])
+        current = {'ksl_guard_movie': 'CALL ... ksl-guard-v1 ...', 'ksl_guard_episode': 'CALL old version'}
+        c2 = FakeConn(current)
+        server.ensure_guard(c2, 'MyVideos131')
+        self.assertFalse(any('ksl_guard_movie' in s for s in c2.sql if s.startswith(('CREATE', 'DROP'))))
+        self.assertTrue(any(s.startswith('DROP TRIGGER') and 'ksl_guard_episode' in s for s in c2.sql))
+
+    def test_video_db_name(self):
+        c = FakeConn()
+        self.assertEqual(server.video_db_name(c, 21, {21: 131}), 'MyVideos131')
+        self.assertIsNone(server.video_db_name(c, 22, {22: 140}))
+        self.assertEqual(server.video_db_name(c, 23, {}), 'MyVideos131')
+
+    def test_versions(self):
+        others = [{'name': 'Bedroom', 'kodi_version': '22.0', 'kodi_major': '22'},
+                  {'name': 'Kitchen', 'kodi_version': '21.1', 'kodi_major': '21'}]
+        blocking, info = server.version_problems('21.2', 21, others)
+        self.assertEqual(len(blocking), 1)
+        self.assertIn('Update this TV', blocking[0])
+        self.assertEqual(len(info), 1)
+
+    def test_compare_sources(self):
+        mine = [{'path': 'nfs://PC/Media/Movies/'}, {'path': 'nfs://pc/Kids/'}]
+        canon = [{'path': 'nfs://pc/Media/Movies'}, {'path': 'nfs://pc/Media/TV/'}]
+        missing, extra = server.compare_sources(mine, canon)
+        self.assertEqual([s['path'] for s in missing], ['nfs://pc/Media/TV/'])
+        self.assertEqual([s['path'] for s in extra], ['nfs://pc/Kids/'])
+
+    def test_candidate_dirs(self):
+        dirs = candidate_dirs([{'path': 'nfs://192.168.1.10/D/Media/Movies/'}, {'path': 'multipath://x'}])
+        self.assertEqual(dirs, ['nfs://192.168.1.10/D/Media/Movies/', 'nfs://192.168.1.10/D/Media/',
+                                'nfs://192.168.1.10/D/', 'nfs://192.168.1.10/'])
+
+
+if __name__ == '__main__':
+    unittest.main()
