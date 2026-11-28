@@ -56,7 +56,7 @@ jobs:
           path: dist/KodiSharedLibrary-Setup-*.exe
 
       - uses: actions/upload-pages-artifact@v3
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         with:
           path: dist/site
 
@@ -70,7 +70,8 @@ jobs:
             dist/site/repo/service.sharedlibrary/service.sharedlibrary-*.zip
 
   pages:
-    if: github.event_name != 'pull_request'
+    # GitHub Pages only accepts deployments from the default branch.
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
     environment:
