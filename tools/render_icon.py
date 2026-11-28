@@ -10,8 +10,8 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
-OUTPUTS = [os.path.join(ROOT, 'addon', 'service.sharedlibrary', 'resources', 'icon.png'),
-           os.path.join(ROOT, 'addon', 'repository.kodisharedlibrary', 'icon.png')]
+OUTPUTS = [os.path.join(ROOT, 'addon', 'service.sharedlibrary', 'resources', 'logo.png'),
+           os.path.join(ROOT, 'addon', 'repository.kodisharedlibrary', 'logo.png')]
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8765
 
 PAGE = '''<!doctype html><html><head><meta charset="utf-8"><title>Render icon</title></head>

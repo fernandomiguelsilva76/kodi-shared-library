@@ -97,3 +97,62 @@ def local_path_seeds(kodi_major):
         return [dict(zip(keep, r)) for r in rows]
     finally:
         con.close()
+
+
+# -- browsing (this TV's library is the shared one, so Kodi's own API is enough) -----------
+def _date(s):
+    return (s or '')[:10]
+
+
+def movies():
+    res = kodi.rpc('VideoLibrary.GetMovies', {
+        'properties': ['title', 'year', 'playcount', 'dateadded', 'runtime', 'rating', 'plot', 'file', 'art', 'genre'],
+        'sort': {'method': 'sorttitle', 'order': 'ascending', 'ignorearticle': True}}) or {}
+    return res.get('movies', [])
+
+
+def tvshows():
+    res = kodi.rpc('VideoLibrary.GetTVShows', {
+        'properties': ['title', 'year', 'episode', 'watchedepisodes', 'season', 'dateadded', 'plot', 'art', 'genre'],
+        'sort': {'method': 'sorttitle', 'order': 'ascending', 'ignorearticle': True}}) or {}
+    return res.get('tvshows', [])
+
+
+def recently_added(limit=25):
+    m = (kodi.rpc('VideoLibrary.GetRecentlyAddedMovies', {
+        'properties': ['title', 'year', 'dateadded', 'playcount', 'art'], 'limits': {'start': 0, 'end': limit}})
+         or {}).get('movies', [])
+    e = (kodi.rpc('VideoLibrary.GetRecentlyAddedEpisodes', {
+        'properties': ['showtitle', 'season', 'episode', 'title', 'dateadded', 'playcount', 'art'],
+        'limits': {'start': 0, 'end': limit}}) or {}).get('episodes', [])
+    items = [('movie', x) for x in m] + [('episode', x) for x in e]
+    items.sort(key=lambda t: t[1].get('dateadded') or '', reverse=True)
+    return items[:limit]
+
+
+def movie_details(m):
+    return '\n'.join([
+        '[B]%s (%s)[/B]' % (m.get('title'), m.get('year') or '?'),
+        '',
+        'Watched: %s' % ('yes (%d times)' % m['playcount'] if m.get('playcount') else 'no'),
+        'Genre: %s' % (', '.join(m.get('genre') or []) or '-'),
+        'Runtime: %s min' % ((m.get('runtime') or 0) // 60),
+        'Rating: %.1f' % (m.get('rating') or 0),
+        'Added: %s' % _date(m.get('dateadded')),
+        'File: %s' % m.get('file'),
+        '',
+        m.get('plot') or '',
+    ])
+
+
+def show_details(s):
+    return '\n'.join([
+        '[B]%s (%s)[/B]' % (s.get('title'), s.get('year') or '?'),
+        '',
+        'Episodes watched: %d of %d' % (s.get('watchedepisodes') or 0, s.get('episode') or 0),
+        'Seasons: %s' % (s.get('season') or 0),
+        'Genre: %s' % (', '.join(s.get('genre') or []) or '-'),
+        'Added: %s' % _date(s.get('dateadded')),
+        '',
+        s.get('plot') or '',
+    ])

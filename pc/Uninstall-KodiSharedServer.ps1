@@ -9,6 +9,7 @@ param()
 $ErrorActionPreference = 'Continue'
 
 Unregister-ScheduledTask -TaskName 'Kodi Shared Library Backup' -Confirm:$false -ErrorAction SilentlyContinue
+Unregister-ScheduledTask -TaskName 'Kodi Shared Library Agent' -Confirm:$false -ErrorAction SilentlyContinue
 Get-NetFirewallRule -DisplayName 'Kodi Shared Library (MariaDB)' -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 
 Write-Host @'

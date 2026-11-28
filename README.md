@@ -60,6 +60,14 @@ turns Kodi's own setting off (so the two never run together) and offers once to 
 Settings (per TV): Add-ons > My add-ons > Services > Shared Video Library > Configure. Leaving the defaults
 on every TV is fine.
 
+**Library**: from the dashboard, browse the movies and TV shows (with posters, watched or not, episodes
+watched) and the recently added items.
+
+**Backups from the TV**: the dashboard's *Backups* shows the copies kept on the PC and lets you back up now,
+set the daily backup time (or turn it off), choose how many copies to keep, and delete a copy. The PC agent
+(every 15 minutes, and at startup) carries the requests out and checks every value a TV sends. Restoring is only
+done on the PC, because it replaces the library of every TV. Needs the PC setup 1.3.0 or newer.
+
 **Dashboard**: open the add-on (Add-ons > Program add-ons > Shared Video Library) to see the TVs (on/off, Kodi
 version, last check-in), the library totals, when the last update and clean ran and on which TV, and the safeguards.
 
@@ -77,7 +85,7 @@ that on one TV only; when you run it by hand, nothing changes.
 | One TV lacks a source the others have, so its clean deletes that content | The add-on keeps one shared list of sources and adds any missing source to every TV. Setup refuses to continue with different sources. |
 | Kodi auto-updates on one TV only (Play Store) and the libraries split | Every TV registers its Kodi version; mismatches are shown on screen. Turn off Play Store auto-update for Kodi and update all TVs together. |
 | `advancedsettings.xml` / `sources.xml` damaged by the add-on | Files that don't parse are never touched; every change keeps a timestamped `.bak`, and is written atomically. |
-| Something goes wrong anyway | Daily backup at 04:00 (30 kept) and a safety backup before any restore. Start menu > Kodi Shared Library > **Restore a backup**. |
+| Something goes wrong anyway | Daily backup (04:00 and 30 copies by default, set from the TVs) and a safety backup before any restore. Start menu > Kodi Shared Library > **Restore a backup**. |
 | Automatic clean after a scan | Setup turns Kodi's `cleanonupdate` off; cleaning is done by the coordinated, checked task above. |
 
 Need to remove many items on purpose? Add-on > **Allow a mass removal (15 min)**.

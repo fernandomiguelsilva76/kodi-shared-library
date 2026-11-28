@@ -68,6 +68,26 @@ function Invoke-MariaSql([string]$BinDir, [string]$Cnf, [string]$Sql) {
     }
 }
 
+# Runs one SQL statement and returns rows as string arrays (tab-separated output).
+# Use single quotes only inside $Sql (Windows PowerShell mangles double quotes passed to programs).
+function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+    $client = Get-MariaTool $BinDir @('mariadb.exe', 'mysql.exe')
+    $out = & $client "--defaults-extra-file=$Cnf" '--batch' '--skip-column-names' '--raw' '-e' $Sql 2>&1
+    if ($LASTEXITCODE -ne 0) { throw "MariaDB error: $($out -join ' ')" }
+    $rows = @()
+    foreach ($line in @($out)) {
+        if ($null -ne $line -and "$line" -ne '') { $rows += ,([string]$line -split "`t") }
+    }
+    return ,$rows
+}
+
+# Makes a value safe to put between single quotes in SQL.
+function ConvertTo-SqlText([string]$Text, [int]$Max = 250) {
+    $t = ($Text -replace "[^\w\s\.\:\-\(\)\[\]@,/]", '')
+    if ($t.Length -gt $Max) { $t = $t.Substring(0, $Max) }
+    return $t
+}
+
 function Protect-Folder([string]$Path) {
     # Only Administrators and SYSTEM can read it (passwords live here).
     & icacls $Path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null

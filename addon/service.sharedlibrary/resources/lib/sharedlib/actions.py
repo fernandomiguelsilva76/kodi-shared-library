@@ -350,16 +350,17 @@ def _c(color, text):
     return '[COLOR %s]%s[/COLOR]' % (color, text)
 
 
-def _item(label, label2, icon):
+def _item(label, label2, icon, poster=None):
     li = xbmcgui.ListItem(label, label2)
-    li.setArt({'icon': icon, 'thumb': icon})
+    li.setArt({'icon': poster or icon, 'thumb': poster or icon})
     return li
 
 
 def _pick(heading, rows):
-    """rows: list of (label, label2, icon, action or None).
+    """rows: list of (label, label2, icon, action or None[, poster]).
     Returns the chosen action, None for an information-only row, or False when cancelled."""
-    idx = xbmcgui.Dialog().select(heading, [_item(r[0], r[1], r[2]) for r in rows], useDetails=True)
+    items = [_item(r[0], r[1], r[2], r[4] if len(r) > 4 else None) for r in rows]
+    idx = xbmcgui.Dialog().select(heading, items, useDetails=True)
     action = rows[idx][3] if idx >= 0 else False
     if action:
         xbmc.sleep(150)  # let this dialog close before the next one opens
@@ -399,6 +400,179 @@ def _tv_rows(conn):
         rows.append((name, label2, 'DefaultNetwork.png',
                      lambda d=details, n=c['name']: xbmcgui.Dialog().textviewer('TV: %s' % n, d)))
     return rows
+
+
+# -- library browser ------------------------------------------------------------------
+def _browse(heading, rows):
+    """Shows a list until the user goes back; selecting a row runs its action (usually a details view)."""
+    while True:
+        action = _pick(heading, rows)
+        if action is False:
+            return
+        if action:
+            action()
+        xbmc.sleep(150)
+
+
+def _textview(title, text):
+    return lambda: xbmcgui.Dialog().textviewer(title, text)
+
+
+def _watched(n):
+    return _c(GREEN, 'Watched') if n else _c(GREY, 'Not watched')
+
+
+def library_screen():
+    try:
+        ms, ss = library.movies(), library.tvshows()
+    except kodi.RpcError as e:
+        kodi.ok('Could not read the library: %s' % e)
+        return
+    watched = sum(1 for m in ms if m.get('playcount'))
+    eps = sum(s.get('episode') or 0 for s in ss)
+    weps = sum(s.get('watchedepisodes') or 0 for s in ss)
+
+    def movie_rows():
+        return [('%s (%s)' % (m['title'], m.get('year') or '?'),
+                 '%s  |  added %s  |  %d min' % (_watched(m.get('playcount')), (m.get('dateadded') or '')[:10],
+                                                  (m.get('runtime') or 0) // 60),
+                 'DefaultMovies.png', _textview(m['title'], library.movie_details(m)),
+                 (m.get('art') or {}).get('poster')) for m in ms]
+
+    def show_rows():
+        rows = []
+        for s in ss:
+            total, seen = s.get('episode') or 0, s.get('watchedepisodes') or 0
+            prog = _c(GREEN, 'All watched') if total and seen >= total else '%d of %d episodes watched' % (seen, total)
+            rows.append(('%s (%s)' % (s['title'], s.get('year') or '?'),
+                         '%s  |  %s seasons  |  added %s' % (prog, s.get('season') or 0, (s.get('dateadded') or '')[:10]),
+                         'DefaultTVShows.png', _textview(s['title'], library.show_details(s)),
+                         (s.get('art') or {}).get('poster')))
+        return rows
+
+    def recent_rows():
+        rows = []
+        for kind, x in library.recently_added():
+            art = x.get('art') or {}
+            if kind == 'movie':
+                rows.append(('%s (%s)' % (x['title'], x.get('year') or '?'),
+                             'Movie  |  added %s  |  %s' % ((x.get('dateadded') or '')[:16], _watched(x.get('playcount'))),
+                             'DefaultMovies.png', None, art.get('poster')))
+            else:
+                rows.append(('%s  S%02dE%02d' % (x.get('showtitle'), x.get('season') or 0, x.get('episode') or 0),
+                             '%s  |  added %s  |  %s' % (x.get('title'), (x.get('dateadded') or '')[:16],
+                                                          _watched(x.get('playcount'))),
+                             'DefaultTVShows.png', None, art.get('tvshow.poster') or art.get('thumb')))
+        return rows
+
+    rows = [('Movies', '%d movies  |  %d watched  |  %d to watch' % (len(ms), watched, len(ms) - watched),
+             'DefaultMovies.png', lambda: _browse('Movies (%d)' % len(ms), movie_rows())),
+            ('TV shows', '%d shows  |  %d of %d episodes watched' % (len(ss), weps, eps),
+             'DefaultTVShows.png', lambda: _browse('TV shows (%d)' % len(ss), show_rows())),
+            ('Recently added', 'The latest movies and episodes', 'DefaultRecentlyAddedMovies.png',
+             lambda: _browse('Recently added', recent_rows()))]
+    _browse('Library', rows)
+
+
+# -- backups ------------------------------------------------------------------------------
+def _backup_summary(conn):
+    if not server.backups_available(conn):
+        return _c(RED, 'Run KodiSharedLibrary-Setup 1.3.0 or newer on the PC')
+    settings, meta, copies, _ = server.backup_overview(conn)
+    agent = meta.get('agent_seen') or {}
+    parts = ['%d %s' % (len(copies), 'copy' if len(copies) == 1 else 'copies')]
+    if copies:
+        parts.append('last %s' % server.ago(copies[0]['mins']))
+    parts.append(('daily at %s' % settings.get('time', '04:00')) if settings.get('enabled', '1') != '0'
+                 else _c(ORANGE, 'daily OFF'))
+    if agent.get('mins') is None or int(agent['mins']) > 40:
+        parts.append(_c(RED, 'PC agent not seen recently'))
+    return '  |  '.join(parts)
+
+
+def backups_screen():
+    me = kodi.device_name()
+
+    def load(conn):
+        return server.backup_overview(conn) if server.backups_available(conn) else 'old'
+
+    def change(fn, done_msg):
+        if _with_conn(lambda c: fn(c) or True):
+            kodi.notify(done_msg)
+
+    def back_up_now():
+        change(lambda c: server.request_backup(c, me), 'Backup requested: the PC makes it within 15 minutes.')
+
+    def change_daily():
+        options = ['Off'] + ['%02d:00' % h for h in range(24)]
+        idx = xbmcgui.Dialog().select('Daily backup', options)
+        if idx < 0:
+            return
+        if idx == 0:
+            change(lambda c: server.set_backup_setting(c, 'enabled', '0'), 'Daily backup turned off.')
+        else:
+            change(lambda c: (server.set_backup_setting(c, 'time', options[idx]),
+                              server.set_backup_setting(c, 'enabled', '1')),
+                   'Daily backup at %s.' % options[idx])
+
+    def change_keep():
+        choices = server.BACKUP_KEEP_CHOICES
+        idx = xbmcgui.Dialog().select('How many copies to keep', ['%d copies' % n for n in choices])
+        if idx >= 0:
+            change(lambda c: server.set_backup_setting(c, 'keep', str(choices[idx])),
+                   'Keeping %d copies; older ones are removed by the PC.' % choices[idx])
+
+    def delete_copy(name, created):
+        if kodi.yesno('Delete the backup from %s?\n\n%s\n\nIt cannot be undone.' % (created, name),
+                      yes='Delete', no='Cancel'):
+            change(lambda c: server.request_delete(c, name, me), 'Delete requested: the PC does it within 15 minutes.')
+
+    while True:
+        res = _with_conn(load)
+        if res is None:
+            return
+        if res == 'old':
+            kodi.ok('Managing backups from the TVs needs KodiSharedLibrary-Setup 1.3.0 or newer on the PC.\n'
+                    'Until then the PC keeps making its daily backup as before.')
+            return
+        settings, meta, copies, requests = res
+        agent = meta.get('agent_seen') or {}
+        last = meta.get('last_backup_result') or {}
+        rows = []
+        if agent.get('mins') is None or int(agent['mins']) > 40:
+            rows.append(('PC agent not seen recently', _c(RED, 'Is the PC on? Requests wait until it is.'),
+                         'DefaultIconWarning.png', None))
+        last_txt = last.get('v') or 'none yet'
+        if 'FAILED' in last_txt:
+            last_txt = _c(RED, last_txt)
+        rows.append(('Back up now', 'The PC makes it within 15 minutes  |  last result: %s' % last_txt,
+                     'DefaultAddonsUpdates.png', back_up_now))
+        enabled = settings.get('enabled', '1') != '0'
+        rows.append(('Daily backup: %s' % (('at %s' % settings.get('time', '04:00')) if enabled else 'OFF'),
+                     'If the PC is off at that time, it is made as soon as the PC is on', 'DefaultAddonService.png',
+                     change_daily))
+        rows.append(('Copies kept: %s' % settings.get('keep', '30'),
+                     'Older ones are removed automatically (copies taken before a restore are always kept)',
+                     'DefaultAddonService.png', change_keep))
+        for r in requests:
+            what = 'Back up now' if r['action'] == 'backup' else 'Delete %s' % (r['target'] or '')
+            color = {'pending': ORANGE, 'running': ORANGE, 'done': GREEN, 'failed': RED}.get(r['status'], GREY)
+            rows.append(('Request: %s' % what, '%s  |  by %s, %s%s' % (
+                _c(color, r['status']), r['requested_by'], server.ago(r['mins']),
+                ('  |  %s' % r['result']) if r['result'] else ''), 'DefaultIconInfo.png', None))
+        for cp in copies:
+            created = (cp['created'] or '')[:16]
+            rows.append(('Backup %s' % created, '%s  |  %s  |  %s' % (cp['reason'], server.human_size(cp['size_bytes']),
+                                                                     server.ago(cp['mins'])),
+                         'DefaultFile.png', lambda n=cp['name'], d=created: delete_copy(n, d)))
+        rows.append(('Restore a backup', 'Only on the PC: Start menu > Kodi Shared Library > Restore a backup',
+                     'DefaultIconInfo.png', None))
+        action = _pick('Backups on the PC (%d %s)' % (len(copies), 'copy' if len(copies) == 1 else 'copies'), rows)
+        if action is False:
+            return
+        if action:
+            action()
+        xbmc.sleep(200)
 
 
 def _kodi_startup_update():
@@ -557,10 +731,11 @@ def dashboard_rows():
             lib = '%d movies  |  %d TV shows  |  %d episodes' % (t['movies'], t['tvshows'], t['episodes'])
         else:
             lib = _c(ORANGE, 'Database not created yet')
-        rows.append(('Library', lib, 'DefaultMovies.png', None))
+        rows.append(('Library', lib, 'DefaultMovies.png', library_screen))
 
         summary, _ = _updates_info(conn)
         rows.append(('Library updates', summary, 'DefaultAddonsUpdates.png', updates_screen))
+        rows.append(('Backups', _backup_summary(conn), 'DefaultHardDisk.png', backups_screen))
 
         rows.extend(_tv_rows(conn))
 

@@ -44,6 +44,33 @@ CREATE TABLE IF NOT EXISTS tasks (
 ) ENGINE=InnoDB;
 INSERT IGNORE INTO tasks (task) VALUES ('scan'), ('clean');
 
+-- Backups managed from the TVs. The TVs only write settings and requests; the PC agent
+-- (Sync-KodiBackups.ps1, every 15 minutes) validates and carries them out, and publishes the list.
+CREATE TABLE IF NOT EXISTS backup_settings (
+  k VARCHAR(32) PRIMARY KEY,
+  v VARCHAR(64) NOT NULL
+) ENGINE=InnoDB;
+INSERT IGNORE INTO backup_settings (k, v) VALUES ('enabled', '1'), ('time', '04:00'), ('keep', '30');
+
+CREATE TABLE IF NOT EXISTS backups (
+  name       VARCHAR(128) PRIMARY KEY,
+  created    DATETIME,
+  size_bytes BIGINT,
+  reason     VARCHAR(64)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS backup_requests (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  action       VARCHAR(16) NOT NULL,
+  target       VARCHAR(128) NULL,
+  requested_by VARCHAR(128),
+  requested_at DATETIME NOT NULL,
+  status       VARCHAR(16) NOT NULL DEFAULT 'pending',
+  result       VARCHAR(255) NULL,
+  done_at      DATETIME NULL,
+  KEY k_status (status)
+) ENGINE=InnoDB;
+
 -- Mass-delete guard limits (per library table, within a window of minutes).
 -- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
 CREATE TABLE IF NOT EXISTS guard_config (
@@ -130,7 +157,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '2') ON DUPLICATE KEY UPDATE v = '2';
+INSERT INTO meta (k, v) VALUES ('schema_version', '3') ON DUPLICATE KEY UPDATE v = '3';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
@@ -142,6 +169,8 @@ GRANT SELECT ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE, DELETE ON kodi_shared.clients TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE, DELETE ON kodi_shared.sources TO 'kodi'@'__KODI_HOST__';
 GRANT UPDATE ON kodi_shared.tasks TO 'kodi'@'__KODI_HOST__';
+GRANT UPDATE (v) ON kodi_shared.backup_settings TO 'kodi'@'__KODI_HOST__';
+GRANT INSERT ON kodi_shared.backup_requests TO 'kodi'@'__KODI_HOST__';
 GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 
 -- Local read-only account used by the backups.

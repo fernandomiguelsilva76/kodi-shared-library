@@ -1,0 +1,118 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  PC agent for the backups managed from the TVs. Runs every 15 minutes (and at startup) as SYSTEM.
+
+.DESCRIPTION
+  - Carries out requests the TVs left in kodi_shared.backup_requests ("back up now", "delete this copy").
+  - Makes the daily backup at the time set from the TVs (or as soon as the PC is on, if it was off then).
+  - Keeps only the number of copies set from the TVs.
+  - Publishes the list of copies (kodi_shared.backups) and its own heartbeat, so the TVs can show them.
+  Everything a TV sends is validated here; restoring is only possible on the PC.
+#>
+[CmdletBinding()]
+param()
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$Root = $script:KslRoot
+$BackupDir = Join-Path $Root 'backups'
+$log = Join-Path $Root 'agent.log'
+function Log([string]$m) { Add-Content -Path $log -Value ("{0}  {1}" -f (Get-Date -Format 's'), $m) }
+
+$bin = Find-MariaDBBin
+$cnf = Join-Path $Root 'root.cnf'
+function Q([string]$Sql) { Invoke-MariaQuery $bin $cnf $Sql }
+function SetMeta([string]$k, [string]$v) {
+    Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('$k', '$(ConvertTo-SqlText $v)') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
+}
+function Get-Zips { @(Get-ChildItem $BackupDir -Filter '*.zip' -ErrorAction SilentlyContinue | Sort-Object Name -Descending) }
+
+function Invoke-Backup([string]$Reason, [int]$Keep) {
+    $script = Join-Path $PSScriptRoot 'Backup-KodiDatabase.ps1'
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $script -Reason $Reason -Keep $Keep 2>&1
+    $ok = ($LASTEXITCODE -eq 0)
+    $msg = if ($ok) { "OK ($Reason)" } else { "FAILED ($Reason): $(($out | Select-Object -Last 1))" }
+    SetMeta 'last_backup_at' (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+    SetMeta 'last_backup_result' $msg
+    Log "backup $msg"
+    if (-not $ok) { throw $msg }
+    return $msg
+}
+
+try {
+    if (-not $bin) { throw 'MariaDB not found' }
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'backup_requests'")) { throw 'Schema too old: run the setup 1.3.0 or newer' }
+    SetMeta 'agent_seen' (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+
+    # Settings from the TVs, validated.
+    $s = @{}
+    foreach ($r in (Q "SELECT k, v FROM kodi_shared.backup_settings")) { $s[$r[0]] = $r[1] }
+    $keep = 30
+    if ($s['keep'] -match '^\d{1,3}$' -and [int]$s['keep'] -ge 1 -and [int]$s['keep'] -le 365) { $keep = [int]$s['keep'] }
+    $time = if ($s['time'] -match '^([01]\d|2[0-3]):[0-5]\d$') { $s['time'] } else { '04:00' }
+    $enabled = ($s['enabled'] -ne '0')
+
+    # Requests from the TVs (several "back up now" in a row are done once).
+    $didBackup = $false
+    foreach ($r in (Q "SELECT id, action, IFNULL(target, ''), IFNULL(requested_by, '') FROM kodi_shared.backup_requests WHERE status = 'pending' ORDER BY id")) {
+        $id = [int]$r[0]; $action = $r[1]; $target = $r[2]; $by = $r[3]
+        Q "UPDATE kodi_shared.backup_requests SET status = 'running' WHERE id = $id" | Out-Null
+        try {
+            switch ($action) {
+                'backup' {
+                    if ($didBackup) { $res = 'Done together with the previous request' }
+                    else { $res = Invoke-Backup 'manual' $keep; $didBackup = $true }
+                }
+                'delete' {
+                    if ($target -notmatch '^[A-Za-z0-9._-]+\.zip$') { throw 'Invalid backup name' }
+                    $path = Join-Path $BackupDir $target
+                    if (-not (Test-Path $path -PathType Leaf)) { throw 'Backup not found' }
+                    if ((Get-Zips).Count -le 1) { throw 'Refused: it is the only backup left' }
+                    Remove-Item $path -Force
+                    $res = "Deleted $target"
+                    Log "deleted $target (asked by $by)"
+                }
+                default { throw "Unknown request '$action'" }
+            }
+            Q "UPDATE kodi_shared.backup_requests SET status = 'done', result = '$(ConvertTo-SqlText $res)', done_at = NOW() WHERE id = $id" | Out-Null
+        } catch {
+            $err = $_.Exception.Message
+            Q "UPDATE kodi_shared.backup_requests SET status = 'failed', result = '$(ConvertTo-SqlText $err)', done_at = NOW() WHERE id = $id" | Out-Null
+            Log "request $id ($action) failed: $err"
+        }
+    }
+
+    # Daily backup: at the set time, or as soon as the PC is on if it was off then.
+    if ($enabled) {
+        $today = Get-Date -Format 'yyyyMMdd'
+        $due = (Get-Date).Date.Add([TimeSpan]::Parse($time))
+        $doneToday = Get-Zips | Where-Object { $_.Name -like "$today-*-daily.zip" }
+        if ((Get-Date) -ge $due -and -not $doneToday) {
+            try { Invoke-Backup 'daily' $keep | Out-Null } catch { }
+        }
+    }
+
+    # Retention also applies when the TVs lower the number of copies.
+    Get-Zips | Where-Object { $_.Name -notmatch 'before-restore' } | Select-Object -Skip $keep |
+        ForEach-Object { Remove-Item $_.FullName -Force; Log "removed old backup $($_.Name)" }
+
+    # Publish the list for the TVs.
+    $values = @()
+    foreach ($z in (Get-Zips | Select-Object -First 200)) {
+        if ($z.BaseName -match '^(\d{8})-(\d{6})-(.+)$') {
+            $created = [datetime]::ParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', $null).ToString('yyyy-MM-dd HH:mm:ss')
+            $values += "('$(ConvertTo-SqlText $z.Name 128)', '$created', $($z.Length), '$(ConvertTo-SqlText $Matches[3] 64)')"
+        }
+    }
+    Q "DELETE FROM kodi_shared.backups" | Out-Null
+    if ($values) {
+        Q ("INSERT INTO kodi_shared.backups (name, created, size_bytes, reason) VALUES " + ($values -join ', ')) | Out-Null
+    }
+    # Keep the request history short.
+    Q "DELETE FROM kodi_shared.backup_requests WHERE done_at < NOW() - INTERVAL 30 DAY" | Out-Null
+    exit 0
+}
+catch {
+    Log "ERROR $($_.Exception.Message)"
+    exit 1
+}

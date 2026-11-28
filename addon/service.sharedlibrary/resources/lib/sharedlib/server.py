@@ -289,3 +289,52 @@ def ago(minutes):
     if m < 48 * 60:
         return '%d h ago' % (m // 60)
     return '%d days ago' % (m // 1440)
+
+
+# -- backups (managed from the TVs, carried out by the PC agent) ---------------------
+BACKUP_KEEP_CHOICES = [7, 14, 30, 60, 90]
+
+
+def backups_available(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'backup_requests'", ()))
+
+
+def backup_overview(conn):
+    settings = {r['k']: r['v'] for r in conn.query("SELECT k, v FROM kodi_shared.backup_settings")}
+    meta = {r['k']: r for r in conn.query(
+        "SELECT k, v, TIMESTAMPDIFF(MINUTE, CAST(v AS DATETIME), NOW()) AS mins FROM kodi_shared.meta "
+        "WHERE k IN ('agent_seen', 'last_backup_at', 'last_backup_result')")}
+    copies = conn.query("SELECT name, created, size_bytes, reason, TIMESTAMPDIFF(MINUTE, created, NOW()) AS mins "
+                        "FROM kodi_shared.backups ORDER BY created DESC")
+    requests = conn.query(
+        "SELECT id, action, target, requested_by, status, result, TIMESTAMPDIFF(MINUTE, requested_at, NOW()) AS mins "
+        "FROM kodi_shared.backup_requests WHERE status IN ('pending', 'running') "
+        "OR done_at > NOW() - INTERVAL 1 DAY ORDER BY id DESC LIMIT 8")
+    return settings, meta, copies, requests
+
+
+def request_backup(conn, by):
+    conn.query("INSERT INTO kodi_shared.backup_requests (action, requested_by, requested_at) VALUES ('backup', %s, NOW())",
+               (by,))
+
+
+def request_delete(conn, name, by):
+    conn.query("INSERT INTO kodi_shared.backup_requests (action, target, requested_by, requested_at) "
+               "VALUES ('delete', %s, %s, NOW())", (name, by))
+
+
+def set_backup_setting(conn, key, value):
+    valid = {'enabled': lambda v: v in ('0', '1'),
+             'time': lambda v: bool(re.match(r'^([01]\d|2[0-3]):[0-5]\d$', v)),
+             'keep': lambda v: v.isdigit() and 1 <= int(v) <= 365}
+    if key not in valid or not valid[key](value):
+        raise ValueError('Invalid backup setting %s=%s' % (key, value))
+    conn.query("UPDATE kodi_shared.backup_settings SET v = %s WHERE k = %s", (value, key))
+
+
+def human_size(n):
+    n = float(n or 0)
+    for unit in ('B', 'KB', 'MB', 'GB'):
+        if n < 1024 or unit == 'GB':
+            return ('%d %s' % (n, unit)) if unit == 'B' else ('%.1f %s' % (n, unit))
+        n /= 1024.0

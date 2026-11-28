@@ -182,19 +182,27 @@ try {
         -RemoteAddress LocalSubnet -Action Allow -Profile Any | Out-Null
     Write-Ok "Port $($secrets.port) open to the local network only"
 
-    # --- 7. Daily backup ---------------------------------------------------------------------
+    # --- 7. Backups: agent that follows the settings and requests made on the TVs ----------------
     Write-Step 'Backups'
-    foreach ($f in 'common.ps1', 'Backup-KodiDatabase.ps1', 'Restore-KodiDatabase.ps1') {
+    foreach ($f in 'common.ps1', 'Backup-KodiDatabase.ps1', 'Restore-KodiDatabase.ps1', 'Sync-KodiBackups.ps1') {
         Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $Root $f) -Force
     }
-    $action    = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$Root\Backup-KodiDatabase.ps1`""
-    $trigger   = New-ScheduledTaskTrigger -Daily -At 4am
+    # The old fixed 04:00 task is replaced by the agent (daily time and copies kept are set on the TVs).
+    Unregister-ScheduledTask -TaskName 'Kodi Shared Library Backup' -Confirm:$false -ErrorAction SilentlyContinue
+    $action    = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$Root\Sync-KodiBackups.ps1`""
+    $every     = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 15)
+    $atStart   = New-ScheduledTaskTrigger -AtStartup
     $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
-    $settings  = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Hours 2)
-    Register-ScheduledTask -TaskName 'Kodi Shared Library Backup' -Action $action -Trigger $trigger `
+    $settings  = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew `
+        -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+    Register-ScheduledTask -TaskName 'Kodi Shared Library Agent' -Action $action -Trigger @($every, $atStart) `
         -Principal $principal -Settings $settings -Force | Out-Null
-    Write-Ok 'Scheduled daily at 04:00 (or when the PC is next on); keeps 30 copies'
+    Write-Ok 'Agent scheduled every 15 minutes: daily backup (04:00 by default), requests from the TVs'
     & (Join-Path $Root 'Backup-KodiDatabase.ps1') -Reason 'setup'
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root 'Sync-KodiBackups.ps1')
+    if ($LASTEXITCODE -eq 0) { Write-Ok 'Backup list published for the TVs' }
+    else { Write-Warn2 "The agent reported a problem; see $Root\agent.log" }
 
     # --- 8. Shared folders: config for the TVs + add-on zips -----------------------------------
     Write-Step 'NFS shared folders'

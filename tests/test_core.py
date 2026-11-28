@@ -318,6 +318,20 @@ class LogicTests(unittest.TestCase):
         server.record_external(c, 'clean', 'Bedroom', 'by hand')
         self.assertIn('lease_until IS NULL OR lease_until < NOW()', c.sql[-1])  # never overrides a live lease
 
+    def test_backup_settings_are_validated(self):
+        c = FakeConn()
+        server.set_backup_setting(c, 'time', '23:30')
+        server.set_backup_setting(c, 'keep', '14')
+        server.set_backup_setting(c, 'enabled', '0')
+        self.assertEqual(len([s for s in c.sql if s.startswith('UPDATE kodi_shared.backup_settings')]), 3)
+        for k, v in (('time', '24:00'), ('time', "04:00'; DROP"), ('keep', '0'), ('keep', '999'), ('enabled', 'yes'),
+                     ('path', 'C:/')):
+            with self.assertRaises(ValueError):
+                server.set_backup_setting(c, k, v)
+        server.request_delete(c, "x'.zip", 'TV')
+        self.assertIn("'x\\'.zip'", c.sql[-1])  # escaped; the PC also only accepts [A-Za-z0-9._-]+.zip
+        self.assertEqual(server.human_size(1572864), '1.5 MB')
+
     def test_ago(self):
         self.assertEqual(server.ago(None), 'never')
         self.assertEqual(server.ago('0'), 'just now')
