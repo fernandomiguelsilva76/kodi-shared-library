@@ -123,6 +123,40 @@ function Get-Titles([string]$Kind) {
                  "LEFT(IFNULL(dateAdded, ''), 10) FROM $db.tvshow_view ORDER BY c00") @('title', 'episodes', 'watched', 'seasons', 'added')
 }
 
+$HistoryKinds = @{
+    added   = "'added'"
+    removed = "'removed', 'blocked'"
+    watched = "'watched', 'unwatched'"
+    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting'"
+}
+
+function Get-History([string]$Group, [string]$Search) {
+    $hasActivity = [bool](Q "SHOW TABLES FROM kodi_shared LIKE 'activity'")
+    $union = "SELECT ts, IF(blocked = 1, 'blocked', 'removed') AS kind, info AS item, tbl AS detail, client_host AS client " +
+             "FROM kodi_shared.delete_log WHERE tbl IN ('movie', 'tvshow', 'episode', 'musicvideo')"
+    if ($hasActivity) { $union += " UNION ALL SELECT ts, kind, item, detail, client FROM kodi_shared.activity" }
+    $sql = "SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i'), kind, IFNULL(item, ''), IFNULL(detail, ''), IFNULL(client, ''), " +
+           "TIMESTAMPDIFF(MINUTE, ts, NOW()) FROM ($union) h WHERE 1 = 1"
+    if ($HistoryKinds.ContainsKey($Group)) { $sql += " AND kind IN ($($HistoryKinds[$Group]))" }
+    if ($Search) { $sql += " AND item LIKE '%$((ConvertTo-SqlText $Search 80) -replace '[%_]', '')%'" }
+    $sql += " ORDER BY h.ts DESC LIMIT 500"
+    return Rows $sql @('ts', 'kind', 'item', 'detail', 'client', 'mins')
+}
+
+function Get-DemoHistory {
+    $e = @(
+        @('2026-11-28 21:40', 'watched', 'Reacher S03E01 - Persona Non Grata', 'episode', 'kodi@192.168.1.212', '8'),
+        @('2026-11-28 21:31', 'update', 'Library update on KODI SALA', 'automatic', 'kodi@192.168.1.216', '17'),
+        @('2026-11-28 21:31', 'added', 'Project Hail Mary (2026)', 'movie', 'kodi@192.168.1.216', '17'),
+        @('2026-11-28 21:02', 'removed', 'ksl-guard-v2 | Primetime (2026)', 'movie', 'kodi@192.168.1.216', '46'),
+        @('2026-11-28 20:30', 'backup', 'Backup made (manual)', '', 'PC', '78'),
+        @('2026-11-28 19:42', 'removed', 'ksl-guard-v1', 'tvshow', 'kodi@192.168.1.216', '186'),
+        @('2026-11-27 23:40', 'blocked', 'ksl-guard-v2 | Shelter (2026)', 'movie', 'kodi@192.168.1.212', '1308'),
+        @('2026-11-27 23:39', 'guard', 'Mass removal permission cancelled', 'on KODI PAIS', 'kodi@192.168.1.212', '1309'),
+        @('2026-11-27 20:05', 'tv', 'KODI PAIS joined the shared library', 'Kodi 21.2', 'kodi@192.168.1.212', '1495'))
+    return @($e | ForEach-Object { [pscustomobject]@{ ts = $_[0]; kind = $_[1]; item = $_[2]; detail = $_[3]; client = $_[4]; mins = $_[5] } })
+}
+
 function Invoke-Script([string]$Name, [string[]]$ScriptArgs) {
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root $Name) @ScriptArgs 2>&1
     return @{ ok = ($LASTEXITCODE -eq 0); output = (($out | ForEach-Object { "$_" }) -join "`n") }
@@ -203,6 +237,7 @@ function Invoke-Action([string]$Path, $Body) {
             $keep = [int](Q "SELECT v FROM kodi_shared.backup_settings WHERE k = 'keep'")[0][0]
             $r = Invoke-Script 'Backup-KodiDatabase.ps1' @('-Reason', 'manual', '-Keep', "$keep")
             Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            Add-Activity $bin $cnf 'backup' $(if ($r.ok) { 'Backup made (manual, PC dashboard)' } else { 'Backup FAILED (manual, PC dashboard)' })
             return @{ ok = $r.ok; message = $(if ($r.ok) { 'Backup made.' } else { "Backup failed: $($r.output)" }) }
         }
         '/api/settings' {
@@ -214,6 +249,7 @@ function Invoke-Action([string]$Path, $Body) {
             Q "UPDATE kodi_shared.backup_settings SET v = '$($Body.time)' WHERE k = 'time'" | Out-Null
             Q "UPDATE kodi_shared.backup_settings SET v = '$keep' WHERE k = 'keep'" | Out-Null
             Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            Add-Activity $bin $cnf 'setting' $(if ($enabled -eq '1') { "Daily backup at $($Body.time), keeping $keep copies" } else { "Daily backup off, keeping $keep copies" }) 'PC dashboard'
             return @{ ok = $true; message = 'Backup settings saved.' }
         }
         '/api/delete-backup' {
@@ -221,6 +257,7 @@ function Invoke-Action([string]$Path, $Body) {
             if ((Get-BackupFiles).Count -le 1) { throw 'Refused: it is the only backup left' }
             Remove-Item (Join-Path $BackupDir $Body.name) -Force
             Add-Content (Join-Path $Root 'agent.log') ("{0}  deleted {1} (PC dashboard)" -f (Get-Date -Format 's'), $Body.name)
+            Add-Activity $bin $cnf 'backup' "Backup deleted: $($Body.name)" 'PC dashboard'
             Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
             return @{ ok = $true; message = "Deleted $($Body.name)." }
         }
@@ -235,6 +272,7 @@ function Invoke-Action([string]$Path, $Body) {
             $min = [int]$Body.minutes
             if ($min -lt 0 -or $min -gt 60) { throw 'Invalid minutes' }
             Q "CALL kodi_shared.allow_mass_delete($min, 'PC dashboard')" | Out-Null
+            Add-Activity $bin $cnf 'guard' $(if ($min) { "Mass removal allowed for $min minutes" } else { 'Mass removal permission cancelled' }) 'PC dashboard'
             return @{ ok = $true; message = $(if ($min) { "Mass removal allowed for $min minutes." } else { 'Guard restored.' }) }
         }
         default { throw "Unknown action $Path" }
@@ -274,6 +312,7 @@ try {
                     '/logo.png' { if ($null -ne $logo) { Send $ctx 200 $logo 'image/png' } else { Send $ctx 404 @{ error = 'no logo' } } }
                     '/api/overview' { Send $ctx 200 $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
                     '/api/movies' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' }))) }
+                    '/api/history' { Send $ctx 200 (@($(if ($Demo) { Get-DemoHistory } else { Get-History $req.QueryString['group'] $req.QueryString['q'] }))) }
                     '/api/tvshows' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' }))) }
                     default { Send $ctx 404 @{ error = 'Not found' } }
                 }

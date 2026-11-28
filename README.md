@@ -68,6 +68,11 @@ set the daily backup time (or turn it off), choose how many copies to keep, and 
 (every 15 minutes, and at startup) carries the requests out and checks every value a TV sends. Restoring is only
 done on the PC, because it replaces the library of every TV. Needs the PC setup 1.3.0 or newer.
 
+**History**: on the TV (dashboard > *History*) and on the PC dashboard: everything added, removed (or blocked),
+watched or marked unwatched, every library update and clean, backups, restores, safeguard changes and TVs joining,
+with who did it and when. Kept for a year. Additions and watched changes are recorded by MariaDB itself, so changes
+made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.3 or newer.
+
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no

@@ -88,6 +88,14 @@ function ConvertTo-SqlText([string]$Text, [int]$Max = 250) {
     return $t
 }
 
+# Adds an entry to the library history (kodi_shared.activity). Never throws: history is best effort.
+function Add-Activity([string]$BinDir, [string]$Cnf, [string]$Kind, [string]$Item, [string]$Detail = '') {
+    try {
+        Invoke-MariaQuery $BinDir $Cnf ("INSERT INTO kodi_shared.activity (ts, kind, item, detail, client) VALUES " +
+            "(NOW(3), '$(ConvertTo-SqlText $Kind 32)', '$(ConvertTo-SqlText $Item 500)', '$(ConvertTo-SqlText $Detail 250)', 'PC')") | Out-Null
+    } catch { }
+}
+
 function Protect-Folder([string]$Path) {
     # Only Administrators and SYSTEM can read it (passwords live here).
     & icacls $Path /inheritance:r /grant:r '*S-1-5-32-544:(OI)(CI)F' '*S-1-5-18:(OI)(CI)F' | Out-Null

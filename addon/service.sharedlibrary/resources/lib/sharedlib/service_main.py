@@ -54,8 +54,12 @@ class Service(xbmc.Monitor):
                     return
                 if self.running == task:
                     server.finish(conn, task, kodi.state()['device_id'], 'ok')
+                    how = 'automatic'
                 else:
                     server.record_external(conn, task, kodi.device_name(), 'started outside the add-on')
+                    how = 'started by hand or by another program'
+                server.log_event(conn, 'update' if task == 'scan' else 'clean',
+                                 'Library %s on %s' % ('update' if task == 'scan' else 'clean', kodi.device_name()), how)
         except (MySQLError, OSError) as e:
             kodi.log('Could not record %s: %s' % (task, e), xbmc.LOGWARNING)
         finally:

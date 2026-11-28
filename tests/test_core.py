@@ -244,10 +244,11 @@ class XmlTests(unittest.TestCase):
 
 # ---------------------------------------------------------------- logic
 class FakeConn(object):
-    def __init__(self, triggers=None, dbs=('MyVideos121', 'MyVideos131')):
+    def __init__(self, triggers=None, dbs=('MyVideos121', 'MyVideos131'), history=False):
         self.sql = []
         self.triggers = triggers or {}
         self.dbs = dbs
+        self.history = history
 
     def query(self, sql, params=None):
         sql = mysql.format_query(sql, params)
@@ -256,9 +257,15 @@ class FakeConn(object):
             return [{'t': t} for t in ('movie', 'episode', 'files', 'tvshow', 'path')]
         if 'information_schema.TRIGGERS' in sql:
             return [{'TRIGGER_NAME': k, 'ACTION_STATEMENT': v} for k, v in self.triggers.items()]
+        if 'information_schema.ROUTINES' in sql and 'log_activity' in sql:
+            return [{'n': '1' if self.history else '0'}]
         if sql.startswith('SHOW DATABASES'):
             return [{'d': d} for d in self.dbs]
         return []
+
+    def scalar(self, sql, params=None):
+        rows = self.query(sql, params)
+        return list(rows[0].values())[0] if rows else None
 
 
 class LogicTests(unittest.TestCase):
@@ -270,11 +277,40 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(len(creates), 4)
         self.assertIn("BEFORE DELETE ON `MyVideos131`.`movie`", creates[2])
         self.assertIn("kodi_shared.guard_check('MyVideos131', 'movie', OLD.idMovie", creates[2])
-        current = {'ksl_guard_movie': 'CALL ... ksl-guard-v1 ...', 'ksl_guard_episode': 'CALL old version'}
+        current = {'ksl_guard_movie': 'CALL ... ksl-guard-v2 ...', 'ksl_guard_episode': 'CALL ... ksl-guard-v1 ...'}
         c2 = FakeConn(current)
         server.ensure_guard(c2, 'MyVideos131')
         self.assertFalse(any('ksl_guard_movie' in s for s in c2.sql if s.startswith(('CREATE', 'DROP'))))
         self.assertTrue(any(s.startswith('DROP TRIGGER') and 'ksl_guard_episode' in s for s in c2.sql))
+
+    def test_history_triggers_only_with_procedure(self):
+        # Without kodi_shared.log_activity on the server, no history trigger may be created
+        # (it would make Kodi's own inserts fail).
+        c = FakeConn(history=False)
+        server.ensure_guard(c, 'myvideos131')
+        self.assertFalse(any('ksl_log_' in s for s in c.sql if s.startswith('CREATE')))
+        c = FakeConn(history=True)
+        server.ensure_guard(c, 'myvideos131')
+        creates = {s.split('`.`')[1].split('`')[0]: s for s in c.sql if s.startswith('CREATE TRIGGER')}
+        self.assertIn('ksl_log_movie_add', creates)
+        self.assertIn('AFTER INSERT ON `myvideos131`.`movie`', creates['ksl_log_movie_add'])
+        self.assertIn('AFTER UPDATE ON `myvideos131`.`files`', creates['ksl_log_watched'])
+        self.assertIn("IF IFNULL(NEW.playCount, 0) <> IFNULL(OLD.playCount, 0) THEN", creates['ksl_log_watched'])
+        self.assertTrue(creates['ksl_log_watched'].rstrip().endswith('END IF; END'))
+        self.assertIn("ksl-log-v1", creates['ksl_log_episode_add'])
+        self.assertIn("ksl-guard-v2", creates['ksl_guard_episode'])
+        self.assertIn("(SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = OLD.idShow)", creates['ksl_guard_episode'])
+
+    def test_history_query(self):
+        c = FakeConn()
+        server.history(c, 'watched', 50, "Rea'cher%")
+        sql = c.sql[-1]
+        self.assertIn("kind IN ('watched', 'unwatched')", sql)
+        self.assertIn("LIKE '%Rea\\'cher%'", sql)
+        self.assertIn("DATE_FORMAT(ts, '%Y-%m-%d %H:%i')", sql)
+        self.assertTrue(sql.endswith('LIMIT 50'))
+        self.assertEqual(server.clean_info('ksl-guard-v1'), '(no title recorded)')
+        self.assertEqual(server.clean_info('ksl-guard-v2 | The Bear S01E08 - x'), 'The Bear S01E08 - x')
 
     def test_video_db_name(self):
         c = FakeConn()

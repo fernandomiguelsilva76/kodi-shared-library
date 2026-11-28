@@ -67,6 +67,7 @@ try {
         Write-Ok $f.BaseName
     }
     Add-Content (Join-Path $Root 'agent.log') ("{0}  restored {1}" -f (Get-Date -Format 's'), $chosen.Name)
+    Add-Activity $bin $rootCnf 'restore' "Library restored from $($chosen.Name)" ''
     Write-Host "`nRestore complete. You can open Kodi on the TVs again." -ForegroundColor Green
     Pause-IfInteractive
     exit 0

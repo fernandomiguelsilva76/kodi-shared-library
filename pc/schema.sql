@@ -71,6 +71,20 @@ CREATE TABLE IF NOT EXISTS backup_requests (
   KEY k_status (status)
 ) ENGINE=InnoDB;
 
+-- History of what happens to the library: added, watched, updates, cleans, backups, restores...
+-- (removals are in delete_log). Filled by triggers on the video database through log_activity,
+-- by the TVs and by the PC. Kept for a year.
+CREATE TABLE IF NOT EXISTS activity (
+  id     BIGINT AUTO_INCREMENT PRIMARY KEY,
+  ts     DATETIME(3) NOT NULL,
+  kind   VARCHAR(32) NOT NULL,
+  item   VARCHAR(512),
+  detail VARCHAR(255),
+  client VARCHAR(255),
+  KEY k_ts (ts),
+  KEY k_kind (kind, ts)
+) ENGINE=InnoDB;
+
 -- Mass-delete guard limits (per library table, within a window of minutes).
 -- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
 CREATE TABLE IF NOT EXISTS guard_config (
@@ -155,9 +169,22 @@ BEGIN
    WHERE id = 1;
 END $$
 
+-- Adds one history entry. Never raises an error: it runs inside Kodi's own inserts and updates,
+-- and a failure there must not break a library scan.
+DROP PROCEDURE IF EXISTS log_activity $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE log_activity(IN p_kind VARCHAR(32), IN p_item VARCHAR(512), IN p_detail VARCHAR(255))
+SQL SECURITY DEFINER
+BEGIN
+  DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+  IF p_item IS NOT NULL AND TRIM(p_item) <> '' THEN
+    INSERT INTO kodi_shared.activity (ts, kind, item, detail, client)
+      VALUES (NOW(3), LEFT(p_kind, 32), LEFT(p_item, 512), LEFT(p_detail, 255), USER());
+  END IF;
+END $$
+
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '3') ON DUPLICATE KEY UPDATE v = '3';
+INSERT INTO meta (k, v) VALUES ('schema_version', '4') ON DUPLICATE KEY UPDATE v = '4';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

@@ -49,9 +49,9 @@ try {
         Sort-Object Name -Descending | Select-Object -Skip $Keep |
         ForEach-Object { Remove-Item $_.FullName -Force; Log "Removed old backup $($_.Name)" }
 
-    # Trim the delete log (older than 180 days).
+    # Trim the history (older than a year).
     & $client "--defaults-extra-file=$(Join-Path $Root 'root.cnf')" '-e' `
-        'DELETE FROM kodi_shared.delete_log WHERE ts < NOW() - INTERVAL 180 DAY' 2>&1 | Out-Null
+        'DELETE FROM kodi_shared.delete_log WHERE ts < NOW() - INTERVAL 365 DAY; DELETE FROM kodi_shared.activity WHERE ts < NOW() - INTERVAL 365 DAY' 2>&1 | Out-Null
     exit 0
 }
 catch {

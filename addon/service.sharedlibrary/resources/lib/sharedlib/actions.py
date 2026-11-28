@@ -178,6 +178,7 @@ def setup():
             # 6. Point Kodi at the shared database.
             xmlfiles.apply_videodatabase(adv_path(), cfg['host'], cfg['port'], cfg['user'], cfg['password'])
             server.heartbeat(conn, device_id, name, kodi.local_ip(), version, major, None, kodi.ADDON_VERSION)
+            server.log_event(conn, 'tv', '%s joined the shared library' % name, 'Kodi %s' % version)
     except xmlfiles.XmlFileError as e:
         kodi.ok(str(e))
         return
@@ -283,7 +284,7 @@ def status():
         lines.append('[B]Latest removals[/B]')
         for r in server.recent_deletes(conn):
             flag = ' [COLOR red]BLOCKED[/COLOR]' if r['blocked'] == '1' else ''
-            lines.append('- %s %s: %s (%s)%s' % (r['ts'][:16], r['tbl'], r['info'], r['client_host'], flag))
+            lines.append('- %s %s: %s (%s)%s' % (r['ts'][:16], r['tbl'], server.clean_info(r['info']), r['client_host'], flag))
         return True
 
     _with_conn(body)
@@ -295,12 +296,14 @@ def allow_mass_delete():
                       'NFS share is offline).\n\nOnly allow it if you REALLY want to remove many items now. '
                       'It is allowed for 15 minutes, on every TV.', yes='Allow 15 min', no='Cancel'):
         return
-    if _with_conn(lambda c: server.allow_mass_delete(c, 15, kodi.device_name()) or True):
+    if _with_conn(lambda c: server.allow_mass_delete(c, 15, kodi.device_name()) or
+                  server.log_event(c, 'guard', 'Mass removal allowed for 15 minutes', 'on %s' % kodi.device_name()) or True):
         kodi.ok('Allowed for 15 minutes. Run the clean or removal now.')
 
 
 def cancel_allow():
-    if _with_conn(lambda c: server.allow_mass_delete(c, 0, kodi.device_name()) or True):
+    if _with_conn(lambda c: server.allow_mass_delete(c, 0, kodi.device_name()) or
+                  server.log_event(c, 'guard', 'Mass removal permission cancelled', 'on %s' % kodi.device_name()) or True):
         kodi.notify('Guard restored.')
 
 
@@ -497,7 +500,7 @@ def backups_screen():
         return server.backup_overview(conn) if server.backups_available(conn) else 'old'
 
     def change(fn, done_msg):
-        if _with_conn(lambda c: fn(c) or True):
+        if _with_conn(lambda c: fn(c) or server.log_event(c, 'setting', done_msg, 'on %s' % me) or True):
             kodi.notify(done_msg)
 
     def back_up_now():
@@ -573,6 +576,78 @@ def backups_screen():
         if action:
             action()
         xbmc.sleep(200)
+
+
+# -- history ------------------------------------------------------------------------------
+KIND_LABELS = {
+    'added': ('Added', GREEN, 'DefaultAddSource.png'),
+    'removed': ('Removed', ORANGE, 'DefaultIconWarning.png'),
+    'blocked': ('Blocked removal', RED, 'DefaultIconError.png'),
+    'watched': ('Watched', GREEN, 'DefaultTVShows.png'),
+    'unwatched': ('Marked unwatched', GREY, 'DefaultTVShows.png'),
+    'update': ('Library update', GREY, 'DefaultAddonsUpdates.png'),
+    'clean': ('Library clean', GREY, 'DefaultAddonsUpdates.png'),
+    'backup': ('Backup', GREY, 'DefaultHardDisk.png'),
+    'restore': ('Restore', ORANGE, 'DefaultHardDisk.png'),
+    'guard': ('Safeguard', ORANGE, 'DefaultIconInfo.png'),
+    'tv': ('TV', GREY, 'DefaultNetwork.png'),
+    'setting': ('Setting', GREY, 'DefaultAddonProgram.png'),
+}
+HISTORY_FILTERS = [('all', 'Everything'), ('added', 'Added'), ('removed', 'Removed and blocked'),
+                   ('watched', 'Watched'), ('system', 'Updates, backups and settings')]
+
+
+def _who(client, names):
+    ip = (client or '').split('@')[-1]
+    return 'PC' if client == 'PC' else names.get(ip, ip or '?')
+
+
+def history_screen():
+    group, search = 'all', ''
+    while True:
+        def load(conn):
+            names = {c['ip']: c['name'] for c in server.all_clients(conn) if c['ip']}
+            return server.history(conn, group, 200, search), names
+        res = _with_conn(load)
+        if res is None:
+            return
+        events, names = res
+        label = dict(HISTORY_FILTERS)[group]
+        rows = [('Show: %s' % label, 'Change what is listed', 'DefaultIconInfo.png', 'filter'),
+                ('Search: %s' % (search or 'all titles'), 'Find a title', 'DefaultAddonsSearch.png', 'search')]
+        for e in events:
+            text, color, icon = KIND_LABELS.get(e['kind'], (e['kind'], GREY, 'DefaultIconInfo.png'))
+            item = server.clean_info(e['item']) if e['kind'] in ('removed', 'blocked') else (e['item'] or '')
+            rows.append(('%s  %s' % (_c(color, text), item),
+                         '%s  |  %s  |  %s%s' % (e['ts'], server.ago(e['mins']), _who(e['client'], names),
+                                                 ('  |  %s' % e['detail']) if e['detail'] and e['kind'] not in
+                                                 ('removed', 'blocked', 'added', 'watched', 'unwatched') else ''),
+                         icon, None))
+        if len(rows) == 2:
+            rows.append(('Nothing yet', 'Events appear here as they happen', 'DefaultIconInfo.png', None))
+        action = _pick('History (%d)' % len(events), rows)
+        if action is False:
+            return
+        if action == 'filter':
+            idx = xbmcgui.Dialog().select('Show', [f[1] for f in HISTORY_FILTERS])
+            if idx >= 0:
+                group = HISTORY_FILTERS[idx][0]
+        elif action == 'search':
+            search = xbmcgui.Dialog().input('Search a title', search).strip()
+        xbmc.sleep(150)
+
+
+def _history_summary(conn):
+    try:
+        last = server.history(conn, 'all', 1)
+    except Exception:
+        return ''
+    if not last:
+        return 'Nothing yet'
+    e = last[0]
+    text = KIND_LABELS.get(e['kind'], (e['kind'],))[0]
+    item = server.clean_info(e['item']) if e['kind'] in ('removed', 'blocked') else (e['item'] or '')
+    return 'Last: %s %s, %s' % (text.lower(), item, server.ago(e['mins']))
 
 
 def _kodi_startup_update():
@@ -736,6 +811,7 @@ def dashboard_rows():
         summary, _ = _updates_info(conn)
         rows.append(('Library updates', summary, 'DefaultAddonsUpdates.png', updates_screen))
         rows.append(('Backups', _backup_summary(conn), 'DefaultHardDisk.png', backups_screen))
+        rows.append(('History', _history_summary(conn), 'DefaultYear.png', history_screen))
 
         rows.extend(_tv_rows(conn))
 

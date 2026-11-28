@@ -5,14 +5,26 @@ import re
 from .mysql import Connection, MySQLError, quote_ident
 from .xmlfiles import normalize_path
 
-GUARD_VERSION = 'ksl-guard-v1'
+GUARD_VERSION = 'ksl-guard-v2'   # bumping it makes every TV re-create the triggers
 
-# table -> (primary key column, SQL expression describing the deleted row)
+# table -> (primary key column, SQL expression describing the deleted row in a way a person recognises).
+# They run inside the trigger, so the row being deleted is still readable as OLD.*.
 GUARDED_TABLES = {
-    'movie': ('idMovie', 'OLD.c00'),
-    'tvshow': ('idShow', 'OLD.c00'),
-    'episode': ('idEpisode', "CONCAT_WS(' ', OLD.c00, CONCAT('S', OLD.c12, 'E', OLD.c13))"),
-    'musicvideo': ('idMVideo', 'OLD.c00'),
+    # "Title (2025)", or the file name when the movie has no title
+    'movie': ('idMovie', "CONCAT_WS(' ', COALESCE(NULLIF(OLD.c00, ''), "
+                         "(SELECT f.strFilename FROM files f WHERE f.idFile = OLD.idFile)), "
+                         "CONCAT('(', NULLIF(LEFT(OLD.premiered, 4), ''), ')'))"),
+    # title, or the show's folder when it has none (Kodi removes untitled placeholders while scanning)
+    'tvshow': ('idShow', "COALESCE(NULLIF(OLD.c00, ''), "
+                         "(SELECT CONCAT('untitled, folder ', p.strPath) FROM tvshowlinkpath l "
+                         "JOIN path p ON p.idPath = l.idPath WHERE l.idShow = OLD.idShow LIMIT 1), "
+                         "CONCAT('untitled TV show #', OLD.idShow))"),
+    # "Show S01E08 - Episode title"
+    'episode': ('idEpisode', "CONCAT(COALESCE((SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = OLD.idShow), "
+                             "'unknown show'), ' S', LPAD(IFNULL(OLD.c12, '?'), 2, '0'), 'E', "
+                             "LPAD(IFNULL(OLD.c13, '?'), 2, '0'), IF(IFNULL(OLD.c00, '') = '', '', "
+                             "CONCAT(' - ', OLD.c00)))"),
+    'musicvideo': ('idMVideo', "COALESCE(NULLIF(OLD.c00, ''), CONCAT('music video #', OLD.idMVideo))"),
     'files': ('idFile', 'OLD.strFilename'),
 }
 
@@ -118,29 +130,112 @@ def compare_sources(mine, canonical):
 
 
 # -- mass delete guard ------------------------------------------------------
+LOG_VERSION = 'ksl-log-v1'
+
+# "Show S01E08 - Title" for an episode row available as alias {r}
+_EPISODE_NAME = ("CONCAT(COALESCE((SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = {r}.idShow), 'unknown show'), "
+                 "' S', LPAD(IFNULL({r}.c12, '?'), 2, '0'), 'E', LPAD(IFNULL({r}.c13, '?'), 2, '0'), "
+                 "IF(IFNULL({r}.c00, '') = '', '', CONCAT(' - ', {r}.c00)))")
+_MOVIE_NAME = "CONCAT_WS(' ', {r}.c00, CONCAT('(', NULLIF(LEFT({r}.premiered, 4), ''), ')'))"
+
+# History triggers: name -> (timing/event, table, statement(s) ending with ';').
+LOG_TRIGGERS = {
+    'ksl_log_movie_add': ('AFTER INSERT', 'movie',
+                          "CALL kodi_shared.log_activity('added', %s, 'movie');" % _MOVIE_NAME.format(r='NEW')),
+    'ksl_log_tvshow_add': ('AFTER INSERT', 'tvshow', "CALL kodi_shared.log_activity('added', NEW.c00, 'tvshow');"),
+    'ksl_log_episode_add': ('AFTER INSERT', 'episode',
+                            "CALL kodi_shared.log_activity('added', %s, 'episode');" % _EPISODE_NAME.format(r='NEW')),
+    # Watched / not watched: only when the play count really changes (not on every resume point update).
+    'ksl_log_watched': ('AFTER UPDATE', 'files',
+                        "IF IFNULL(NEW.playCount, 0) <> IFNULL(OLD.playCount, 0) THEN "
+                        "CALL kodi_shared.log_activity(IF(IFNULL(NEW.playCount, 0) > 0, 'watched', 'unwatched'), "
+                        "COALESCE((SELECT %s FROM movie m WHERE m.idFile = NEW.idFile LIMIT 1), "
+                        "(SELECT %s FROM episode e WHERE e.idFile = NEW.idFile LIMIT 1), NEW.strFilename), "
+                        "IF(EXISTS (SELECT 1 FROM movie m WHERE m.idFile = NEW.idFile), 'movie', 'episode')); END IF;"
+                        % (_MOVIE_NAME.format(r='m'), _EPISODE_NAME.format(r='e'))),
+}
+
+
+def history_available(conn):
+    v = conn.scalar("SELECT COUNT(*) FROM information_schema.ROUTINES "
+                    "WHERE ROUTINE_SCHEMA = 'kodi_shared' AND ROUTINE_NAME = 'log_activity'")
+    return bool(v and int(v))
+
+
 def ensure_guard(conn, db_name):
-    """Creates/refreshes the BEFORE DELETE triggers on the video database. Returns list of tables guarded."""
+    """Creates/refreshes the add-on's triggers on the video database: the mass-delete guard (BEFORE DELETE)
+    and, when the PC setup provides kodi_shared.log_activity, the history triggers. Returns the guarded tables.
+    History triggers are never created without that procedure: a trigger calling a missing procedure would
+    make Kodi's own inserts fail."""
     db_q = quote_ident(db_name)
     tables = {list(r.values())[0] for r in conn.query('SHOW TABLES FROM %s' % db_q)}
     existing = {r['TRIGGER_NAME']: r['ACTION_STATEMENT'] for r in conn.query(
         "SELECT TRIGGER_NAME, ACTION_STATEMENT FROM information_schema.TRIGGERS "
-        "WHERE TRIGGER_SCHEMA = %s AND TRIGGER_NAME LIKE 'ksl\\_guard\\_%%'", (db_name,))}
-    guarded = []
-    for tbl, (pk, info) in sorted(GUARDED_TABLES.items()):
-        if tbl not in tables:
-            continue
-        trig = 'ksl_guard_%s' % tbl
+        "WHERE TRIGGER_SCHEMA = %s AND TRIGGER_NAME LIKE 'ksl\_%%'", (db_name,))}
+
+    wanted = {}   # name -> (timing/event, table, body, version marker)
+    for tbl, (pk, info) in GUARDED_TABLES.items():
         body = ("CALL kodi_shared.guard_check('%s', '%s', OLD.%s, CONCAT_WS(' | ', '%s', %s))"
                 % (db_name, tbl, pk, GUARD_VERSION, info))
-        if trig in existing and GUARD_VERSION in (existing[trig] or ''):
-            guarded.append(tbl)
+        wanted['ksl_guard_%s' % tbl] = ('BEFORE DELETE', tbl, body, GUARD_VERSION)
+    if history_available(conn):
+        for name, (timing, tbl, stmts) in LOG_TRIGGERS.items():
+            wanted[name] = (timing, tbl, "BEGIN SET @ksl_version = '%s'; %s END" % (LOG_VERSION, stmts), LOG_VERSION)
+
+    guarded = []
+    for name in sorted(wanted):
+        timing, tbl, body, marker = wanted[name]
+        if tbl not in tables:
             continue
-        if trig in existing:
-            conn.query('DROP TRIGGER %s.%s' % (db_q, quote_ident(trig)))
-        conn.query('CREATE TRIGGER %s.%s BEFORE DELETE ON %s.%s FOR EACH ROW %s'
-                   % (db_q, quote_ident(trig), db_q, quote_ident(tbl), body))
-        guarded.append(tbl)
-    return guarded
+        if name.startswith('ksl_guard_'):
+            guarded.append(tbl)
+        if name in existing and marker in (existing[name] or ''):
+            continue
+        if name in existing:
+            conn.query('DROP TRIGGER %s.%s' % (db_q, quote_ident(name)))
+        conn.query('CREATE TRIGGER %s.%s %s ON %s.%s FOR EACH ROW %s'
+                   % (db_q, quote_ident(name), timing, db_q, quote_ident(tbl), body))
+    return sorted(guarded)
+
+
+def log_event(conn, kind, item, detail=''):
+    """Adds a history entry from a TV (best effort: never fails the caller)."""
+    try:
+        if history_available(conn):
+            conn.query('CALL kodi_shared.log_activity(%s, %s, %s)', (kind, item, detail))
+    except Exception:
+        pass
+
+
+HISTORY_KINDS = {
+    'all': None,
+    'added': ('added',),
+    'removed': ('removed', 'blocked'),
+    'watched': ('watched', 'unwatched'),
+    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting'),
+}
+
+
+def history(conn, group='all', limit=200, search=''):
+    """Library history, newest first: removals (delete_log) plus everything in kodi_shared.activity."""
+    have_activity = bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'activity'", ()))
+    parts = ["SELECT ts, IF(blocked = 1, 'blocked', 'removed') AS kind, info AS item, tbl AS detail, "
+             "client_host AS client FROM kodi_shared.delete_log WHERE tbl IN ('movie', 'tvshow', 'episode', 'musicvideo')"]
+    if have_activity:
+        parts.append("SELECT ts, kind, item, detail, client FROM kodi_shared.activity")
+    # Concatenated, not %-formatted: the %% below must reach format_query intact.
+    sql = ("SELECT DATE_FORMAT(ts, '%%Y-%%m-%%d %%H:%%i') AS ts, kind, item, detail, client, "
+           "TIMESTAMPDIFF(MINUTE, ts, NOW()) AS mins FROM (" + ' UNION ALL '.join(parts) + ") h WHERE 1 = 1")
+    params = []
+    kinds = HISTORY_KINDS.get(group)
+    if kinds:
+        sql += ' AND kind IN (%s)' % ', '.join(['%s'] * len(kinds))
+        params.extend(kinds)
+    if search:
+        sql += ' AND item LIKE %s'
+        params.append('%' + search.replace('%', '').replace('_', '') + '%')
+    sql += ' ORDER BY h.ts DESC LIMIT %d' % int(limit)
+    return conn.query(sql, params)
 
 
 def guard_status(conn):
@@ -338,3 +433,9 @@ def human_size(n):
         if n < 1024 or unit == 'GB':
             return ('%d %s' % (n, unit)) if unit == 'B' else ('%.1f %s' % (n, unit))
         n /= 1024.0
+
+
+def clean_info(info):
+    """What was removed, without the internal trigger marker (old entries may have no title)."""
+    text = re.sub(r'^ksl-guard-v\d+\s*(\|\s*)?', '', info or '').strip()
+    return text or '(no title recorded)'

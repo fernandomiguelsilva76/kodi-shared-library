@@ -35,6 +35,7 @@ function Invoke-Backup([string]$Reason, [int]$Keep) {
     SetMeta 'last_backup_at' (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
     SetMeta 'last_backup_result' $msg
     Log "backup $msg"
+    Add-Activity $bin $cnf 'backup' $(if ($ok) { "Backup made ($Reason)" } else { "Backup FAILED ($Reason)" }) ''
     if (-not $ok) { throw $msg }
     return $msg
 }
@@ -71,6 +72,7 @@ try {
                     Remove-Item $path -Force
                     $res = "Deleted $target"
                     Log "deleted $target (asked by $by)"
+                    Add-Activity $bin $cnf 'backup' "Backup deleted: $target" "asked by $by"
                 }
                 default { throw "Unknown request '$action'" }
             }
@@ -94,7 +96,8 @@ try {
 
     # Retention also applies when the TVs lower the number of copies.
     Get-Zips | Where-Object { $_.Name -notmatch 'before-restore' } | Select-Object -Skip $keep |
-        ForEach-Object { Remove-Item $_.FullName -Force; Log "removed old backup $($_.Name)" }
+        ForEach-Object { Remove-Item $_.FullName -Force; Log "removed old backup $($_.Name)"
+                         Add-Activity $bin $cnf 'backup' "Old backup removed: $($_.Name)" "keeping $keep copies" }
 
     # Publish the list for the TVs.
     $values = @()
