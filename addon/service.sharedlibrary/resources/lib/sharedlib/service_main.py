@@ -10,8 +10,6 @@ from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
-SCAN_HOURS = [1, 3, 6, 12, 24]        # settings enum 'scan_interval'
-CLEAN_HOURS = [12, 24, 72, 168]       # settings enum 'clean_interval'
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
 
 
@@ -140,7 +138,7 @@ class Service(xbmc.Monitor):
         if start_due:
             min_age = START_SCAN_MIN_AGE
         elif kodi.setting_bool('auto_scan', True):
-            hours = SCAN_HOURS[min(max(kodi.setting_int('scan_interval', 2), 0), len(SCAN_HOURS) - 1)]
+            hours = kodi.SCAN_HOURS[min(max(kodi.setting_int("scan_interval", 2), 0), len(kodi.SCAN_HOURS) - 1)]
             min_age = hours * 60
         self.start_scan_done = True
         if min_age is not None:
@@ -153,7 +151,7 @@ class Service(xbmc.Monitor):
         if kodi.setting_bool('auto_clean', True) and not server.lease_active(conn, 'scan'):
             if not self.safe_to_clean(conn):
                 return
-            hours = CLEAN_HOURS[min(max(kodi.setting_int('clean_interval', 1), 0), len(CLEAN_HOURS) - 1)]
+            hours = kodi.CLEAN_HOURS[min(max(kodi.setting_int("clean_interval", 1), 0), len(kodi.CLEAN_HOURS) - 1)]
             if server.try_acquire(conn, 'clean', owner, name, hours * 60):
                 self.start_task(conn, 'clean', owner)
 

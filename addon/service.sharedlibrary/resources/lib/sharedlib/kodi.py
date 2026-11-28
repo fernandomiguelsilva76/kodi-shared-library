@@ -17,6 +17,9 @@ ADDON_NAME = 'Shared Video Library'
 ADDON_VERSION = ADDON.getAddonInfo('version')
 PROFILE_DIR = xbmcvfs.translatePath(ADDON.getAddonInfo('profile'))
 
+SCAN_HOURS = [1, 3, 6, 12, 24]      # settings enum 'scan_interval'
+CLEAN_HOURS = [12, 24, 72, 168]     # settings enum 'clean_interval'
+
 # Kodi major version -> video database schema number (MyVideosNNN).
 VIDEO_DB_VERSIONS = {19: 119, 20: 121, 21: 131}
 

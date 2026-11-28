@@ -360,37 +360,138 @@ def _pick(heading, rows):
     """rows: list of (label, label2, icon, action or None).
     Returns the chosen action, None for an information-only row, or False when cancelled."""
     idx = xbmcgui.Dialog().select(heading, [_item(r[0], r[1], r[2]) for r in rows], useDetails=True)
-    return rows[idx][3] if idx >= 0 else False
-
-
-def tvs_screen():
-    def body(conn):
-        me = kodi.state()['device_id']
-        _, my_major = kodi.kodi_version()
-        rows = []
-        for c in server.all_clients(conn):
-            on = c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES
-            name = c['name'] + (' (this TV)' if c['device_id'] == me else '')
-            state = _c(GREEN, 'On now') if on else _c(GREY, 'Off - seen %s' % server.ago(c['mins']))
-            version = 'Kodi %s' % c['kodi_version']
-            if c['kodi_major'] and int(c['kodi_major']) != my_major:
-                version = _c(RED, version + ' - different version!')
-            label2 = '%s  |  %s  |  add-on %s  |  %s' % (state, version, c['addon_version'], c['ip'] or 'no IP yet')
-            details = ('%s\n\nStatus: %s\nKodi: %s\nAdd-on: %s\nIP: %s\nDatabase: %s\nLast check-in: %s'
-                       % (c['name'], 'on' if on else 'off', c['kodi_version'], c['addon_version'], c['ip'] or '-',
-                          c['db_name'] or 'not created yet', c['last_seen']))
-            rows.append((name, label2, 'DefaultNetwork.png',
-                         lambda d=details: xbmcgui.Dialog().textviewer('TV details', d)))
-        return rows
-    rows = _with_conn(body)
-    if rows is None:
-        return
-    if not rows:
-        kodi.ok('No TVs registered yet.')
-        return
-    action = _pick('TVs using the shared library', rows)
+    action = rows[idx][3] if idx >= 0 else False
     if action:
-        action()
+        xbmc.sleep(150)  # let this dialog close before the next one opens
+    return action
+
+
+def _tv_rows(conn):
+    """One dashboard row per registered TV; selecting it shows its details."""
+    me = kodi.state()['device_id']
+    _, my_major = kodi.kodi_version()
+    rows = []
+    for c in server.all_clients(conn):
+        on = c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES
+        this = c['device_id'] == me
+        name = 'TV: %s%s' % (c['name'], '  (this TV)' if this else '')
+        state = _c(GREEN, 'On now') if on else _c(GREY, 'Off, last seen %s' % server.ago(c['mins']))
+        version = 'Kodi %s' % c['kodi_version']
+        different = bool(c['kodi_major']) and int(c['kodi_major']) != my_major
+        if different:
+            version = _c(RED, version + ' (different version!)')
+        label2 = '%s  |  %s  |  add-on %s' % (state, version, c['addon_version'])
+        details = '\n'.join([
+            '[B]%s[/B]%s' % (c['name'], '  (this TV)' if this else ''),
+            '',
+            'Status:         %s' % ('[COLOR %s]on now[/COLOR]' % GREEN if on else
+                                    'off, last seen %s (%s)' % (server.ago(c['mins']), c['last_seen'])),
+            'Kodi version:   %s%s' % (c['kodi_version'],
+                                      '  [COLOR %s]different from this TV: they do not share the library[/COLOR]'
+                                      % RED if different else ''),
+            'Add-on version: %s' % c['addon_version'],
+            'IP address:     %s' % (c['ip'] or 'not known yet'),
+            'Library:        %s' % (c['db_name'] or 'not created yet'),
+            'Last check-in:  %s' % c['last_seen'],
+            '',
+            'Each TV checks in every 5 minutes while Kodi is open.',
+        ])
+        rows.append((name, label2, 'DefaultNetwork.png',
+                     lambda d=details, n=c['name']: xbmcgui.Dialog().textviewer('TV: %s' % n, d)))
+    return rows
+
+
+def _kodi_startup_update():
+    """Kodi's own 'Update library on startup' (True/False, None if unknown)."""
+    try:
+        return bool((kodi.rpc('Settings.GetSettingValue', {'setting': 'videolibrary.updateonstartup'}) or {})
+                    .get('value'))
+    except kodi.RpcError:
+        return None
+
+
+def _library_auto_update():
+    try:
+        d = kodi.rpc('Addons.GetAddonDetails', {'addonid': 'service.libraryautoupdate', 'properties': ['enabled']})
+    except kodi.RpcError:
+        return 'not installed'
+    return 'enabled' if (d or {}).get('addon', {}).get('enabled') else 'disabled'
+
+
+def _updates_info(conn):
+    """(dashboard summary, rows for the 'Library updates' screen) from this TV's settings and the shared tasks."""
+    on_start = kodi.setting_bool('scan_on_start', True)
+    regular = kodi.setting_bool('auto_scan', True)
+    clean = kodi.setting_bool('auto_clean', True)
+    scan_h = kodi.SCAN_HOURS[min(max(kodi.setting_int('scan_interval', 2), 0), len(kodi.SCAN_HOURS) - 1)]
+    clean_h = kodi.CLEAN_HOURS[min(max(kodi.setting_int('clean_interval', 1), 0), len(kodi.CLEAN_HOURS) - 1)]
+    native = _kodi_startup_update()
+    lau = _library_auto_update()
+    tasks_ok = server.tasks_available(conn)
+
+    last = {}
+    if tasks_ok:
+        for t in server.task_status_ago(conn):
+            if t['running'] == '1':
+                last[t['task']] = _c(ORANGE, 'running now on %s' % t['last_by'])
+            elif t['mins_ago'] is not None:
+                last[t['task']] = 'last %s on %s' % (server.ago(t['mins_ago']), t['last_by'])
+            else:
+                last[t['task']] = 'not run yet'
+
+    def onoff(v):
+        return _c(GREEN, 'ON') if v else _c(GREY, 'OFF')
+
+    def hours(h):
+        return '%d hours' % h if h < 48 else '%d days' % (h // 24)
+
+    if native is None:
+        native_txt = 'unknown'
+    elif native and on_start:
+        native_txt = _c(ORANGE, 'ON (turned off at the next Kodi start)')
+    elif native:
+        native_txt = 'ON'
+    else:
+        native_txt = 'OFF' + (' (this add-on does it)' if on_start else '')
+    lau_txt = _c(RED, 'ENABLED: disable it to avoid double updates') if lau == 'enabled' else lau.capitalize()
+
+    if not tasks_ok:
+        summary = _c(RED, 'Off: run KodiSharedLibrary-Setup 1.1.0 or newer on the PC')
+    else:
+        parts = ['At start %s' % onoff(on_start),
+                 ('Every %s' % hours(scan_h)) if regular else 'Regular OFF',
+                 ('Clean every %s' % hours(clean_h)) if clean else 'Clean OFF']
+        summary = '  |  '.join(parts) + '  |  Update %s' % last.get('scan', 'not run yet')
+    rows = [
+        ('Update when Kodi starts: %s' % ('ON' if on_start else 'OFF'),
+         'Kodi\'s own "Update library on startup": %s' % native_txt, 'DefaultAddonsUpdates.png', None),
+        ('Regular update: %s' % (('every %s' % hours(scan_h)) if regular else 'OFF'),
+         last.get('scan', '') or ' ', 'DefaultAddonsUpdates.png', None),
+        ('Regular clean: %s' % (('every %s' % hours(clean_h)) if clean else 'OFF'),
+         (last.get('clean', '') + '  |  only when every source is reachable').strip(' |'), 'DefaultAddonsUpdates.png',
+         None),
+        ('Library Auto Update add-on', lau_txt, 'DefaultAddonService.png', None),
+        ('Change these settings', 'They apply to this TV; whichever TV is on does the job',
+         'DefaultAddonProgram.png', kodi.ADDON.openSettings),
+    ]
+    if not tasks_ok:
+        rows.insert(0, ('Automatic updates are off', _c(RED, 'Run KodiSharedLibrary-Setup 1.1.0 or newer on the PC'),
+                        'DefaultIconError.png', None))
+    return summary, rows
+
+
+def updates_screen():
+    res = _with_conn(_updates_info)
+    if not res:
+        return
+    while True:
+        action = _pick('Library updates (settings of this TV)', res[1])
+        if action is False:
+            return
+        if action:
+            action()
+            return
+        xbmc.sleep(150)
 
 
 def safeguards_screen():
@@ -450,14 +551,7 @@ def dashboard_rows():
 
     def body(conn):
         db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
-        clients = server.all_clients(conn)
-        on = sum(1 for c in clients if c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES)
-        majors = {int(c['kodi_major']) for c in clients if c['kodi_major']}
-        tvs = '%d registered  |  %d on now' % (len(clients), on)
-        if len(majors) > 1:
-            tvs += '  |  ' + _c(RED, 'different Kodi versions!')
-        rows = [('TVs', tvs, 'DefaultNetwork.png', tvs_screen)]
-
+        rows = []
         if db:
             t = server.library_totals(conn, db)
             lib = '%d movies  |  %d TV shows  |  %d episodes' % (t['movies'], t['tvshows'], t['episodes'])
@@ -465,19 +559,10 @@ def dashboard_rows():
             lib = _c(ORANGE, 'Database not created yet')
         rows.append(('Library', lib, 'DefaultMovies.png', None))
 
-        if server.tasks_available(conn):
-            parts = []
-            for t in server.task_status_ago(conn):
-                label = 'Update' if t['task'] == 'scan' else 'Clean'
-                if t['running'] == '1':
-                    parts.append('%s %s on %s' % (label, _c(ORANGE, 'running now'), t['last_by']))
-                else:
-                    parts.append('%s %s%s' % (label, server.ago(t['mins_ago']),
-                                              (' on %s' % t['last_by']) if t['mins_ago'] is not None else ''))
-            auto = '  |  '.join(parts)
-        else:
-            auto = _c(RED, 'Off: run KodiSharedLibrary-Setup 1.1.0 or newer on the PC')
-        rows.append(('Automatic updates', auto, 'DefaultAddonsUpdates.png', kodi.ADDON.openSettings))
+        summary, _ = _updates_info(conn)
+        rows.append(('Library updates', summary, 'DefaultAddonsUpdates.png', updates_screen))
+
+        rows.extend(_tv_rows(conn))
 
         _, ov = server.guard_status(conn)
         blocked = server.blocked_count(conn)
@@ -504,11 +589,13 @@ def menu():
             action = _pick(kodi.ADDON_NAME, dashboard_rows())
             if action is False:
                 return
-            if action is None:   # information-only row: just show the dashboard again
-                continue
-            action()
-            if action in (setup, disable, back_online):
-                return
+            if action is not None:
+                action()
+                if action in (setup, disable, back_online):
+                    return
+            # Let the previous dialog finish closing: on some Android TVs a dialog opened right away
+            # closes again at once, which looked like "clicking exits".
+            xbmc.sleep(200)
     except Exception as e:
         # Show the real error on screen (and keep it) instead of Kodi's generic "check the log".
         import traceback
