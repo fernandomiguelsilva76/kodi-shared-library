@@ -342,31 +342,179 @@ def disable():
     kodi.ask_restart('Done. You can now disable or uninstall this add-on if you like.')
 
 
-def menu():
+# -- dashboard ---------------------------------------------------------------------
+GREEN, ORANGE, RED, GREY = 'FF2ECC71', 'FFF39C12', 'FFE74C3C', 'FF9E9E9E'
+
+
+def _c(color, text):
+    return '[COLOR %s]%s[/COLOR]' % (color, text)
+
+
+def _item(label, label2, icon):
+    li = xbmcgui.ListItem(label, label2)
+    li.setArt({'icon': icon, 'thumb': icon})
+    return li
+
+
+def _pick(heading, rows):
+    """rows: list of (label, label2, icon, action or None).
+    Returns the chosen action, None for an information-only row, or False when cancelled."""
+    idx = xbmcgui.Dialog().select(heading, [_item(r[0], r[1], r[2]) for r in rows], useDetails=True)
+    return rows[idx][3] if idx >= 0 else False
+
+
+def tvs_screen():
+    def body(conn):
+        me = kodi.state()['device_id']
+        _, my_major = kodi.kodi_version()
+        rows = []
+        for c in server.all_clients(conn):
+            on = c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES
+            name = c['name'] + (' (this TV)' if c['device_id'] == me else '')
+            state = _c(GREEN, 'On now') if on else _c(GREY, 'Off - seen %s' % server.ago(c['mins']))
+            version = 'Kodi %s' % c['kodi_version']
+            if c['kodi_major'] and int(c['kodi_major']) != my_major:
+                version = _c(RED, version + ' - different version!')
+            label2 = '%s  |  %s  |  add-on %s  |  %s' % (state, version, c['addon_version'], c['ip'] or 'no IP yet')
+            details = ('%s\n\nStatus: %s\nKodi: %s\nAdd-on: %s\nIP: %s\nDatabase: %s\nLast check-in: %s'
+                       % (c['name'], 'on' if on else 'off', c['kodi_version'], c['addon_version'], c['ip'] or '-',
+                          c['db_name'] or 'not created yet', c['last_seen']))
+            rows.append((name, label2, 'DefaultNetwork.png',
+                         lambda d=details: xbmcgui.Dialog().textviewer('TV details', d)))
+        return rows
+    rows = _with_conn(body)
+    if rows is None:
+        return
+    if not rows:
+        kodi.ok('No TVs registered yet.')
+        return
+    action = _pick('TVs using the shared library', rows)
+    if action:
+        action()
+
+
+def safeguards_screen():
+    def body(conn):
+        _, ov = server.guard_status(conn)
+        active = ov.get('active') == '1'
+        blocked = server.blocked_count(conn)
+        rows = [('Details and latest removals', 'Limits, every TV, sources and the last removals',
+                 'DefaultIconInfo.png', status)]
+        if active:
+            rows.append(('Cancel the mass-removal permission', _c(ORANGE, 'Allowed until %s' % ov['allow_until']),
+                         'DefaultIconWarning.png', cancel_allow))
+        else:
+            rows.append(('Allow a mass removal (15 min)', 'Only when you really want to remove many items',
+                         'DefaultIconWarning.png', allow_mass_delete))
+        summary = _c(GREEN, 'Active') + ('  |  %d blocked in the last 30 days' % blocked if blocked else '')
+        return summary, rows
+    res = _with_conn(body)
+    if not res:
+        return
+    action = _pick('Safeguards: %s' % res[0], res[1])
+    if action:
+        action()
+
+
+def this_tv_screen():
     st = kodi.state()
     configured = current_cfg() is not None
-    entries = []
+    rows = []
     if st.get('offline'):
-        entries.append(('Switch back to the shared library', back_online))
-    entries.append(('Set up this TV' if not configured else 'Set up again', setup))
-    entries.append(('Status and safeguards', status))
+        rows.append(('Switch back to the shared library', 'The server is reachable again?', 'DefaultAddonsUpdates.png',
+                     back_online))
+    rows.append(('Set up again' if configured else 'Set up this TV', 'Find the server and connect this TV',
+                 'DefaultAddonService.png', setup))
+    rows.append(('Settings', 'Automatic updates, name of this TV', 'DefaultAddonProgram.png', kodi.ADDON.openSettings))
     if configured:
-        entries += [('Allow a mass removal (15 min)', allow_mass_delete),
-                    ('Cancel the permission', cancel_allow),
-                    ('Restore saved watched state', restore_watched)]
+        rows.append(('Restore saved watched state', 'Merge the watched state saved at setup', 'DefaultTVShows.png',
+                     restore_watched))
     if configured or st.get('offline'):
-        entries.append(('Switch this TV back to the local library', disable))
-    choice = xbmcgui.Dialog().select(kodi.ADDON_NAME, [e[0] for e in entries])
-    if choice < 0:
-        return
+        rows.append(('Switch this TV back to the local library', 'Leave the shared library on this TV',
+                     'DefaultIconWarning.png', disable))
+    action = _pick(kodi.device_name(), rows)
+    if action:
+        action()
+
+
+def dashboard_rows():
+    st = kodi.state()
+    cfg = current_cfg()
+    version, major = kodi.kodi_version()
+    if not cfg:
+        if st.get('offline'):
+            return [('Offline - using the local library', _c(ORANGE, 'Switch back when the server is reachable'),
+                     'DefaultIconWarning.png', back_online),
+                    ('This TV', kodi.device_name(), 'DefaultAddonProgram.png', this_tv_screen)]
+        return [('Set up this TV', 'Connect this TV to the shared library on your PC', 'DefaultAddonService.png', setup)]
+
+    def body(conn):
+        db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
+        clients = server.all_clients(conn)
+        on = sum(1 for c in clients if c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES)
+        majors = {int(c['kodi_major']) for c in clients if c['kodi_major']}
+        tvs = '%d registered  |  %d on now' % (len(clients), on)
+        if len(majors) > 1:
+            tvs += '  |  ' + _c(RED, 'different Kodi versions!')
+        rows = [('TVs', tvs, 'DefaultNetwork.png', tvs_screen)]
+
+        if db:
+            t = server.library_totals(conn, db)
+            lib = '%d movies  |  %d TV shows  |  %d episodes' % (t['movies'], t['tvshows'], t['episodes'])
+        else:
+            lib = _c(ORANGE, 'Database not created yet')
+        rows.append(('Library', lib, 'DefaultMovies.png', None))
+
+        if server.tasks_available(conn):
+            parts = []
+            for t in server.task_status_ago(conn):
+                label = 'Update' if t['task'] == 'scan' else 'Clean'
+                if t['running'] == '1':
+                    parts.append('%s %s on %s' % (label, _c(ORANGE, 'running now'), t['last_by']))
+                else:
+                    parts.append('%s %s%s' % (label, server.ago(t['mins_ago']),
+                                              (' on %s' % t['last_by']) if t['mins_ago'] is not None else ''))
+            auto = '  |  '.join(parts)
+        else:
+            auto = _c(RED, 'Off: run KodiSharedLibrary-Setup 1.1.0 or newer on the PC')
+        rows.append(('Automatic updates', auto, 'DefaultAddonsUpdates.png', kodi.ADDON.openSettings))
+
+        _, ov = server.guard_status(conn)
+        blocked = server.blocked_count(conn)
+        guard = _c(GREEN, 'Active')
+        if ov.get('active') == '1':
+            guard = _c(ORANGE, 'Mass removal allowed until %s' % ov['allow_until'])
+        elif blocked:
+            guard += '  |  %d blocked in the last 30 days' % blocked
+        rows.append(('Safeguards', guard, 'DefaultIconInfo.png', safeguards_screen))
+        rows.append(('This TV', '%s  |  Kodi %s' % (kodi.device_name(), version), 'DefaultAddonProgram.png',
+                     this_tv_screen))
+        return rows
+
+    rows = _with_conn(body)
+    if rows is None:  # server unreachable: still offer the TV options
+        rows = [('Server unreachable', _c(RED, 'Cannot reach %s' % cfg['host']), 'DefaultIconError.png', None),
+                ('This TV', kodi.device_name(), 'DefaultAddonProgram.png', this_tv_screen)]
+    return rows
+
+
+def menu():
     try:
-        entries[choice][1]()
+        while True:
+            action = _pick(kodi.ADDON_NAME, dashboard_rows())
+            if action is False:
+                return
+            if action is None:   # information-only row: just show the dashboard again
+                continue
+            action()
+            if action in (setup, disable, back_online):
+                return
     except Exception as e:
         # Show the real error on screen (and keep it) instead of Kodi's generic "check the log".
         import traceback
         detail = traceback.format_exc()
         kodi.log('Unexpected error: %s' % detail, xbmc.LOGERROR)
-        kodi.save_json('last-error.json', {'when': kodi.timestamp(), 'action': entries[choice][0], 'error': detail})
+        kodi.save_json('last-error.json', {'when': kodi.timestamp(), 'error': detail})
         xbmcgui.Dialog().textviewer(kodi.ADDON_NAME + ' - unexpected error',
                                     'Nothing else was changed. Please send a photo of this screen.\n\n'
                                     '%s: %s\n\n%s' % (type(e).__name__, e, detail))

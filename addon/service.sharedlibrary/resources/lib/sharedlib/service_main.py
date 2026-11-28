@@ -105,6 +105,7 @@ class Service(xbmc.Monitor):
                 # Right after the checks (a few seconds after Kodi starts): the startup scan.
                 if self.startup_checks(conn, st, version, major, db) and db:
                     self.auto_tasks(conn, st)
+                    self.sync_kodi_startup_update(conn)
             elif not self.first_tick and db:
                 self.auto_tasks(conn, st)
 
@@ -128,18 +129,26 @@ class Service(xbmc.Monitor):
                 server.finish(conn, self.running, owner, 'ended')
                 self.running = None
             return
+        start_due = not self.start_scan_done and kodi.setting_bool('scan_on_start', True)
         if kodi.is_playing() or xbmc.getCondVisibility('Library.IsScanningVideo'):
+            if start_due:
+                kodi.log('Startup update skipped: something is playing or Kodi is already scanning')
+                self.start_scan_done = True
             return
 
-        if kodi.setting_bool('auto_scan', True):
+        min_age = None
+        if start_due:
+            min_age = START_SCAN_MIN_AGE
+        elif kodi.setting_bool('auto_scan', True):
             hours = SCAN_HOURS[min(max(kodi.setting_int('scan_interval', 2), 0), len(SCAN_HOURS) - 1)]
             min_age = hours * 60
-            if not self.start_scan_done and kodi.setting_bool('scan_on_start', True):
-                min_age = START_SCAN_MIN_AGE
-            self.start_scan_done = True
+        self.start_scan_done = True
+        if min_age is not None:
             if server.try_acquire(conn, 'scan', owner, name, min_age):
                 self.start_task(conn, 'scan', owner)
                 return
+            if start_due:
+                kodi.log('Startup update skipped: another TV is updating or just did')
 
         if kodi.setting_bool('auto_clean', True) and not server.lease_active(conn, 'scan'):
             if not self.safe_to_clean(conn):
@@ -148,12 +157,45 @@ class Service(xbmc.Monitor):
             if server.try_acquire(conn, 'clean', owner, name, hours * 60):
                 self.start_task(conn, 'clean', owner)
 
+    def sync_kodi_startup_update(self, conn):
+        """One switch: when the add-on updates the library at start, Kodi's own 'Update library on startup'
+        is turned off (and Library Auto Update offered to be disabled), so two updates never run together."""
+        if not (kodi.setting_bool('scan_on_start', True) and server.tasks_available(conn)):
+            return
+        try:
+            native = kodi.rpc('Settings.GetSettingValue', {'setting': 'videolibrary.updateonstartup'})
+            if native and native.get('value'):
+                kodi.rpc('Settings.SetSettingValue', {'setting': 'videolibrary.updateonstartup', 'value': False})
+                kodi.notify('Kodi\'s own "Update library on startup" was turned off: this add-on now does it, '
+                            'coordinated with the other TVs.', ms=10000)
+        except kodi.RpcError as e:
+            kodi.log('Could not check Kodi\'s update-on-startup setting: %s' % e, xbmc.LOGWARNING)
+        st = kodi.state()
+        if st.get('lau_asked'):
+            return
+        try:
+            details = kodi.rpc('Addons.GetAddonDetails', {'addonid': 'service.libraryautoupdate',
+                                                          'properties': ['enabled']})
+        except kodi.RpcError:
+            return  # not installed
+        if (details or {}).get('addon', {}).get('enabled'):
+            kodi.update_state(lau_asked=True)
+            if kodi.yesno('"Library Auto Update" is also enabled on this TV. This add-on now updates and cleans '
+                          'the library, coordinated between TVs. Disable Library Auto Update?',
+                          yes='Disable it', no='Keep it'):
+                try:
+                    kodi.rpc('Addons.SetAddonEnabled', {'addonid': 'service.libraryautoupdate', 'enabled': False})
+                    kodi.notify('Library Auto Update disabled.')
+                except kodi.RpcError as e:
+                    kodi.ok('Could not disable it (%s). Disable it in Add-ons > My add-ons > Services.' % e)
+
     def start_task(self, conn, task, owner):
         method = 'VideoLibrary.Scan' if task == 'scan' else 'VideoLibrary.Clean'
         try:
             self.running = task
             self.running_since = time.time()
-            kodi.rpc(method, {'showdialogs': False})
+            # Scan: show Kodi's usual progress bar (top right, does not block). Clean: its dialog is modal, so hide it.
+            kodi.rpc(method, {'showdialogs': task == 'scan'})
             kodi.log('Started coordinated %s' % task)
         except kodi.RpcError as e:
             self.running = None

@@ -246,3 +246,46 @@ def lease_active(conn, task):
 def task_status(conn):
     return conn.query("SELECT task, last_finished, last_by, last_result, (lease_until > NOW()) AS running "
                       "FROM kodi_shared.tasks ORDER BY task")
+
+
+# -- dashboard ------------------------------------------------------------------
+ONLINE_MINUTES = 12   # a TV whose service checked in within this time counts as "on"
+
+
+def all_clients(conn, days=60):
+    """Every registered TV, with minutes since it last checked in (server clock, no TV clock skew)."""
+    return conn.query(
+        "SELECT device_id, name, ip, kodi_version, kodi_major, db_name, addon_version, last_seen, "
+        "TIMESTAMPDIFF(MINUTE, last_seen, NOW()) AS mins FROM kodi_shared.clients "
+        "WHERE last_seen > NOW() - INTERVAL %s DAY ORDER BY name", (days,))
+
+
+def library_totals(conn, db_name):
+    db_q = quote_ident(db_name)
+    row = conn.query('SELECT (SELECT COUNT(*) FROM %s.movie) AS movies, (SELECT COUNT(*) FROM %s.tvshow) AS tvshows, '
+                     '(SELECT COUNT(*) FROM %s.episode) AS episodes' % (db_q, db_q, db_q))
+    return {k: int(v or 0) for k, v in row[0].items()} if row else {'movies': 0, 'tvshows': 0, 'episodes': 0}
+
+
+def blocked_count(conn, days=30):
+    v = conn.scalar("SELECT COUNT(*) FROM kodi_shared.delete_log WHERE blocked = 1 AND ts > NOW() - INTERVAL %s DAY",
+                    (days,))
+    return int(v or 0)
+
+
+def task_status_ago(conn):
+    return conn.query("SELECT task, last_by, last_result, (lease_until > NOW()) AS running, "
+                      "TIMESTAMPDIFF(MINUTE, last_finished, NOW()) AS mins_ago FROM kodi_shared.tasks ORDER BY task DESC")
+
+
+def ago(minutes):
+    if minutes is None or minutes == '':
+        return 'never'
+    m = int(minutes)
+    if m < 2:
+        return 'just now'
+    if m < 60:
+        return '%d min ago' % m
+    if m < 48 * 60:
+        return '%d h ago' % (m // 60)
+    return '%d days ago' % (m // 1440)

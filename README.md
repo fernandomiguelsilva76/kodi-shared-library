@@ -43,9 +43,11 @@ On the **next TVs**, the library is already there; each TV merges its own watche
 
 ## Automatic library update and clean (no TV is the "master")
 
-The add-on replaces add-ons like *Library Auto Update*: **disable those on every TV**.
+The add-on replaces add-ons like *Library Auto Update* and Kodi's own *Update library on startup*.
+One switch in the add-on settings, **Update the library when Kodi starts**, controls it: when on, the add-on
+turns Kodi's own setting off (so the two never run together) and offers once to disable Library Auto Update.
 
-- **Update** (adds new movies/episodes): every 6 hours by default, and as soon as Kodi starts (like Kodi's own "update on startup").
+- **Update** (adds new movies/episodes): as soon as Kodi starts, with Kodi's usual progress bar, and every 6 hours.
 - **Clean** (removes entries whose files are gone, e.g. deleted on the PC or replaced by Radarr/Sonarr): every 24 hours.
 - Each TV that is on tries to take the job through the shared database; only one gets it, the others see it
   was done recently and skip. If the TV doing it is switched off, its lease expires after 30 minutes and
@@ -56,7 +58,10 @@ The add-on replaces add-ons like *Library Auto Update*: **disable those on every
 - Nothing starts while something is playing.
 
 Settings (per TV): Add-ons > My add-ons > Services > Shared Video Library > Configure. Leaving the defaults
-on every TV is fine. To see when each task last ran and on which TV: open the add-on > **Status and safeguards**.
+on every TV is fine.
+
+**Dashboard**: open the add-on (Add-ons > Program add-ons > Shared Video Library) to see the TVs (on/off, Kodi
+version, last check-in), the library totals, when the last update and clean ran and on which TV, and the safeguards.
 
 Needs the PC setup 1.1.0 or newer (it adds the shared task table; running it again keeps everything else).
 

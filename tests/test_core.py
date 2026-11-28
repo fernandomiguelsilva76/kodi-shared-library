@@ -318,6 +318,13 @@ class LogicTests(unittest.TestCase):
         server.record_external(c, 'clean', 'Bedroom', 'by hand')
         self.assertIn('lease_until IS NULL OR lease_until < NOW()', c.sql[-1])  # never overrides a live lease
 
+    def test_ago(self):
+        self.assertEqual(server.ago(None), 'never')
+        self.assertEqual(server.ago('0'), 'just now')
+        self.assertEqual(server.ago('7'), '7 min ago')
+        self.assertEqual(server.ago(180), '3 h ago')
+        self.assertEqual(server.ago(5 * 1440), '5 days ago')
+
     def test_candidate_dirs(self):
         dirs = candidate_dirs([{'path': 'nfs://192.168.1.10/D/Media/Movies/'}, {'path': 'multipath://x'}])
         self.assertEqual(dirs, ['nfs://192.168.1.10/D/Media/Movies/', 'nfs://192.168.1.10/D/Media/',

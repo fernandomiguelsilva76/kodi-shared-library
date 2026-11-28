@@ -43,6 +43,15 @@ def zip_addon(folder, addon_id, version):
                 rel = os.path.relpath(full, folder).replace(os.sep, '/')
                 z.write(full, '%s/%s' % (addon_id, rel))  # forward slashes: Kodi on Android needs them
     shutil.copy2(os.path.join(folder, 'addon.xml'), os.path.join(out_dir, 'addon.xml'))
+    # Kodi shows icons of not-yet-installed add-ons from <datadir>/<id>/<asset path>.
+    meta = ET.parse(os.path.join(folder, 'addon.xml')).getroot().find(
+        "extension[@point='xbmc.addon.metadata']/assets")
+    for asset in (meta if meta is not None else []):
+        if asset.text:
+            src = os.path.join(folder, asset.text.strip())
+            dst = os.path.join(out_dir, asset.text.strip())
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copy2(src, dst)
     return out
 
 
