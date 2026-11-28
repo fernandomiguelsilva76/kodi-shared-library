@@ -40,29 +40,91 @@ Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -Fil
 
 [Code]
 var
-  SharePage: TInputDirWizardPage;
+  // Custom page (not TInputDirWizardPage): that one rejects an empty field, so an optional folder was impossible.
+  SharePage: TWizardPage;
+  ShareEdit: array[0..1] of TNewEdit;
+
+procedure BrowseClick(Sender: TObject);
+var
+  I: Integer;
+  Dir: String;
+begin
+  I := TNewButton(Sender).Tag;
+  Dir := ShareEdit[I].Text;
+  if BrowseForFolder('Pick a folder your TVs see over NFS:', Dir, False) then
+    ShareEdit[I].Text := Dir;
+end;
+
+procedure AddFolderRow(I: Integer; Caption: String; Top: Integer);
+var
+  L: TNewStaticText;
+  B: TNewButton;
+begin
+  L := TNewStaticText.Create(SharePage);
+  L.Parent := SharePage.Surface;
+  L.Caption := Caption;
+  L.Left := 0;
+  L.Top := Top;
+
+  ShareEdit[I] := TNewEdit.Create(SharePage);
+  ShareEdit[I].Parent := SharePage.Surface;
+  ShareEdit[I].Left := 0;
+  ShareEdit[I].Top := Top + ScaleY(18);
+  ShareEdit[I].Width := SharePage.SurfaceWidth - ScaleX(92);
+
+  B := TNewButton.Create(SharePage);
+  B.Parent := SharePage.Surface;
+  B.Caption := 'Browse...';
+  B.Tag := I;
+  B.Left := SharePage.SurfaceWidth - ScaleX(82);
+  B.Top := ShareEdit[I].Top - ScaleY(1);
+  B.Width := ScaleX(82);
+  B.Height := ScaleY(23);
+  B.OnClick := @BrowseClick;
+end;
 
 procedure InitializeWizard;
+var
+  Info: TNewStaticText;
 begin
-  SharePage := CreateInputDirPage(wpSelectDir,
-    'NFS shared folders',
-    'Which folders do your TVs see over NFS?',
-    'Pick the root of each folder your NFS server shares with the TVs (for example D:\Movies).' + #13#10 +
-    'Setup puts a small config file and the Kodi add-on there, so each TV can set itself up.' + #13#10 +
-    'The second folder is optional.',
-    False, '');
-  SharePage.Add('Shared folder 1:');
-  SharePage.Add('Shared folder 2 (optional):');
+  SharePage := CreateCustomPage(wpSelectDir, 'NFS shared folders', 'Which folders do your TVs see over NFS?');
+
+  Info := TNewStaticText.Create(SharePage);
+  Info.Parent := SharePage.Surface;
+  Info.Left := 0;
+  Info.Top := 0;
+  Info.Width := SharePage.SurfaceWidth;
+  Info.WordWrap := True;
+  Info.AutoSize := True;
+  Info.Caption :=
+    'Pick the folder your NFS server shares with the TVs. If it shares a parent folder (for example ' +
+    'G:\MEDIA with MOVIES and SERIES inside), pick just that parent. If it shares the folders separately, ' +
+    'pick each one. Setup puts a small config file and the Kodi add-on there, so each TV can set itself up.';
+
+  AddFolderRow(0, 'Shared folder:', ScaleY(64));
+  AddFolderRow(1, 'Second shared folder (optional, leave empty if not needed):', ScaleY(124));
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
+var
+  I: Integer;
 begin
   Result := True;
-  if (CurPageID = SharePage.ID) and (Trim(SharePage.Values[0]) = '') then
+  if CurPageID <> SharePage.ID then
+    Exit;
+  if Trim(ShareEdit[0].Text) = '' then
   begin
     MsgBox('Pick at least one shared folder.', mbError, MB_OK);
     Result := False;
+    Exit;
   end;
+  for I := 0 to 1 do
+    if (Trim(ShareEdit[I].Text) <> '') and (not DirExists(Trim(ShareEdit[I].Text))) then
+    begin
+      MsgBox('This folder does not exist:' + #13#10 + Trim(ShareEdit[I].Text), mbError, MB_OK);
+      Result := False;
+      Exit;
+    end;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -72,9 +134,9 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-    Shares := RemoveBackslash(Trim(SharePage.Values[0]));
-    if Trim(SharePage.Values[1]) <> '' then
-      Shares := Shares + ';' + RemoveBackslash(Trim(SharePage.Values[1]));
+    Shares := RemoveBackslash(Trim(ShareEdit[0].Text));
+    if (Trim(ShareEdit[1].Text) <> '') and (CompareText(Trim(ShareEdit[1].Text), Trim(ShareEdit[0].Text)) <> 0) then
+      Shares := Shares + ';' + RemoveBackslash(Trim(ShareEdit[1].Text));
     Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\Install-KodiSharedServer.ps1') +
               '" -SharePath "' + Shares + '"';
     if (not Exec('powershell.exe', Params, '', SW_SHOW, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
