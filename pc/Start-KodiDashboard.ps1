@@ -1,0 +1,294 @@
+#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Opens the Kodi Shared Library dashboard in the browser (this PC only).
+
+.DESCRIPTION
+  Serves a page on http://localhost:<port>/ (loopback only), with the library, the TVs, the library
+  updates, the safeguards and the backups, including restore. Every action needs a per-session token,
+  so other web pages cannot trigger anything. Stops after an hour without use, or with the Stop button.
+  -Demo serves made-up data (for development; needs no MariaDB and no admin rights).
+#>
+[CmdletBinding()]
+param(
+    [int]$Port = 8790,
+    [switch]$Demo,
+    [switch]$NoBrowser
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'common.ps1')
+$Root = $script:KslRoot
+$BackupDir = Join-Path $Root 'backups'
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$Token = [guid]::NewGuid().ToString('N')
+$IdleMinutes = 60
+
+if (-not $Demo) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
+        [Security.Principal.WindowsBuiltInRole]::Administrator)
+    if (-not $isAdmin) { Write-Host 'Run it as Administrator (use the Start menu shortcut).' -ForegroundColor Red; exit 1 }
+    $bin = Find-MariaDBBin
+    if (-not $bin) { Write-Host 'MariaDB not found.' -ForegroundColor Red; exit 1 }
+    $cnf = Join-Path $Root 'root.cnf'
+}
+
+# ---------------------------------------------------------------- data helpers
+function Q([string]$Sql) { Invoke-MariaQuery $bin $cnf $Sql }
+
+function Rows([string]$Sql, [string[]]$Cols) {
+    $out = @()
+    foreach ($r in (Q $Sql)) {
+        $o = [ordered]@{}
+        for ($i = 0; $i -lt $Cols.Count; $i++) {
+            $v = if ($i -lt $r.Count) { $r[$i] } else { $null }
+            if ($v -eq 'NULL') { $v = $null }
+            $o[$Cols[$i]] = $v
+        }
+        $out += [pscustomobject]$o
+    }
+    return ,$out
+}
+
+function Get-VideoDb {
+    $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
+    if (-not $names) { return $null }
+    return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
+}
+
+function Get-BackupFiles {
+    $list = @()
+    foreach ($z in @(Get-ChildItem $BackupDir -Filter '*.zip' -ErrorAction SilentlyContinue | Sort-Object Name -Descending)) {
+        $created = $null; $reason = ''
+        if ($z.BaseName -match '^(\d{8})-(\d{6})-(.+)$') {
+            $created = [datetime]::ParseExact($Matches[1] + $Matches[2], 'yyyyMMddHHmmss', $null).ToString('yyyy-MM-dd HH:mm')
+            $reason = $Matches[3]
+        }
+        $list += [pscustomobject]@{ name = $z.Name; created = $created; reason = $reason; size = $z.Length }
+    }
+    return ,$list
+}
+
+function Get-Overview {
+    $db = Get-VideoDb
+    $library = $null
+    if ($db) {
+        $r = (Q ("SELECT (SELECT COUNT(*) FROM $db.movie), (SELECT COUNT(*) FROM $db.tvshow), " +
+                 "(SELECT COUNT(*) FROM $db.episode), (SELECT COUNT(*) FROM $db.movie_view WHERE playCount > 0), " +
+                 "(SELECT COUNT(*) FROM $db.episode_view WHERE playCount > 0)"))[0]
+        $library = [ordered]@{ db = $db; movies = [int]$r[0]; tvshows = [int]$r[1]; episodes = [int]$r[2];
+                               watched_movies = [int]$r[3]; watched_episodes = [int]$r[4] }
+    }
+    $settings = @{}
+    foreach ($r in (Q "SELECT k, v FROM kodi_shared.backup_settings")) { $settings[$r[0]] = $r[1] }
+    $meta = @{}
+    foreach ($r in (Q "SELECT k, v, IFNULL(TIMESTAMPDIFF(MINUTE, CAST(v AS DATETIME), NOW()), '') FROM kodi_shared.meta")) {
+        $meta[$r[0]] = @{ v = $r[1]; mins = $r[2] }
+    }
+    $ov = (Q "SELECT IFNULL(DATE_FORMAT(allow_until, '%Y-%m-%d %H:%i'), ''), IF(allow_until > NOW(), 1, 0), IFNULL(set_by, '') FROM kodi_shared.guard_override WHERE id = 1")
+    return [ordered]@{
+        server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false }
+        library  = $library
+        clients  = Rows ("SELECT name, IFNULL(ip, ''), kodi_version, IFNULL(db_name, ''), addon_version, " +
+                         "DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i'), TIMESTAMPDIFF(MINUTE, last_seen, NOW()) " +
+                         "FROM kodi_shared.clients ORDER BY name") @('name', 'ip', 'kodi_version', 'db_name', 'addon_version', 'last_seen', 'mins')
+        tasks    = Rows ("SELECT task, IFNULL(last_by, ''), IFNULL(last_result, ''), IF(lease_until > NOW(), 1, 0), " +
+                         "TIMESTAMPDIFF(MINUTE, last_finished, NOW()) FROM kodi_shared.tasks ORDER BY task DESC") @('task', 'last_by', 'last_result', 'running', 'mins')
+        sources  = Rows "SELECT path, name FROM kodi_shared.sources ORDER BY name" @('path', 'name')
+        guard    = [ordered]@{
+            limits  = Rows "SELECT tbl, max_deletes, window_min FROM kodi_shared.guard_config ORDER BY tbl" @('tbl', 'max', 'window')
+            allow_until = if ($ov) { $ov[0][0] } else { '' }
+            allowed = if ($ov) { $ov[0][1] -eq '1' } else { $false }
+            blocked_30d = [int](Q "SELECT COUNT(*) FROM kodi_shared.delete_log WHERE blocked = 1 AND ts > NOW() - INTERVAL 30 DAY")[0][0]
+            recent  = Rows ("SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i'), tbl, IFNULL(info, ''), IFNULL(client_host, ''), blocked " +
+                            "FROM kodi_shared.delete_log WHERE tbl IN ('movie', 'tvshow', 'episode', 'musicvideo') " +
+                            "ORDER BY id DESC LIMIT 20") @('ts', 'tbl', 'info', 'client', 'blocked')
+        }
+        backups  = [ordered]@{
+            settings = [ordered]@{ enabled = ($settings['enabled'] -ne '0'); time = $settings['time']; keep = [int]$settings['keep'] }
+            agent_mins = $meta['agent_seen'].mins
+            last_result = $meta['last_backup_result'].v
+            copies = Get-BackupFiles
+        }
+    }
+}
+
+function Get-Titles([string]$Kind) {
+    $db = Get-VideoDb
+    if (-not $db) { return ,@() }
+    if ($Kind -eq 'movies') {
+        return Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(playCount, 0), LEFT(IFNULL(dateAdded, ''), 10) " +
+                     "FROM $db.movie_view ORDER BY c00") @('title', 'year', 'playcount', 'added')
+    }
+    return Rows ("SELECT c00, IFNULL(totalCount, 0), IFNULL(watchedcount, 0), IFNULL(totalSeasons, 0), " +
+                 "LEFT(IFNULL(dateAdded, ''), 10) FROM $db.tvshow_view ORDER BY c00") @('title', 'episodes', 'watched', 'seasons', 'added')
+}
+
+function Invoke-Script([string]$Name, [string[]]$ScriptArgs) {
+    $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root $Name) @ScriptArgs 2>&1
+    return @{ ok = ($LASTEXITCODE -eq 0); output = (($out | ForEach-Object { "$_" }) -join "`n") }
+}
+
+function Assert-BackupName([string]$Name) {
+    if ($Name -notmatch '^[A-Za-z0-9._-]+\.zip$' -or -not (Test-Path (Join-Path $BackupDir $Name) -PathType Leaf)) {
+        throw 'Unknown backup'
+    }
+}
+
+# ---------------------------------------------------------------- demo data
+function Get-DemoOverview {
+    $copies = @()
+    for ($i = 0; $i -lt 6; $i++) {
+        $d = (Get-Date).Date.AddDays(-$i).AddHours(4)
+        $copies += [pscustomobject]@{ name = $d.ToString('yyyyMMdd-HHmmss') + '-daily.zip'; created = $d.ToString('yyyy-MM-dd HH:mm');
+                                      reason = 'daily'; size = 1572864 + $i * 4096 }
+    }
+    return [ordered]@{
+        server  = [ordered]@{ computer = 'HOME-PC'; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $true }
+        library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
+        clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2' },
+                    [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
+        tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI SALA'; last_result = 'ok'; running = '0'; mins = '12' },
+                    [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })
+        sources = @([pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/MOVIES/'; name = 'MOVIES' },
+                    [pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/SERIES/'; name = 'SERIES' })
+        guard   = [ordered]@{
+            limits = @([pscustomobject]@{ tbl = 'episode'; max = '200'; window = '30' }, [pscustomobject]@{ tbl = 'files'; max = '250'; window = '30' },
+                       [pscustomobject]@{ tbl = 'movie'; max = '10'; window = '30' }, [pscustomobject]@{ tbl = 'tvshow'; max = '5'; window = '30' })
+            allow_until = ''; allowed = $false; blocked_30d = 1
+            recent = @([pscustomobject]@{ ts = '2026-11-28 21:02'; tbl = 'movie'; info = 'ksl-guard-v1 | Primetime'; client = 'kodi@192.168.1.216'; blocked = '0' },
+                       [pscustomobject]@{ ts = '2026-11-27 23:40'; tbl = 'movie'; info = 'ksl-guard-v1 | Shelter'; client = 'kodi@192.168.1.212'; blocked = '1' })
+        }
+        backups = [ordered]@{ settings = [ordered]@{ enabled = $true; time = '04:00'; keep = 30 }; agent_mins = '4';
+                              last_result = 'OK (daily)'; copies = $copies }
+    }
+}
+
+function Get-DemoTitles([string]$Kind) {
+    if ($Kind -eq 'movies') {
+        return @('Breeder|2026|0', 'Caught Stealing|2025|1', 'Crime 101|2026|0', 'Mickey 17|2025|1', 'Project Hail Mary|2026|0',
+                 'The Martian|2015|2', 'Tuner|2026|0') | ForEach-Object {
+            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28' } }
+    }
+    return @('Black Doves|12|12|2', 'Dark Matter (2024)|9|4|1', 'House of the Dragon|18|18|2', 'Reacher|24|10|3', 'The Bear|38|38|4') | ForEach-Object {
+        $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-28' } }
+}
+
+# ---------------------------------------------------------------- HTTP
+function Send($Ctx, [int]$Code, $Body, [string]$Type = 'application/json; charset=utf-8') {
+    if ($Body -is [byte[]]) { $bytes = $Body }
+    else {
+        if ($Type -like 'application/json*') { $Body = ConvertTo-Json -InputObject $Body -Depth 6 -Compress }
+        $bytes = [Text.Encoding]::UTF8.GetBytes([string]$Body)
+    }
+    $Ctx.Response.StatusCode = $Code
+    $Ctx.Response.ContentType = $Type
+    $Ctx.Response.Headers['Cache-Control'] = 'no-store'
+    $Ctx.Response.Headers['X-Content-Type-Options'] = 'nosniff'
+    $Ctx.Response.ContentLength64 = $bytes.Length
+    $Ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
+    $Ctx.Response.OutputStream.Close()
+}
+
+function Read-Json($Ctx) {
+    $reader = New-Object IO.StreamReader($Ctx.Request.InputStream, [Text.Encoding]::UTF8)
+    $text = $reader.ReadToEnd()
+    if (-not $text) { return [pscustomobject]@{} }
+    return ($text | ConvertFrom-Json)
+}
+
+function Invoke-Action([string]$Path, $Body) {
+    if ($Demo) { Start-Sleep -Milliseconds 600; return @{ ok = $true; message = "Demo: '$Path' would run now." } }
+    switch ($Path) {
+        '/api/backup-now' {
+            $keep = [int](Q "SELECT v FROM kodi_shared.backup_settings WHERE k = 'keep'")[0][0]
+            $r = Invoke-Script 'Backup-KodiDatabase.ps1' @('-Reason', 'manual', '-Keep', "$keep")
+            Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            return @{ ok = $r.ok; message = $(if ($r.ok) { 'Backup made.' } else { "Backup failed: $($r.output)" }) }
+        }
+        '/api/settings' {
+            $enabled = if ($Body.enabled) { '1' } else { '0' }
+            if ($Body.time -notmatch '^([01]\d|2[0-3]):[0-5]\d$') { throw 'Invalid time' }
+            $keep = [int]$Body.keep
+            if ($keep -lt 1 -or $keep -gt 365) { throw 'Invalid number of copies' }
+            Q "UPDATE kodi_shared.backup_settings SET v = '$enabled' WHERE k = 'enabled'" | Out-Null
+            Q "UPDATE kodi_shared.backup_settings SET v = '$($Body.time)' WHERE k = 'time'" | Out-Null
+            Q "UPDATE kodi_shared.backup_settings SET v = '$keep' WHERE k = 'keep'" | Out-Null
+            Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            return @{ ok = $true; message = 'Backup settings saved.' }
+        }
+        '/api/delete-backup' {
+            Assert-BackupName $Body.name
+            if ((Get-BackupFiles).Count -le 1) { throw 'Refused: it is the only backup left' }
+            Remove-Item (Join-Path $BackupDir $Body.name) -Force
+            Add-Content (Join-Path $Root 'agent.log') ("{0}  deleted {1} (PC dashboard)" -f (Get-Date -Format 's'), $Body.name)
+            Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            return @{ ok = $true; message = "Deleted $($Body.name)." }
+        }
+        '/api/restore' {
+            Assert-BackupName $Body.name
+            if ($Body.confirm -cne 'RESTORE') { throw 'Type RESTORE to confirm' }
+            $r = Invoke-Script 'Restore-KodiDatabase.ps1' @('-Name', $Body.name, '-Yes')
+            Invoke-Script 'Sync-KodiBackups.ps1' @() | Out-Null
+            return @{ ok = $r.ok; message = $(if ($r.ok) { 'Restored. You can open Kodi on the TVs again.' } else { "Restore failed: $($r.output)" }) }
+        }
+        '/api/allow' {
+            $min = [int]$Body.minutes
+            if ($min -lt 0 -or $min -gt 60) { throw 'Invalid minutes' }
+            Q "CALL kodi_shared.allow_mass_delete($min, 'PC dashboard')" | Out-Null
+            return @{ ok = $true; message = $(if ($min) { "Mass removal allowed for $min minutes." } else { 'Guard restored.' }) }
+        }
+        default { throw "Unknown action $Path" }
+    }
+}
+
+$page = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8).Replace('__TOKEN__', $Token)
+$logoPath = Join-Path $PSScriptRoot 'logo.png'
+$logo = $null   # assigned directly: an if-expression would unroll the byte[] into object[]
+if (Test-Path $logoPath) { $logo = [IO.File]::ReadAllBytes($logoPath) }
+
+$listener = New-Object Net.HttpListener
+$listener.Prefixes.Add("http://localhost:$Port/")
+try { $listener.Start() }
+catch { Write-Host "Could not start on port ${Port}: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+$url = "http://localhost:$Port/"
+Write-Host "Kodi Shared Library dashboard: $url  (close this window or press Stop on the page to end)"
+if (-not $NoBrowser) { Start-Process $url }
+
+$lastUse = Get-Date
+try {
+    while ($listener.IsListening) {
+        $pending = $listener.GetContextAsync()
+        while (-not $pending.AsyncWaitHandle.WaitOne(1000)) {
+            if (((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) { Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break }
+        }
+        if (-not $listener.IsListening) { break }
+        $ctx = $pending.Result
+        $lastUse = Get-Date
+        $req = $ctx.Request
+        $path = $req.Url.AbsolutePath
+        try {
+            if ($req.Url.Host -notin @('localhost', '127.0.0.1')) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
+            if ($req.HttpMethod -eq 'GET') {
+                switch ($path) {
+                    '/' { Send $ctx 200 $page 'text/html; charset=utf-8' }
+                    '/logo.png' { if ($null -ne $logo) { Send $ctx 200 $logo 'image/png' } else { Send $ctx 404 @{ error = 'no logo' } } }
+                    '/api/overview' { Send $ctx 200 $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
+                    '/api/movies' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' }))) }
+                    '/api/tvshows' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' }))) }
+                    default { Send $ctx 404 @{ error = 'Not found' } }
+                }
+            } elseif ($req.HttpMethod -eq 'POST') {
+                if ($req.Headers['X-Token'] -ne $Token) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
+                if ($path -eq '/api/stop') { Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }
+                Send $ctx 200 (Invoke-Action $path (Read-Json $ctx))
+            } else {
+                Send $ctx 405 @{ error = 'Method not allowed' }
+            }
+        } catch {
+            try { Send $ctx 200 @{ ok = $false; message = $_.Exception.Message } } catch { }
+        }
+    }
+} finally {
+    if ($listener.IsListening) { $listener.Stop() }
+    $listener.Close()
+}
