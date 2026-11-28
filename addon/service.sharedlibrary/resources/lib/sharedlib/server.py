@@ -41,13 +41,21 @@ def test_connection(cfg):
 
 def video_db_name(conn, kodi_major, known_versions):
     """Name of the MyVideos database this Kodi version uses (None if it doesn't exist yet)."""
+    # On Windows MariaDB stores database names in lower case (lower_case_table_names=1), so Kodi's
+    # 'MyVideos131' shows up as 'myvideos131'. Match without case and return the real name.
     rows = conn.query("SHOW DATABASES LIKE 'MyVideos%%'", ())
-    names = [list(r.values())[0] for r in rows]
-    nums = sorted(int(m.group(1)) for m in (re.match(r'^MyVideos(\d+)$', n) for n in names) if m)
+    found = {}
+    for r in rows:
+        name = list(r.values())[0]
+        m = re.match(r'^myvideos(\d+)$', name, re.IGNORECASE)
+        if m:
+            found[int(m.group(1))] = name
+    if not found:
+        return None
     wanted = known_versions.get(kodi_major)
     if wanted is not None:
-        return ('MyVideos%d' % wanted) if wanted in nums else None
-    return ('MyVideos%d' % nums[-1]) if nums else None
+        return found.get(wanted)
+    return found[max(found)]
 
 
 # -- client registry / versions ---------------------------------------------

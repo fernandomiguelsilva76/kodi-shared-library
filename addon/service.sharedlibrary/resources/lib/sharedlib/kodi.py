@@ -69,15 +69,22 @@ def kodi_version():
     return '%s.%s' % (m.group(1), m.group(2)), int(m.group(1))
 
 
+def _label(name):
+    """Info label value, or '' while Kodi is still working it out (it answers 'Busy')."""
+    value = (xbmc.getInfoLabel(name) or '').strip()
+    return '' if value.lower() == 'busy' else value
+
+
 def local_ip():
-    return xbmc.getInfoLabel('Network.IPAddress') or ''
+    return _label('Network.IPAddress')
 
 
 def device_name():
     custom = ADDON.getSetting('device_name').strip()
     if custom:
         return custom
-    name = xbmc.getInfoLabel('System.FriendlyName') or 'Kodi'
+    name = _label('System.FriendlyName') or 'Kodi'
+    name = name.replace(' [Busy]', '')
     ip = local_ip()
     if ip and ip not in name:
         name = '%s [%s]' % (name, ip)

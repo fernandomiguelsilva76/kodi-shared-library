@@ -135,23 +135,30 @@ class Service(xbmc.Monitor):
                 kodi.ask_restart('Added %d sources that the other TVs have.' % added)
                 return
 
-        if st.get('pending_first_run'):
+        # Copy this TV's 'Set content' settings (scraper per source) into the shared database.
+        # Retried on every start until it has been done, so a failed first attempt is not final.
+        seeded_now = False
+        pending = kodi.load_json('pending.json') or {}
+        if db and pending.get('seeds') and not pending.get('seeded'):
+            n = server.seed_paths(conn, db, pending['seeds'])
+            pending['seeded'] = True
+            kodi.save_json('pending.json', pending)
+            kodi.log('Copied %d source content settings to the shared database' % n)
+            seeded_now = n > 0
+
+        if st.get('pending_first_run') or seeded_now:
             kodi.update_state(pending_first_run=False)
             if st.get('last_block_id', -1) < 0:
                 kodi.update_state(last_block_id=server.last_block_id(conn))
-            self.first_run(conn, db)
+            self.first_run()
 
-    def first_run(self, conn, db):
-        pending = kodi.load_json('pending.json') or {}
+    def first_run(self):
         movies, shows = library.library_counts()
         if movies or shows:
             self.apply_pending_watched()
             kodi.notify('Shared library active: %d movies, %d TV shows.' % (movies, shows))
             return
-        # Empty shared library: this is the first TV. Copy its 'Set content' settings, then scan.
-        if db and pending.get('seeds'):
-            n = server.seed_paths(conn, db, pending['seeds'])
-            kodi.log('Copied %d source content settings to the shared database' % n)
+        # Empty shared library: this is the first TV. Its content settings are already copied; scan.
         if kodi.yesno('The shared library is empty. Scan the sources now?\n'
                       '(This TV\'s watched state is restored at the end.)', yes='Scan', no='Later'):
             kodi.rpc('VideoLibrary.Scan', {'showdialogs': True})

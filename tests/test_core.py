@@ -226,9 +226,10 @@ class XmlTests(unittest.TestCase):
 
 # ---------------------------------------------------------------- logic
 class FakeConn(object):
-    def __init__(self, triggers=None):
+    def __init__(self, triggers=None, dbs=('MyVideos121', 'MyVideos131')):
         self.sql = []
         self.triggers = triggers or {}
+        self.dbs = dbs
 
     def query(self, sql, params=None):
         sql = mysql.format_query(sql, params)
@@ -238,7 +239,7 @@ class FakeConn(object):
         if 'information_schema.TRIGGERS' in sql:
             return [{'TRIGGER_NAME': k, 'ACTION_STATEMENT': v} for k, v in self.triggers.items()]
         if sql.startswith('SHOW DATABASES'):
-            return [{'d': 'MyVideos121'}, {'d': 'MyVideos131'}]
+            return [{'d': d} for d in self.dbs]
         return []
 
 
@@ -262,6 +263,11 @@ class LogicTests(unittest.TestCase):
         self.assertEqual(server.video_db_name(c, 21, {21: 131}), 'MyVideos131')
         self.assertIsNone(server.video_db_name(c, 22, {22: 140}))
         self.assertEqual(server.video_db_name(c, 23, {}), 'MyVideos131')
+        # MariaDB on Windows (lower_case_table_names=1) lists Kodi's databases in lower case.
+        lower = FakeConn(dbs=('myvideos121', 'myvideos131', 'kodi_shared'))
+        self.assertEqual(server.video_db_name(lower, 21, {21: 131}), 'myvideos131')
+        self.assertEqual(server.video_db_name(lower, 23, {}), 'myvideos131')
+        self.assertIsNone(server.video_db_name(FakeConn(dbs=()), 21, {21: 131}))
 
     def test_versions(self):
         others = [{'name': 'Bedroom', 'kodi_version': '22.0', 'kodi_major': '22'},
