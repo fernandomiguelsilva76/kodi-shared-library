@@ -45,7 +45,7 @@ On the **next TVs**, the library is already there; each TV merges its own watche
 
 The add-on replaces add-ons like *Library Auto Update*: **disable those on every TV**.
 
-- **Update** (adds new movies/episodes): every 6 hours by default, and a few minutes after Kodi starts.
+- **Update** (adds new movies/episodes): every 6 hours by default, and as soon as Kodi starts (like Kodi's own "update on startup").
 - **Clean** (removes entries whose files are gone, e.g. deleted on the PC or replaced by Radarr/Sonarr): every 24 hours.
 - Each TV that is on tries to take the job through the shared database; only one gets it, the others see it
   was done recently and skip. If the TV doing it is switched off, its lease expires after 30 minutes and

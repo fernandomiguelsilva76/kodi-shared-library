@@ -12,7 +12,7 @@ TICK_SECONDS = 300          # light heartbeat: one connection and a handful of i
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 SCAN_HOURS = [1, 3, 6, 12, 24]        # settings enum 'scan_interval'
 CLEAN_HOURS = [12, 24, 72, 168]       # settings enum 'clean_interval'
-START_SCAN_MIN_AGE = 30               # minutes: scan at Kodi start only if the last scan is older
+START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
 
 
 class Service(xbmc.Monitor):
@@ -67,7 +67,7 @@ class Service(xbmc.Monitor):
     # -- main loop ----------------------------------------------------------
     def run(self):
         kodi.log('Service started (version %s)' % kodi.ADDON_VERSION)
-        if self.waitForAbort(15):
+        if self.waitForAbort(2):   # just enough for Kodi to finish starting
             return
         while not self.abortRequested():
             try:
@@ -102,9 +102,10 @@ class Service(xbmc.Monitor):
             # Startup checks may show dialogs: wait until nothing is playing.
             if self.first_tick and not kodi.is_playing():
                 self.first_tick = False
-                self.startup_checks(conn, st, version, major, db)
+                # Right after the checks (a few seconds after Kodi starts): the startup scan.
+                if self.startup_checks(conn, st, version, major, db) and db:
+                    self.auto_tasks(conn, st)
             elif not self.first_tick and db:
-                # From the next tick on (about 5 min after start): coordinated scan / clean.
                 self.auto_tasks(conn, st)
 
     # -- coordinated scan / clean -------------------------------------------------
@@ -238,7 +239,7 @@ class Service(xbmc.Monitor):
                 added = 0
             if added:
                 kodi.ask_restart('Added %d sources that the other TVs have.' % added)
-                return
+                return False
 
         # Copy this TV's 'Set content' settings (scraper per source) into the shared database.
         # Retried on every start until it has been done, so a failed first attempt is not final.
@@ -256,6 +257,8 @@ class Service(xbmc.Monitor):
             if st.get('last_block_id', -1) < 0:
                 kodi.update_state(last_block_id=server.last_block_id(conn))
             self.first_run()
+            return False   # first run handles its own scan question
+        return True
 
     def first_run(self):
         movies, shows = library.library_counts()

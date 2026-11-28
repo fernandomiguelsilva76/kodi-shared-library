@@ -4,7 +4,7 @@
         <setting type="lsep" label="Whichever TV is on does the job; never two at once."/>
         <setting id="auto_scan" type="bool" label="Update the library automatically" default="true"/>
         <setting id="scan_interval" type="enum" label="Update every" values="1 hour|3 hours|6 hours|12 hours|24 hours" default="2" visible="eq(-1,true)"/>
-        <setting id="scan_on_start" type="bool" label="Also update a few minutes after Kodi starts" default="true" visible="eq(-2,true)"/>
+        <setting id="scan_on_start" type="bool" label="Also update when Kodi starts" default="true" visible="eq(-2,true)"/>
         <setting id="auto_clean" type="bool" label="Clean the library automatically (removes entries whose files are gone)" default="true"/>
         <setting id="clean_interval" type="enum" label="Clean every" values="12 hours|24 hours|3 days|7 days" default="1" visible="eq(-1,true)"/>
     </category>
