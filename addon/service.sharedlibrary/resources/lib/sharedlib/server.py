@@ -196,3 +196,53 @@ def seed_paths(conn, db_name, seeds):
                        [seed[c] for c in use])
         inserted += 1
     return inserted
+
+
+# -- coordinated library tasks (scan / clean) ---------------------------------
+# Whichever TV is on runs a task, never two at once. Taking the lease and checking that the
+# task is due happen in one atomic UPDATE, so two TVs can never both win.
+TASK_LEASE_MINUTES = 30
+
+
+def tasks_available(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'tasks'", ()))
+
+
+def try_acquire(conn, task, owner, by, min_age_minutes, lease_minutes=TASK_LEASE_MINUTES):
+    """True when this TV now owns the task: nobody holds a live lease and the last run finished
+    more than min_age_minutes ago."""
+    conn.query(
+        "UPDATE kodi_shared.tasks SET lease_owner = %s, lease_until = NOW() + INTERVAL %s MINUTE, "
+        "last_started = NOW(), last_by = %s "
+        "WHERE task = %s AND (lease_until IS NULL OR lease_until < NOW()) "
+        "AND (last_finished IS NULL OR last_finished < NOW() - INTERVAL %s MINUTE)",
+        (owner, int(lease_minutes), by, task, int(min_age_minutes)))
+    return conn.affected_rows == 1
+
+
+def renew(conn, task, owner, lease_minutes=TASK_LEASE_MINUTES):
+    conn.query("UPDATE kodi_shared.tasks SET lease_until = NOW() + INTERVAL %s MINUTE "
+               "WHERE task = %s AND lease_owner = %s", (int(lease_minutes), task, owner))
+    return conn.affected_rows == 1
+
+
+def finish(conn, task, owner, result):
+    conn.query("UPDATE kodi_shared.tasks SET last_finished = NOW(), lease_owner = NULL, lease_until = NULL, "
+               "last_result = %s WHERE task = %s AND lease_owner = %s", (result[:255], task, owner))
+
+
+def record_external(conn, task, by, result):
+    """A scan/clean started by someone else (by hand, Radarr/Sonarr, another add-on) also counts."""
+    conn.query("UPDATE kodi_shared.tasks SET last_started = IFNULL(last_started, NOW()), last_finished = NOW(), "
+               "last_by = %s, last_result = %s WHERE task = %s AND (lease_until IS NULL OR lease_until < NOW())",
+               (by, result[:255], task))
+
+
+def lease_active(conn, task):
+    v = conn.scalar("SELECT COUNT(*) FROM kodi_shared.tasks WHERE task = %s AND lease_until > NOW()", (task,))
+    return bool(v and int(v))
+
+
+def task_status(conn):
+    return conn.query("SELECT task, last_finished, last_by, last_result, (lease_until > NOW()) AS running "
+                      "FROM kodi_shared.tasks ORDER BY task")

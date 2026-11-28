@@ -41,6 +41,29 @@ scan; when the scan ends, that TV's watched state is restored.
 On the **next TVs**, the library is already there; each TV merges its own watched state into it
 (a play count is never lowered).
 
+## Automatic library update and clean (no TV is the "master")
+
+The add-on replaces add-ons like *Library Auto Update*: **disable those on every TV**.
+
+- **Update** (adds new movies/episodes): every 6 hours by default, and a few minutes after Kodi starts.
+- **Clean** (removes entries whose files are gone, e.g. deleted on the PC or replaced by Radarr/Sonarr): every 24 hours.
+- Each TV that is on tries to take the job through the shared database; only one gets it, the others see it
+  was done recently and skip. If the TV doing it is switched off, its lease expires after 30 minutes and
+  another TV takes over.
+- Scans started by hand, by Radarr/Sonarr (*Connect > Kodi*) or by other add-ons count too, so no TV repeats them.
+- A clean only runs when every source is reachable and the TV has exactly the shared sources;
+  the mass-delete guard still applies.
+- Nothing starts while something is playing.
+
+Settings (per TV): Add-ons > My add-ons > Services > Shared Video Library > Configure. Leaving the defaults
+on every TV is fine. To see when each task last ran and on which TV: open the add-on > **Status and safeguards**.
+
+Needs the PC setup 1.1.0 or newer (it adds the shared task table; running it again keeps everything else).
+
+**Janitor** keeps working as before: it removes watched items (file and library entry) and, with the shared
+library, the removal shows up on every TV at once. If Janitor deletes automatically (as a service), enable
+that on one TV only; when you run it by hand, nothing changes.
+
 ## Safeguards
 
 | Risk | Safeguard |
@@ -50,7 +73,7 @@ On the **next TVs**, the library is already there; each TV merges its own watche
 | Kodi auto-updates on one TV only (Play Store) and the libraries split | Every TV registers its Kodi version; mismatches are shown on screen. Turn off Play Store auto-update for Kodi and update all TVs together. |
 | `advancedsettings.xml` / `sources.xml` damaged by the add-on | Files that don't parse are never touched; every change keeps a timestamped `.bak`, and is written atomically. |
 | Something goes wrong anyway | Daily backup at 04:00 (30 kept) and a safety backup before any restore. Start menu > Kodi Shared Library > **Restore a backup**. |
-| Automatic clean after a scan | Setup turns `cleanonupdate` off. Clean only on purpose. |
+| Automatic clean after a scan | Setup turns Kodi's `cleanonupdate` off; cleaning is done by the coordinated, checked task above. |
 
 Need to remove many items on purpose? Add-on > **Allow a mass removal (15 min)**.
 

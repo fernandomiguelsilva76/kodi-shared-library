@@ -284,6 +284,22 @@ class LogicTests(unittest.TestCase):
         self.assertEqual([s['path'] for s in missing], ['nfs://pc/Media/TV/'])
         self.assertEqual([s['path'] for s in extra], ['nfs://pc/Kids/'])
 
+    def test_task_lease_is_atomic(self):
+        c = FakeConn()
+        c.affected_rows = 1
+        self.assertTrue(server.try_acquire(c, 'scan', 'dev1', 'Living room', 360))
+        sql = c.sql[-1]
+        # Lease and "is it due" must be decided in the same UPDATE, or two TVs could both start.
+        self.assertTrue(sql.startswith('UPDATE kodi_shared.tasks SET lease_owner'))
+        self.assertIn("WHERE task = 'scan' AND (lease_until IS NULL OR lease_until < NOW())", sql)
+        self.assertIn('last_finished < NOW() - INTERVAL 360 MINUTE', sql)
+        c.affected_rows = 0                     # another TV got it first / not due yet
+        self.assertFalse(server.try_acquire(c, 'scan', 'dev2', 'Bedroom', 360))
+        server.finish(c, 'scan', 'dev1', 'ok')
+        self.assertIn("lease_owner = 'dev1'", c.sql[-1])  # only the owner can finish
+        server.record_external(c, 'clean', 'Bedroom', 'by hand')
+        self.assertIn('lease_until IS NULL OR lease_until < NOW()', c.sql[-1])  # never overrides a live lease
+
     def test_candidate_dirs(self):
         dirs = candidate_dirs([{'path': 'nfs://192.168.1.10/D/Media/Movies/'}, {'path': 'multipath://x'}])
         self.assertEqual(dirs, ['nfs://192.168.1.10/D/Media/Movies/', 'nfs://192.168.1.10/D/Media/',

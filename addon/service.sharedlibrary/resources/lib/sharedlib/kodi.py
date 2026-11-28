@@ -76,7 +76,33 @@ def _label(name):
 
 
 def local_ip():
-    return _label('Network.IPAddress')
+    """This TV's LAN address. Kodi's info label is often empty on Android, so fall back to the
+    address the OS would use to reach the LAN (a UDP 'connect' sends no packet)."""
+    ip = _label('Network.IPAddress')
+    if ip:
+        return ip
+    try:
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(('10.255.255.255', 9))
+            return s.getsockname()[0]
+        finally:
+            s.close()
+    except Exception:
+        return ''
+
+
+def setting_bool(key, default=False):
+    v = ADDON.getSetting(key)
+    return default if v == '' else v.lower() == 'true'
+
+
+def setting_int(key, default=0):
+    try:
+        return int(ADDON.getSetting(key))
+    except (TypeError, ValueError):
+        return default
 
 
 def device_name():

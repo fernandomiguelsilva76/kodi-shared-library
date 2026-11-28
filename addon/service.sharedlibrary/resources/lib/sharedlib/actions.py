@@ -240,6 +240,26 @@ def status():
             lines.append('[COLOR orange]Temporary permission active until %s (%s)[/COLOR]'
                          % (ov['allow_until'], ov['set_by']))
         lines.append('')
+        lines.append('[B]Automatic updates[/B] (whichever TV is on does them)')
+        if server.tasks_available(conn):
+            mine_on = []
+            if kodi.setting_bool('auto_scan', True):
+                mine_on.append('update')
+            if kodi.setting_bool('auto_clean', True):
+                mine_on.append('clean')
+            lines.append('On this TV: %s' % (', '.join(mine_on) or 'off'))
+            for t in server.task_status(conn):
+                label = 'Library update' if t['task'] == 'scan' else 'Library clean'
+                if t['running'] == '1':
+                    lines.append('- %s: [COLOR orange]running now[/COLOR] on %s' % (label, t['last_by']))
+                elif t['last_finished']:
+                    lines.append('- %s: last %s by %s (%s)' % (label, t['last_finished'][:16], t['last_by'],
+                                                               t['last_result']))
+                else:
+                    lines.append('- %s: not run yet' % label)
+        else:
+            lines.append('[COLOR orange]Run KodiSharedLibrary-Setup 1.1.0 or newer on the PC to enable them.[/COLOR]')
+        lines.append('')
         lines.append('[B]Other TVs[/B]')
         others = server.other_clients(conn, st['device_id'])
         for o in others:

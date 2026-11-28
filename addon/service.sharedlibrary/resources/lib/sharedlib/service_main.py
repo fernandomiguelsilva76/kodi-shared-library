@@ -1,12 +1,18 @@
 # -*- coding: utf-8 -*-
 """Background service: keeps every TV in step, watches the safeguards, handles offline mode."""
+import time
+
 import xbmc
+import xbmcvfs
 
 from . import actions, discovery, kodi, library, server, xmlfiles
 from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
+SCAN_HOURS = [1, 3, 6, 12, 24]        # settings enum 'scan_interval'
+CLEAN_HOURS = [12, 24, 72, 168]       # settings enum 'clean_interval'
+START_SCAN_MIN_AGE = 30               # minutes: scan at Kodi start only if the last scan is older
 
 
 class Service(xbmc.Monitor):
@@ -16,10 +22,15 @@ class Service(xbmc.Monitor):
         self.db_error_notified = False
         self.online_offer_made = False
         self.ticks = 0
+        self.running = None           # 'scan' or 'clean' while this TV runs a coordinated task
+        self.running_since = 0.0
+        self.start_scan_done = False
+        self.tasks_missing_logged = False
 
     # -- Kodi callbacks ---------------------------------------------------
     def onScanFinished(self, library_name):
         if library_name == 'video':
+            self.task_done('scan')
             self.apply_pending_watched()
 
     def onCleanStarted(self, library_name):
@@ -31,7 +42,27 @@ class Service(xbmc.Monitor):
 
     def onCleanFinished(self, library_name):
         if library_name == 'video':
+            self.task_done('clean')
             self.check_blocks()
+
+    def task_done(self, task):
+        """Marks a scan/clean as done in the shared table: ours, or one started by anyone else."""
+        cfg = actions.current_cfg()
+        if not cfg:
+            return
+        try:
+            with server.connect(cfg) as conn:
+                if not server.tasks_available(conn):
+                    return
+                if self.running == task:
+                    server.finish(conn, task, kodi.state()['device_id'], 'ok')
+                else:
+                    server.record_external(conn, task, kodi.device_name(), 'started outside the add-on')
+        except (MySQLError, OSError) as e:
+            kodi.log('Could not record %s: %s' % (task, e), xbmc.LOGWARNING)
+        finally:
+            if self.running == task:
+                self.running = None
 
     # -- main loop ----------------------------------------------------------
     def run(self):
@@ -72,6 +103,80 @@ class Service(xbmc.Monitor):
             if self.first_tick and not kodi.is_playing():
                 self.first_tick = False
                 self.startup_checks(conn, st, version, major, db)
+            elif not self.first_tick and db:
+                # From the next tick on (about 5 min after start): coordinated scan / clean.
+                self.auto_tasks(conn, st)
+
+    # -- coordinated scan / clean -------------------------------------------------
+    def auto_tasks(self, conn, st):
+        if not server.tasks_available(conn):
+            if not self.tasks_missing_logged:
+                kodi.log('Automatic updates need the PC setup 1.1.0 or newer (kodi_shared.tasks missing)')
+                self.tasks_missing_logged = True
+            return
+        owner, name = st['device_id'], kodi.device_name()
+        if self.running:
+            # Keep our lease alive while Kodi works; if Kodi stopped without telling us, release it.
+            if self.running == 'scan':
+                busy = xbmc.getCondVisibility('Library.IsScanningVideo')
+            else:  # Kodi has no "is cleaning" flag: trust onCleanFinished, for at most an hour
+                busy = time.time() - self.running_since < 3600
+            if busy:
+                server.renew(conn, self.running, owner)
+            else:
+                server.finish(conn, self.running, owner, 'ended')
+                self.running = None
+            return
+        if kodi.is_playing() or xbmc.getCondVisibility('Library.IsScanningVideo'):
+            return
+
+        if kodi.setting_bool('auto_scan', True):
+            hours = SCAN_HOURS[min(max(kodi.setting_int('scan_interval', 2), 0), len(SCAN_HOURS) - 1)]
+            min_age = hours * 60
+            if not self.start_scan_done and kodi.setting_bool('scan_on_start', True):
+                min_age = START_SCAN_MIN_AGE
+            self.start_scan_done = True
+            if server.try_acquire(conn, 'scan', owner, name, min_age):
+                self.start_task(conn, 'scan', owner)
+                return
+
+        if kodi.setting_bool('auto_clean', True) and not server.lease_active(conn, 'scan'):
+            if not self.safe_to_clean(conn):
+                return
+            hours = CLEAN_HOURS[min(max(kodi.setting_int('clean_interval', 1), 0), len(CLEAN_HOURS) - 1)]
+            if server.try_acquire(conn, 'clean', owner, name, hours * 60):
+                self.start_task(conn, 'clean', owner)
+
+    def start_task(self, conn, task, owner):
+        method = 'VideoLibrary.Scan' if task == 'scan' else 'VideoLibrary.Clean'
+        try:
+            self.running = task
+            self.running_since = time.time()
+            kodi.rpc(method, {'showdialogs': False})
+            kodi.log('Started coordinated %s' % task)
+        except kodi.RpcError as e:
+            self.running = None
+            server.finish(conn, task, owner, 'failed to start: %s' % e)
+
+    def safe_to_clean(self, conn):
+        """Only clean when every source is reachable and this TV has exactly the shared sources."""
+        mine = xmlfiles.read_video_sources(actions.sources_path())
+        canonical = server.canonical_sources(conn)
+        missing, extra = server.compare_sources(mine, canonical)
+        if missing or extra or not mine:
+            kodi.log('Automatic clean skipped: sources differ from the shared list')
+            return False
+        if discovery.marker_reachable(kodi.state().get('marker_path')) is False:
+            kodi.log('Automatic clean skipped: NFS share unreachable')
+            return False
+        for s in mine:
+            try:
+                if not xbmcvfs.exists(s['path'] if s['path'].endswith('/') else s['path'] + '/'):
+                    kodi.log('Automatic clean skipped: source unreachable %s' % s['path'])
+                    return False
+            except Exception:
+                return False
+        return True
 
     # -- offline handling -----------------------------------------------------
     def server_unreachable(self, cfg):

@@ -31,6 +31,19 @@ CREATE TABLE IF NOT EXISTS sources (
   added_at  DATETIME
 ) ENGINE=InnoDB;
 
+-- Coordinated library tasks: whichever TV is on runs the scan/clean, never two at once.
+-- A TV takes a short lease (renewed while it works); if it is switched off, the lease expires.
+CREATE TABLE IF NOT EXISTS tasks (
+  task          VARCHAR(32) PRIMARY KEY,
+  lease_owner   VARCHAR(64) NULL,
+  lease_until   DATETIME NULL,
+  last_started  DATETIME NULL,
+  last_finished DATETIME NULL,
+  last_by       VARCHAR(128) NULL,
+  last_result   VARCHAR(255) NULL
+) ENGINE=InnoDB;
+INSERT IGNORE INTO tasks (task) VALUES ('scan'), ('clean');
+
 -- Mass-delete guard limits (per library table, within a window of minutes).
 -- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
 CREATE TABLE IF NOT EXISTS guard_config (
@@ -117,7 +130,7 @@ END $$
 
 DELIMITER ;
 
-INSERT IGNORE INTO meta (k, v) VALUES ('schema_version', '1');
+INSERT INTO meta (k, v) VALUES ('schema_version', '2') ON DUPLICATE KEY UPDATE v = '2';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
@@ -128,6 +141,7 @@ GRANT ALL PRIVILEGES ON `MyMusic%`.*  TO 'kodi'@'__KODI_HOST__';
 GRANT SELECT ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE, DELETE ON kodi_shared.clients TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE, DELETE ON kodi_shared.sources TO 'kodi'@'__KODI_HOST__';
+GRANT UPDATE ON kodi_shared.tasks TO 'kodi'@'__KODI_HOST__';
 GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 
 -- Local read-only account used by the backups.
