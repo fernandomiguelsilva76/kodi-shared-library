@@ -208,6 +208,24 @@ class XmlTests(unittest.TestCase):
             xmlfiles.apply_videodatabase(self.adv, 'h', 1, 'u', 'p')
         self.assertEqual(open(self.adv).read(), '<advancedsettings><oops></advancedsettings>')
 
+    def test_backup_works_where_chmod_is_refused(self):
+        # Android app storage: copying data works, copying times/permissions raises PermissionError.
+        import shutil
+        with open(self.adv, 'w') as f:
+            f.write('<advancedsettings><loglevel>1</loglevel></advancedsettings>')
+        orig_copystat, orig_copymode = shutil.copystat, shutil.copymode
+
+        def refuse(*a, **k):
+            raise PermissionError(13, 'Permission denied')
+        shutil.copystat = shutil.copymode = refuse
+        try:
+            backup = xmlfiles.apply_videodatabase(self.adv, 'h', 3306, 'u', 'p')
+        finally:
+            shutil.copystat, shutil.copymode = orig_copystat, orig_copymode
+        with open(backup) as f:
+            self.assertIn('<loglevel>1</loglevel>', f.read())
+        self.assertEqual(xmlfiles.read_videodatabase(self.adv)['host'], 'h')
+
     def test_new_file(self):
         xmlfiles.apply_videodatabase(self.adv, 'h', 3306, 'u', 'p')
         self.assertEqual(xmlfiles.read_videodatabase(self.adv)['type'], 'mysql')

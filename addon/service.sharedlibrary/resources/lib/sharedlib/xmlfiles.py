@@ -30,11 +30,16 @@ def _load(path, root_tag):
 
 
 def _backup(path):
-    if os.path.exists(path):
-        dst = '%s.bak-%s' % (path, time.strftime('%Y%m%d-%H%M%S'))
-        shutil.copy2(path, dst)
-        return dst
-    return None
+    """Copies the file's contents only. Android app storage refuses chmod/utime, so shutil.copy2
+    (which also copies times and permissions) fails there with PermissionError."""
+    if not os.path.exists(path):
+        return None
+    dst = '%s.bak-%s' % (path, time.strftime('%Y%m%d-%H%M%S'))
+    try:
+        shutil.copyfile(path, dst)
+    except OSError as e:
+        raise XmlFileError('Could not back up %s (%s). It was not changed.' % (os.path.basename(path), e))
+    return dst
 
 
 def _save(path, root):

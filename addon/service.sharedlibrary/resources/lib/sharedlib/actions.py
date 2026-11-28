@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Menu shown when the add-on is opened (Add-ons > Program add-ons > Shared Video Library),
 plus the switches between the shared and the local library used by the service."""
+import xbmc
 import xbmcgui
 
 from . import discovery, kodi, library, server, xmlfiles
@@ -356,5 +357,16 @@ def menu():
     if configured or st.get('offline'):
         entries.append(('Switch this TV back to the local library', disable))
     choice = xbmcgui.Dialog().select(kodi.ADDON_NAME, [e[0] for e in entries])
-    if choice >= 0:
+    if choice < 0:
+        return
+    try:
         entries[choice][1]()
+    except Exception as e:
+        # Show the real error on screen (and keep it) instead of Kodi's generic "check the log".
+        import traceback
+        detail = traceback.format_exc()
+        kodi.log('Unexpected error: %s' % detail, xbmc.LOGERROR)
+        kodi.save_json('last-error.json', {'when': kodi.timestamp(), 'action': entries[choice][0], 'error': detail})
+        xbmcgui.Dialog().textviewer(kodi.ADDON_NAME + ' - unexpected error',
+                                    'Nothing else was changed. Please send a photo of this screen.\n\n'
+                                    '%s: %s\n\n%s' % (type(e).__name__, e, detail))
