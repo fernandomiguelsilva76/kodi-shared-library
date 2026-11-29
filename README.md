@@ -73,6 +73,17 @@ watched or marked unwatched, every library update and clean, backups, restores, 
 with who did it and when. Kept for a year. Additions and watched changes are recorded by MariaDB itself, so changes
 made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.3 or newer.
 
+**PC dashboard extras** (setup 1.4.0):
+- *Statistics*: hours watched, watched and added per month, watched per TV, most watched genres, movies waiting longest.
+- *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
+  they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
+  files), asks the TVs for a library clean and, optionally, stops monitoring them in Radarr/Sonarr.
+- *Downloads*: Radarr and Sonarr upcoming releases and downloads in progress (Settings: address and API key, kept in a
+  folder only administrators can read). The TVs show a notification when something new arrives in the library.
+- *File health*: missing files, duplicate movies, movies without subtitles, video files the library does not know.
+- *Phone access*: a read-only version of the dashboard for phones on the home network, protected by a PIN
+  (Settings > Phone access). It runs in the background on port 8790; the full dashboard opens from the Start menu.
+
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no

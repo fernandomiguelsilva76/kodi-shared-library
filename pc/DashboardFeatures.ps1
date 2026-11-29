@@ -1,0 +1,362 @@
+# Dashboard features: statistics, suggested cleanup, file health, Radarr/Sonarr, phone access.
+# Dot-sourced by Start-KodiDashboard.ps1 (needs Q, Rows, Get-VideoDb, $bin, $cnf from there).
+
+$script:DashConfigFile = Join-Path $script:KslRoot 'dashboard.json'
+$script:VideoExt = @('.mkv', '.mp4', '.avi', '.m4v', '.mov', '.wmv', '.ts', '.m2ts', '.mpg', '.mpeg', '.webm', '.iso')
+$script:SubExt = @('.srt', '.ass', '.ssa', '.sub', '.vtt', '.idx', '.sup')
+$script:PhoneTask = 'Kodi Shared Library Phone Dashboard'
+$script:PhoneRule = 'Kodi Shared Library (phone dashboard)'
+$script:PhonePort = 8790
+
+# ---------------------------------------------------------------- config (admin-only folder)
+function Get-DashConfig {
+    if (Test-Path $script:DashConfigFile) {
+        try { return (Get-Content $script:DashConfigFile -Raw | ConvertFrom-Json) } catch { }
+    }
+    return [pscustomobject]@{}
+}
+
+function Save-DashConfig($Config) {
+    [IO.File]::WriteAllText($script:DashConfigFile, ($Config | ConvertTo-Json -Depth 6), $script:Utf8NoBom)
+}
+
+function Set-Prop($Object, [string]$Name, $Value) {
+    if ($Object.PSObject.Properties[$Name]) { $Object.$Name = $Value }
+    else { $Object | Add-Member -NotePropertyName $Name -NotePropertyValue $Value }
+}
+
+# ---------------------------------------------------------------- Kodi path -> path on this PC
+function Get-Shares {
+    $cfg = Get-DashConfig
+    if ($cfg.shares) { return @($cfg.shares) }
+    # Fallback: the folders where setup left kodi-shared-library.json.
+    $found = @()
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem | Where-Object { $_.Root -match '^[A-Z]:\\$' })) {
+        foreach ($pattern in @('*\kodi-shared-library.json', '*\*\kodi-shared-library.json')) {
+            Get-Item (Join-Path $d.Root $pattern) -ErrorAction SilentlyContinue | ForEach-Object { $found += $_.DirectoryName }
+        }
+    }
+    return @($found | Select-Object -Unique)
+}
+
+# nfs://192.168.1.159/g/MEDIA/MOVIES/X/x.mkv + share G:\MEDIA  ->  G:\MEDIA\MOVIES\X\x.mkv
+function ConvertTo-LocalPath([string]$KodiPath, [string[]]$Shares) {
+    if (-not $KodiPath -or $KodiPath -like 'stack://*') { return $null }
+    $p = [uri]::UnescapeDataString(($KodiPath -replace '^[a-zA-Z]+://[^/]*/', '/'))
+    foreach ($s in $Shares) {
+        $leaf = Split-Path $s -Leaf
+        if (-not $leaf) { continue }
+        $idx = $p.IndexOf("/$leaf/", [StringComparison]::OrdinalIgnoreCase)
+        if ($idx -ge 0) {
+            $rest = $p.Substring($idx + $leaf.Length + 2).TrimEnd('/')
+            return $(if ($rest) { Join-Path $s ($rest -replace '/', '\') } else { $s })
+        }
+    }
+    return $null
+}
+
+function Test-IsVideo([IO.FileInfo]$File) {
+    return ($script:VideoExt -contains $File.Extension.ToLower()) -and ($File.Name -notmatch '(?i)(^|[\.\-_ ])(sample|trailer)([\.\-_ ]|$)')
+}
+
+function Get-FolderSize([string]$Path) {
+    if (Test-Path $Path -PathType Container) {
+        return [long](Get-ChildItem $Path -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum
+    }
+    if (Test-Path $Path -PathType Leaf) { return (Get-Item $Path).Length }
+    return 0
+}
+
+# What to remove for a movie file: its own folder when it is alone there (Radarr style), otherwise the
+# file plus its sidecar files (same base name: .nfo, .srt, -poster.jpg ...).
+function Get-MovieTargets([string]$LocalFile, [string[]]$Shares) {
+    if (-not $LocalFile -or -not (Test-Path $LocalFile -PathType Leaf)) { return @() }
+    $dir = Split-Path $LocalFile -Parent
+    $isRoot = [bool]($Shares | Where-Object { $dir.TrimEnd('\') -ieq $_.TrimEnd('\') })
+    $videos = @(Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Where-Object { Test-IsVideo $_ })
+    $depth = 0
+    foreach ($s in $Shares) { if ($dir.StartsWith($s, [StringComparison]::OrdinalIgnoreCase)) { $depth = ($dir.Substring($s.Length).Trim('\') -split '\\').Count } }
+    if ($videos.Count -eq 1 -and -not $isRoot -and $depth -ge 2) { return @($dir) }   # e.g. MEDIA\MOVIES\Title (Year)
+    $base = [IO.Path]::GetFileNameWithoutExtension($LocalFile)
+    return @(Get-ChildItem $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) } |
+             ForEach-Object { $_.FullName })
+}
+
+# ---------------------------------------------------------------- statistics
+function Get-Stats {
+    $db = Get-VideoDb
+    if (-not $db) { return @{ available = $false } }
+    $h = (Q ("SELECT IFNULL(SUM(CAST(IFNULL(NULLIF(c11, ''), '0') AS UNSIGNED)), 0), " +
+             "(SELECT IFNULL(SUM(CAST(IFNULL(NULLIF(c09, ''), '0') AS UNSIGNED)), 0) FROM $db.episode_view WHERE playCount > 0) " +
+             "FROM $db.movie_view WHERE playCount > 0"))[0]
+    $since = "DATE_FORMAT(NOW() - INTERVAL 11 MONTH, '%Y-%m')"
+    $added = Rows ("SELECT m, SUM(mv), SUM(ep) FROM (SELECT LEFT(dateAdded, 7) AS m, 1 AS mv, 0 AS ep FROM $db.movie_view " +
+                   "UNION ALL SELECT LEFT(dateAdded, 7), 0, 1 FROM $db.episode_view) x WHERE m >= $since GROUP BY m ORDER BY m") @('month', 'movies', 'episodes')
+    $watched = Rows ("SELECT m, SUM(mv), SUM(ep) FROM (SELECT LEFT(lastPlayed, 7) AS m, 1 AS mv, 0 AS ep FROM $db.movie_view WHERE playCount > 0 " +
+                     "UNION ALL SELECT LEFT(lastPlayed, 7), 0, 1 FROM $db.episode_view WHERE playCount > 0) x " +
+                     "WHERE m >= $since GROUP BY m ORDER BY m") @('month', 'movies', 'episodes')
+    $byTv = @()
+    if (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'") {
+        $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
+                      "WHERE kind = 'watched' AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
+    }
+    $genres = @{}
+    foreach ($r in (Q "SELECT IFNULL(c14, '') FROM $db.movie_view WHERE playCount > 0")) {
+        foreach ($g in ($r[0] -split '\s*/\s*')) { if ($g) { $genres[$g] = 1 + [int]$genres[$g] } }
+    }
+    $topGenres = @($genres.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8 |
+                   ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value } })
+    $waiting = Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), LEFT(dateAdded, 10), DATEDIFF(NOW(), dateAdded) FROM $db.movie_view " +
+                     "WHERE IFNULL(playCount, 0) = 0 AND IFNULL(resumeTimeInSeconds, 0) = 0 ORDER BY dateAdded LIMIT 10") @('title', 'year', 'added', 'days')
+    return [ordered]@{ available = $true; movie_hours = [math]::Round([double]$h[0] / 3600, 1); episode_hours = [math]::Round([double]$h[1] / 3600, 1)
+                       added = $added; watched = $watched; by_tv = $byTv; genres = $topGenres; waiting = $waiting }
+}
+
+# ---------------------------------------------------------------- suggested cleanup
+function Get-CleanupCandidates([int]$Days) {
+    $db = Get-VideoDb
+    if (-not $db) { return ,@() }
+    $shares = Get-Shares
+    $out = @()
+    $movies = Rows ("SELECT idMovie, c00, IFNULL(LEFT(premiered, 4), ''), LEFT(lastPlayed, 10), DATEDIFF(NOW(), lastPlayed), strPath, strFileName " +
+                    "FROM $db.movie_view WHERE playCount > 0 AND lastPlayed < NOW() - INTERVAL $Days DAY ORDER BY lastPlayed") @('id', 'title', 'year', 'last', 'days', 'path', 'file')
+    foreach ($m in $movies) {
+        $local = ConvertTo-LocalPath ($m.path + $m.file) $shares
+        $targets = @(Get-MovieTargets $local $shares)
+        $size = 0; foreach ($t in $targets) { $size += Get-FolderSize $t }
+        $out += [pscustomobject]@{ key = "movie:$($m.id)"; kind = 'movie'; title = "$($m.title)$(if ($m.year) { " ($($m.year))" })"
+                                   last = $m.last; days = [int]$m.days; size = $size; targets = $targets; exists = ($targets.Count -gt 0)
+                                   where = $(if ($targets.Count -eq 1 -and (Test-Path $targets[0] -PathType Container)) { $targets[0] } elseif ($local) { $local } else { $m.path + $m.file }) }
+    }
+    $shows = Rows ("SELECT idShow, c00, LEFT(lastPlayed, 10), DATEDIFF(NOW(), lastPlayed), strPath, totalCount FROM $db.tvshow_view " +
+                   "WHERE totalCount > 0 AND watchedcount >= totalCount AND lastPlayed < NOW() - INTERVAL $Days DAY ORDER BY lastPlayed") @('id', 'title', 'last', 'days', 'path', 'episodes')
+    foreach ($s in $shows) {
+        $local = ConvertTo-LocalPath $s.path $shares
+        $ok = $local -and (Test-Path $local -PathType Container) -and -not ($shares | Where-Object { $local.TrimEnd('\') -ieq $_.TrimEnd('\') })
+        $out += [pscustomobject]@{ key = "tvshow:$($s.id)"; kind = 'tvshow'; title = "$($s.title) (all $($s.episodes) episodes watched)"
+                                   last = $s.last; days = [int]$s.days; size = $(if ($ok) { Get-FolderSize $local } else { 0 })
+                                   targets = $(if ($ok) { @($local) } else { @() }); exists = [bool]$ok; where = $(if ($local) { $local } else { $s.path }) }
+    }
+    return ,$out
+}
+
+function Remove-CleanupItems([string[]]$Keys, [int]$Days, [bool]$Unmonitor) {
+    $items = @(Get-CleanupCandidates $Days | Where-Object { $Keys -contains $_.key -and $_.exists })
+    if (-not $items) { throw 'Nothing to remove (the list changed; refresh and try again)' }
+    Add-Type -AssemblyName Microsoft.VisualBasic
+    if ($items.Count -gt 8) {
+        # The user picked many items on purpose: let the next library clean remove them from the library.
+        Q "CALL kodi_shared.allow_mass_delete(30, 'PC dashboard cleanup')" | Out-Null
+        Add-Activity $bin $cnf 'guard' 'Mass removal allowed for 30 minutes (cleanup)' 'PC dashboard'
+    }
+    $done = 0; $notes = @()
+    foreach ($it in $items) {
+        foreach ($t in $it.targets) {
+            if (Test-Path $t -PathType Container) {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($t, 'OnlyErrorDialogs', 'SendToRecycleBin')
+            } elseif (Test-Path $t -PathType Leaf) {
+                [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($t, 'OnlyErrorDialogs', 'SendToRecycleBin')
+            }
+        }
+        Add-Activity $bin $cnf 'cleanup' "Moved to the Recycle Bin: $($it.title)" 'PC dashboard'
+        if ($Unmonitor) { $n = Set-ArrUnmonitored $it; if ($n) { $notes += $n } }
+        $done++
+    }
+    # Ask the TVs for a library clean now (the first TV that is on runs it within 5 minutes).
+    Q "UPDATE kodi_shared.tasks SET last_finished = NULL WHERE task = 'clean'" | Out-Null
+    return "Moved $done item(s) to the Recycle Bin. The library entries go at the next clean (a TV that is on runs it within 5 minutes)." +
+           $(if ($notes) { ' ' + ($notes -join ' ') } else { '' })
+}
+
+# ---------------------------------------------------------------- file health
+function Get-Health {
+    $db = Get-VideoDb
+    if (-not $db) { return @{ available = $false } }
+    $shares = Get-Shares
+    $rows = Rows ("SELECT 'movie', CONCAT_WS(' ', c00, CONCAT('(', NULLIF(LEFT(premiered, 4), ''), ')')), strPath, strFileName, idFile FROM $db.movie_view " +
+                  "UNION ALL SELECT 'episode', CONCAT(strTitle, ' S', LPAD(c12, 2, '0'), 'E', LPAD(c13, 2, '0')), strPath, strFileName, idFile " +
+                  "FROM $db.episode_view") @('kind', 'title', 'path', 'file', 'idfile')
+    $embedded = @{}
+    foreach ($r in (Q "SELECT DISTINCT idFile FROM $db.streamdetails WHERE iStreamType = 2")) { $embedded[$r[0]] = $true }
+    $known = @{}; $missing = @(); $noSubs = @(); $unmapped = 0
+    foreach ($r in $rows) {
+        $local = ConvertTo-LocalPath ($r.path + $r.file) $shares
+        if (-not $local) { $unmapped++; continue }
+        $known[$local.ToLower()] = $true
+        if (-not (Test-Path -LiteralPath $local -PathType Leaf)) {
+            $missing += [pscustomobject]@{ kind = $r.kind; title = $r.title; path = $local }; continue
+        }
+        if ($r.kind -eq 'movie' -and -not $embedded[$r.idfile]) {
+            $dir = Split-Path $local -Parent; $base = [IO.Path]::GetFileNameWithoutExtension($local)
+            $side = Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue |
+                    Where-Object { $script:SubExt -contains $_.Extension.ToLower() -and $_.Name.StartsWith($base, [StringComparison]::OrdinalIgnoreCase) }
+            if (-not $side) { $noSubs += [pscustomobject]@{ title = $r.title; path = $local } }
+        }
+    }
+    $dups = Rows ("SELECT CONCAT_WS(' ', c00, CONCAT('(', NULLIF(LEFT(premiered, 4), ''), ')')), COUNT(*), GROUP_CONCAT(strFileName SEPARATOR ' | ') " +
+                  "FROM $db.movie_view GROUP BY c00, LEFT(premiered, 4) HAVING COUNT(*) > 1") @('title', 'count', 'files')
+    $notIn = @()
+    foreach ($s in $shares) {
+        Get-ChildItem -LiteralPath $s -Recurse -File -ErrorAction SilentlyContinue |
+            Where-Object { (Test-IsVideo $_) -and $_.FullName -notmatch '(?i)\\(extras|featurettes|behind the scenes|deleted scenes|trailers|samples?)\\' -and -not $known[$_.FullName.ToLower()] } |
+            Select-Object -First 300 | ForEach-Object {
+                $notIn += [pscustomobject]@{ path = $_.FullName; size = $_.Length; modified = $_.LastWriteTime.ToString('yyyy-MM-dd') } }
+    }
+    return [ordered]@{ available = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); files = $rows.Count; unmapped = $unmapped
+                       shares = $shares; missing = $missing; duplicates = $dups; no_subtitles = $noSubs; not_in_library = $notIn }
+}
+
+# ---------------------------------------------------------------- Radarr / Sonarr
+function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null) {
+    $c = (Get-DashConfig).$Service
+    if (-not $c -or -not $c.url -or -not $c.key) { return $null }
+    $req = @{ Uri = ($c.url.TrimEnd('/') + $Path); Headers = @{ 'X-Api-Key' = $c.key }; TimeoutSec = 8; Method = $Method }
+    if ($Body) { $req.Body = ($Body | ConvertTo-Json -Depth 5 -Compress); $req.ContentType = 'application/json' }
+    return Invoke-RestMethod @req
+}
+
+function Get-ArrOverview {
+    $cfg = Get-DashConfig
+    $today = (Get-Date).ToString('yyyy-MM-dd'); $in30 = (Get-Date).AddDays(30).ToString('yyyy-MM-dd'); $in14 = (Get-Date).AddDays(14).ToString('yyyy-MM-dd')
+    $res = [ordered]@{ radarr = [ordered]@{ configured = [bool]($cfg.radarr.url) }; sonarr = [ordered]@{ configured = [bool]($cfg.sonarr.url) } }
+    if ($res.radarr.configured) {
+        try {
+            $res.radarr.upcoming = @(Invoke-Arr 'radarr' "/api/v3/calendar?start=$today&end=$in30&unmonitored=false" | ForEach-Object {
+                $date = @($_.digitalRelease, $_.physicalRelease, $_.inCinemas) | Where-Object { $_ } | Select-Object -First 1
+                [pscustomobject]@{ title = "$($_.title) ($($_.year))"; date = $(if ($date) { ([datetime]$date).ToString('yyyy-MM-dd') } else { '' })
+                                   type = $(if ($_.digitalRelease) { 'digital' } elseif ($_.physicalRelease) { 'disc' } else { 'cinema' }); has_file = [bool]$_.hasFile } } |
+                Sort-Object date)
+            $res.radarr.queue = @((Invoke-Arr 'radarr' '/api/v3/queue?pageSize=50&includeMovie=true').records | ForEach-Object {
+                [pscustomobject]@{ title = $(if ($_.movie) { "$($_.movie.title) ($($_.movie.year))" } else { $_.title }); status = $_.status
+                                   state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)" } })
+        } catch { $res.radarr.error = $_.Exception.Message }
+    }
+    if ($res.sonarr.configured) {
+        try {
+            $res.sonarr.upcoming = @(Invoke-Arr 'sonarr' "/api/v3/calendar?start=$today&end=$in14&includeSeries=true" | ForEach-Object {
+                [pscustomobject]@{ title = ('{0} S{1:00}E{2:00} - {3}' -f $_.series.title, $_.seasonNumber, $_.episodeNumber, $_.title)
+                                   date = $(if ($_.airDateUtc) { ([datetime]$_.airDateUtc).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { '' }); has_file = [bool]$_.hasFile } })
+            $res.sonarr.queue = @((Invoke-Arr 'sonarr' '/api/v3/queue?pageSize=50&includeSeries=true&includeEpisode=true').records | ForEach-Object {
+                $t = if ($_.series -and $_.episode) { '{0} S{1:00}E{2:00}' -f $_.series.title, $_.episode.seasonNumber, $_.episode.episodeNumber } else { $_.title }
+                [pscustomobject]@{ title = $t; status = $_.status; state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)" } })
+        } catch { $res.sonarr.error = $_.Exception.Message }
+    }
+    return $res
+}
+
+function Save-ArrConfig([string]$Service, [string]$Url, [string]$Key) {
+    if ($Service -notin @('radarr', 'sonarr')) { throw 'Unknown service' }
+    $cfg = Get-DashConfig
+    if (-not $Url) {   # empty URL: remove the integration
+        if ($cfg.PSObject.Properties[$Service]) { $cfg.PSObject.Properties.Remove($Service) }
+        Save-DashConfig $cfg
+        return "$Service disconnected."
+    }
+    if ($Url -notmatch '^https?://[^\s]+$') { throw 'The address must start with http:// or https://' }
+    $old = $cfg.$Service
+    if (-not $Key -and $old) { $Key = $old.key }   # keep the saved key when the field is left empty
+    if ($Key -notmatch '^[A-Za-z0-9]{20,64}$') { throw 'The API key looks wrong (Settings > General > API Key in Radarr/Sonarr)' }
+    $status = Invoke-RestMethod -Uri ($Url.TrimEnd('/') + '/api/v3/system/status') -Headers @{ 'X-Api-Key' = $Key } -TimeoutSec 8
+    Set-Prop $cfg $Service ([pscustomobject]@{ url = $Url.TrimEnd('/'); key = $Key })
+    Save-DashConfig $cfg
+    return "Connected to $($status.appName) $($status.version)."
+}
+
+function Set-ArrUnmonitored($Item) {
+    try {
+        $folder = $Item.where.TrimEnd('\')
+        if ($Item.kind -eq 'movie' -and (Get-DashConfig).radarr) {
+            $m = @(Invoke-Arr 'radarr' '/api/v3/movie') | Where-Object { $_.path.TrimEnd('\') -ieq $folder } | Select-Object -First 1
+            if ($m) { Invoke-Arr 'radarr' '/api/v3/movie/editor' 'PUT' @{ movieIds = @($m.id); monitored = $false } | Out-Null; return "Unmonitored in Radarr: $($m.title)." }
+        }
+        if ($Item.kind -eq 'tvshow' -and (Get-DashConfig).sonarr) {
+            $s = @(Invoke-Arr 'sonarr' '/api/v3/series') | Where-Object { $_.path.TrimEnd('\') -ieq $folder } | Select-Object -First 1
+            if ($s) { Invoke-Arr 'sonarr' '/api/v3/series/editor' 'PUT' @{ seriesIds = @($s.id); monitored = $false } | Out-Null; return "Unmonitored in Sonarr: $($s.title)." }
+        }
+    } catch { return "Could not unmonitor $($Item.title): $($_.Exception.Message)" }
+    return $null
+}
+
+# ---------------------------------------------------------------- phone access (read-only, PIN)
+function Get-LanUrls {
+    @(Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+      Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -ne 'WellKnown' } |
+      ForEach-Object { "http://$($_.IPAddress):$script:PhonePort/" })
+}
+
+function Get-PinHash([string]$Pin, [string]$Salt) {
+    $sha = [Security.Cryptography.SHA256]::Create()
+    return ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes("$Salt|$Pin"))) -replace '-', '').ToLower()
+}
+
+function Get-PhoneStatus {
+    $p = (Get-DashConfig).phone
+    $task = Get-ScheduledTask -TaskName $script:PhoneTask -ErrorAction SilentlyContinue
+    return [ordered]@{ enabled = [bool]$p.enabled; has_pin = [bool]$p.pin_hash; urls = Get-LanUrls
+                       running = [bool]($task -and $task.State -eq 'Running'); installed = [bool]$task }
+}
+
+function Set-PhoneAccess([bool]$Enabled, [string]$Pin) {
+    $cfg = Get-DashConfig
+    $p = if ($cfg.phone) { $cfg.phone } else { [pscustomobject]@{} }
+    if ($Pin) {
+        if ($Pin -notmatch '^\d{4,8}$') { throw 'The PIN must have 4 to 8 digits' }
+        $salt = [guid]::NewGuid().ToString('N')
+        Set-Prop $p 'pin_salt' $salt; Set-Prop $p 'pin_hash' (Get-PinHash $Pin $salt)
+    }
+    if ($Enabled -and -not $p.pin_hash) { throw 'Choose a PIN first' }
+    Set-Prop $p 'enabled' $Enabled
+    Set-Prop $cfg 'phone' $p
+    Save-DashConfig $cfg
+    Get-NetFirewallRule -DisplayName $script:PhoneRule -ErrorAction SilentlyContinue | Remove-NetFirewallRule
+    $task = Get-ScheduledTask -TaskName $script:PhoneTask -ErrorAction SilentlyContinue
+    if ($Enabled) {
+        New-NetFirewallRule -DisplayName $script:PhoneRule -Direction Inbound -Protocol TCP -LocalPort $script:PhonePort `
+            -RemoteAddress LocalSubnet -Action Allow -Profile Any | Out-Null
+        if (-not $task) { throw 'The phone dashboard task is missing: run KodiSharedLibrary-Setup 1.4.0 or newer' }
+        Stop-ScheduledTask -TaskName $script:PhoneTask -ErrorAction SilentlyContinue
+        Start-ScheduledTask -TaskName $script:PhoneTask
+        Add-Activity $bin $cnf 'setting' 'Phone dashboard turned on' 'PC dashboard'
+        return 'Phone access is on.'
+    }
+    if ($task) { Stop-ScheduledTask -TaskName $script:PhoneTask -ErrorAction SilentlyContinue }
+    Add-Activity $bin $cnf 'setting' 'Phone dashboard turned off' 'PC dashboard'
+    return 'Phone access is off.'
+}
+
+# ---------------------------------------------------------------- demo data for these features
+function Get-DemoStats {
+    $months = 0..11 | ForEach-Object { (Get-Date).AddMonths(-11 + $_).ToString('yyyy-MM') }
+    $i = 0
+    return [ordered]@{ available = $true; movie_hours = 41.5; episode_hours = 96.2
+        added = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 3) % 7 + 1); episodes = [string](($i * 5) % 11 + 2) } })
+        watched = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 2) % 5); episodes = [string](($i * 7) % 13) } })
+        by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' })
+        genres = @(@('Drama', 9), @('Thriller', 7), @('Science Fiction', 5), @('Comedy', 3), @('Action', 3)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } }
+        waiting = @([pscustomobject]@{ title = 'The Ugly Stepsister'; year = '2025'; added = '2025-05-23'; days = '190' },
+                    [pscustomobject]@{ title = 'The Secret Agent'; year = '2025'; added = '2026-03-27'; days = '247' }) }
+}
+
+function Get-DemoCleanup {
+    return @([pscustomobject]@{ key = 'movie:3'; kind = 'movie'; title = 'Mickey 17 (2025)'; last = '2026-06-02'; days = 180; size = 15032385536; exists = $true; where = 'G:\MEDIA\MOVIES\Mickey 17 (2025)' },
+             [pscustomobject]@{ key = 'movie:7'; kind = 'movie'; title = 'The Martian (2015)'; last = '2026-04-11'; days = 232; size = 9663676416; exists = $true; where = 'G:\MEDIA\MOVIES\The Martian (2015)' },
+             [pscustomobject]@{ key = 'tvshow:5'; kind = 'tvshow'; title = 'Black Doves (all 12 episodes watched)'; last = '2026-02-20'; days = 282; size = 21474836480; exists = $true; where = 'G:\MEDIA\SERIES\Black Doves' })
+}
+
+function Get-DemoHealth {
+    return [ordered]@{ available = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); files = 59; unmapped = 0; shares = @('G:\MEDIA')
+        missing = @([pscustomobject]@{ kind = 'movie'; title = 'Primetime (2026)'; path = 'G:\MEDIA\MOVIES\Primetime (2026)\Primetime (2026) WEBDL-2160p.mp4' })
+        duplicates = @([pscustomobject]@{ title = 'Crime 101 (2026)'; count = '2'; files = 'Crime 101 (2026) 1080p.mkv | Crime 101 (2026) 2160p.mkv' })
+        no_subtitles = @([pscustomobject]@{ title = 'Tuner (2026)'; path = 'G:\MEDIA\MOVIES\Tuner (2026)\Tuner (2026).mkv' })
+        not_in_library = @([pscustomobject]@{ path = 'G:\MEDIA\MOVIES\Sinners 2025\Sinners.2025.2160p.mkv'; size = 18253611008; modified = '2026-11-27' }) }
+}
+
+function Get-DemoArr {
+    return [ordered]@{
+        radarr = [ordered]@{ configured = $true
+            upcoming = @([pscustomobject]@{ title = 'Avatar: Fire and Ash (2025)'; date = (Get-Date).AddDays(6).ToString('yyyy-MM-dd'); type = 'digital'; has_file = $false })
+            queue = @([pscustomobject]@{ title = 'Sinners (2025)'; status = 'downloading'; state = 'downloading'; size = 18253611008; left = 6253611008; eta = '00:42:10' }) }
+        sonarr = [ordered]@{ configured = $true
+            upcoming = @([pscustomobject]@{ title = 'Reacher S03E03 - Ghosts'; date = (Get-Date).AddDays(2).ToString('yyyy-MM-dd') + ' 09:00'; has_file = $false })
+            queue = @() } }
+}

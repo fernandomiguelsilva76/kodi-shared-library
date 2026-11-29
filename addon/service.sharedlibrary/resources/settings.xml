@@ -11,5 +11,6 @@
     </category>
     <category label="General">
         <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs)" default=""/>
+        <setting id="notify_new" type="bool" label="Show a notification when something new arrives in the library" default="true"/>
     </category>
 </settings>

@@ -7,11 +7,14 @@
   Serves a page on http://localhost:<port>/ (loopback only), with the library, the TVs, the library
   updates, the safeguards and the backups, including restore. Every action needs a per-session token,
   so other web pages cannot trigger anything. Stops after an hour without use, or with the Stop button.
+  -ReadOnlyServer is the always-on phone version (scheduled task, port 8790): the home network can open
+  it with a PIN, and it only shows information (no actions). It exits when phone access is off.
   -Demo serves made-up data (for development; needs no MariaDB and no admin rights).
 #>
 [CmdletBinding()]
 param(
-    [int]$Port = 8790,
+    [int]$Port = 0,
+    [switch]$ReadOnlyServer,
     [switch]$Demo,
     [switch]$NoBrowser
 )
@@ -22,6 +25,7 @@ $BackupDir = Join-Path $Root 'backups'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $Token = [guid]::NewGuid().ToString('N')
 $IdleMinutes = 60
+if (-not $Port) { $Port = if ($ReadOnlyServer) { 8790 } else { 8791 } }
 
 if (-not $Demo) {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
@@ -48,6 +52,8 @@ function Rows([string]$Sql, [string[]]$Cols) {
     }
     return ,$out
 }
+
+. (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
 
 function Get-VideoDb {
     $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
@@ -143,7 +149,7 @@ $HistoryKinds = @{
     added   = "'added'"
     removed = "'removed', 'blocked'"
     watched = "'watched', 'unwatched'"
-    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting'"
+    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup'"
 }
 
 function Get-History([string]$Group, [string]$Search) {
@@ -306,29 +312,124 @@ function Invoke-Action([string]$Path, $Body) {
             Add-Activity $bin $cnf 'guard' $(if ($min) { "Mass removal allowed for $min minutes" } else { 'Mass removal permission cancelled' }) 'PC dashboard'
             return @{ ok = $true; message = $(if ($min) { "Mass removal allowed for $min minutes." } else { 'Guard restored.' }) }
         }
+        '/api/cleanup/remove' {
+            $days = [int]$Body.days
+            if ($days -lt 0 -or $days -gt 3650) { throw 'Invalid number of days' }
+            $keys = @($Body.keys | Where-Object { $_ -match '^(movie|tvshow):\d+$' })
+            if (-not $keys) { throw 'Nothing selected' }
+            return @{ ok = $true; message = (Remove-CleanupItems $keys $days ([bool]$Body.unmonitor)) }
+        }
+        '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key) } }
+        '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         default { throw "Unknown action $Path" }
     }
 }
 
-$page = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8).Replace('__TOKEN__', $Token)
+# Settings shown on the page (never the API keys or the PIN).
+function Get-PublicConfig {
+    $cfg = Get-DashConfig
+    return [ordered]@{
+        shares = Get-Shares
+        radarr = [ordered]@{ url = "$($cfg.radarr.url)"; has_key = [bool]$cfg.radarr.key }
+        sonarr = [ordered]@{ url = "$($cfg.sonarr.url)"; has_key = [bool]$cfg.sonarr.key }
+        phone  = Get-PhoneStatus
+    }
+}
+
+# ---------------------------------------------------------------- phone sessions (read-only server)
+$Sessions = @{}          # token -> expiry
+$Failures = @{}          # ip -> @(count, first failure time)
+function Test-Session($Req) {
+    $c = $Req.Cookies['ksl_session']
+    if (-not $c -or -not $Sessions.ContainsKey($c.Value)) { return $false }
+    if ($Sessions[$c.Value] -lt (Get-Date)) { $Sessions.Remove($c.Value); return $false }
+    return $true
+}
+
+function Test-Pin([string]$Ip, [string]$Pin) {
+    $f = $Failures[$Ip]
+    if ($f -and $f[0] -ge 5 -and ((Get-Date) - $f[1]).TotalMinutes -lt 15) { throw 'Too many wrong PINs. Try again in 15 minutes.' }
+    $p = (Get-DashConfig).phone
+    if ($p.pin_hash -and $Pin -match '^\d{4,8}$' -and (Get-PinHash $Pin $p.pin_salt) -eq $p.pin_hash) { $Failures.Remove($Ip); return $true }
+    if (-not $f -or ((Get-Date) - $f[1]).TotalMinutes -ge 15) { $f = @(0, (Get-Date)) }
+    $Failures[$Ip] = @(($f[0] + 1), $f[1])
+    return $false
+}
+
+$LoginPage = @'
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kodi Shared Library</title><link rel="icon" href="/logo.png"><style>
+:root{--bg:#f5f7fa;--s:#fff;--ink:#0f172a;--m:#64748b;--l:#e3e8ef;--b:#2f55b4;--bad:#b91c1c}
+@media(prefers-color-scheme:dark){:root{--bg:#0d1117;--s:#161b24;--ink:#e6ebf3;--m:#8b97ab;--l:#263042;--b:#7b9cff;--bad:#f87171}}
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:var(--bg);color:var(--ink);font:15px/1.5 "Segoe UI",system-ui,sans-serif;padding:16px}
+form{background:var(--s);border:1px solid var(--l);border-radius:14px;padding:28px;width:min(360px,100%);text-align:center}
+img{width:64px;height:64px;border-radius:12px}h1{font-size:18px;margin:12px 0 4px}p{color:var(--m);margin:0 0 18px;font-size:13px}
+input{width:100%;height:48px;font-size:24px;letter-spacing:.4em;text-align:center;border:1px solid var(--l);border-radius:10px;background:var(--bg);color:var(--ink)}
+button{margin-top:14px;width:100%;height:44px;border:0;border-radius:10px;background:var(--b);color:#fff;font-weight:600;font-size:15px}
+.e{color:var(--bad);margin-top:12px;font-size:13px;min-height:1em}</style></head><body>
+<form method="post" action="/login"><img src="/logo.png" alt=""><h1>Kodi Shared Library</h1><p>Read-only view. Enter the PIN set on the PC.</p>
+<input name="pin" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="8" autocomplete="current-password" autofocus aria-label="PIN">
+<button type="submit">Open</button><div class="e">__ERROR__</div></form></body></html>
+'@
+
+if ($ReadOnlyServer -and -not $Demo -and -not (Get-DashConfig).phone.enabled) { Write-Host 'Phone access is off.'; exit 0 }
+
+$html = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8)
+$page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' }))
 $logoPath = Join-Path $PSScriptRoot 'logo.png'
 $logo = $null   # assigned directly: an if-expression would unroll the byte[] into object[]
 if (Test-Path $logoPath) { $logo = [IO.File]::ReadAllBytes($logoPath) }
 
 $listener = New-Object Net.HttpListener
-$listener.Prefixes.Add("http://localhost:$Port/")
+# The phone server listens on the network (runs as SYSTEM); in demo mode it stays on localhost.
+$listener.Prefixes.Add($(if ($ReadOnlyServer -and -not $Demo) { "http://+:$Port/" } else { "http://localhost:$Port/" }))
 try { $listener.Start() }
 catch { Write-Host "Could not start on port ${Port}: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
 $url = "http://localhost:$Port/"
-Write-Host "Kodi Shared Library dashboard: $url  (close this window or press Stop on the page to end)"
-if (-not $NoBrowser) { Start-Process $url }
+Write-Host "Kodi Shared Library dashboard: $url  $(if ($ReadOnlyServer) { '(read-only, phone)' } else { '(close this window or press Stop on the page to end)' })"
+if (-not $NoBrowser -and -not $ReadOnlyServer) { Start-Process $url }
+
+function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {
+    if ($Cookie) { $Ctx.Response.Headers.Add('Set-Cookie', $Cookie) }
+    $Ctx.Response.StatusCode = 303
+    $Ctx.Response.RedirectLocation = $To
+    $Ctx.Response.Close()
+}
+
+function Get-Data([string]$Path, $Req) {
+    $q = $Req.QueryString
+    switch ($Path) {
+        '/api/overview' { return $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
+        '/api/movies'   { return @($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' })) }
+        '/api/tvshows'  { return @($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' })) }
+        '/api/history'  { return @($(if ($Demo) { Get-DemoHistory } else { Get-History $q['group'] $q['q'] })) }
+        '/api/stats'    { return $(if ($Demo) { Get-DemoStats } else { Get-Stats }) }
+        '/api/arr'      { return $(if ($Demo) { Get-DemoArr } else { Get-ArrOverview }) }
+        '/api/cleanup'  {
+            $d = [int]$q['days']; if ($d -lt 0 -or $d -gt 3650) { $d = 90 }
+            return @($(if ($Demo) { Get-DemoCleanup } else { Get-CleanupCandidates $d }) |
+                     Select-Object key, kind, title, last, days, size, exists, where)
+        }
+        '/api/health'   { return $(if ($Demo) { Get-DemoHealth } else { Get-Health }) }
+        '/api/config'   {
+            if ($ReadOnlyServer) { return $null }
+            if ($Demo) {
+                return [ordered]@{ shares = @('G:\MEDIA'); radarr = @{ url = 'http://localhost:7878'; has_key = $true }
+                                   sonarr = @{ url = ''; has_key = $false }
+                                   phone = @{ enabled = $false; has_pin = $false; urls = @('http://192.168.1.159:8790/'); running = $false; installed = $true } }
+            }
+            return Get-PublicConfig
+        }
+    }
+    return $null
+}
 
 $lastUse = Get-Date
 try {
     while ($listener.IsListening) {
         $pending = $listener.GetContextAsync()
         while (-not $pending.AsyncWaitHandle.WaitOne(1000)) {
-            if (((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) { Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break }
+            if (-not $ReadOnlyServer -and ((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) { Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break }
         }
         if (-not $listener.IsListening) { break }
         $ctx = $pending.Result
@@ -336,17 +437,41 @@ try {
         $req = $ctx.Request
         $path = $req.Url.AbsolutePath
         try {
+            if ($path -eq '/logo.png') { if ($null -ne $logo) { Send $ctx 200 $logo 'image/png' } else { Send $ctx 404 @{ error = 'no logo' } }; continue }
+
+            if ($ReadOnlyServer) {
+                # ---- phone: PIN login, then read-only
+                if (-not $Demo -and -not (Get-DashConfig).phone.enabled) { Send $ctx 503 'Phone access is off.' 'text/plain'; $listener.Stop(); break }
+                $ip = $req.RemoteEndPoint.Address.ToString()
+                if ($path -eq '/login' -and $req.HttpMethod -eq 'POST') {
+                    $form = (New-Object IO.StreamReader($req.InputStream)).ReadToEnd()
+                    $pin = if ($form -match '(?:^|&)pin=([^&]*)') { [uri]::UnescapeDataString($Matches[1]) } else { '' }
+                    try { $okPin = $Demo -or (Test-Pin $ip $pin) }
+                    catch { Send $ctx 429 $LoginPage.Replace('__ERROR__', $_.Exception.Message) 'text/html; charset=utf-8'; continue }
+                    if (-not $okPin) { Send $ctx 401 $LoginPage.Replace('__ERROR__', 'Wrong PIN.') 'text/html; charset=utf-8'; continue }
+                    $t = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+                    $Sessions[$t] = (Get-Date).AddDays(30)
+                    Send-Redirect $ctx '/' "ksl_session=$t; Path=/; Max-Age=2592000; HttpOnly; SameSite=Strict"
+                    continue
+                }
+                if ($path -eq '/logout') { Send-Redirect $ctx '/' 'ksl_session=; Path=/; Max-Age=0'; continue }
+                if (-not (Test-Session $req)) {
+                    if ($path -eq '/') { Send $ctx 200 $LoginPage.Replace('__ERROR__', '') 'text/html; charset=utf-8' } else { Send $ctx 401 @{ error = 'Sign in' } }
+                    continue
+                }
+                if ($req.HttpMethod -ne 'GET') { Send $ctx 403 @{ ok = $false; message = 'Read-only view: use the dashboard on the PC.' }; continue }
+                if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
+                $data = Get-Data $path $req
+                if ($null -eq $data) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
+                continue
+            }
+
+            # ---- full dashboard on this PC
             if ($req.Url.Host -notin @('localhost', '127.0.0.1')) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
             if ($req.HttpMethod -eq 'GET') {
-                switch ($path) {
-                    '/' { Send $ctx 200 $page 'text/html; charset=utf-8' }
-                    '/logo.png' { if ($null -ne $logo) { Send $ctx 200 $logo 'image/png' } else { Send $ctx 404 @{ error = 'no logo' } } }
-                    '/api/overview' { Send $ctx 200 $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
-                    '/api/movies' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' }))) }
-                    '/api/history' { Send $ctx 200 (@($(if ($Demo) { Get-DemoHistory } else { Get-History $req.QueryString['group'] $req.QueryString['q'] }))) }
-                    '/api/tvshows' { Send $ctx 200 (@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' }))) }
-                    default { Send $ctx 404 @{ error = 'Not found' } }
-                }
+                if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
+                $data = Get-Data $path $req
+                if ($null -eq $data) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
             } elseif ($req.HttpMethod -eq 'POST') {
                 if ($req.Headers['X-Token'] -ne $Token) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
                 if ($path -eq '/api/stop') { Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }

@@ -381,6 +381,11 @@ class LogicTests(unittest.TestCase):
         server.set_now_playing(c, 'dev1', None, None, None, False)
         self.assertIn('now_playing = NULL', c.sql[-1])
 
+    def test_additions_since_sql(self):
+        c = FakeConn()
+        server.additions_since(c, 41)
+        self.assertIn("kind = 'added' AND detail IN ('movie', 'episode') AND id > 41 ORDER BY id LIMIT 50", c.sql[-1])
+
     def test_ago(self):
         self.assertEqual(server.ago(None), 'never')
         self.assertEqual(server.ago('0'), 'just now')

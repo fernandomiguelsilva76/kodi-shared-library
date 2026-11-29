@@ -91,6 +91,27 @@ class Service(xbmc.Monitor):
         self.release_task('interrupted: Kodi was closed')
         self.clear_now_playing()
 
+    # -- new in the library --------------------------------------------------------------
+    def notify_additions(self, conn):
+        if not kodi.setting_bool('notify_new', True) or not server.activity_available(conn):
+            return
+        last = kodi.state().get('last_added_id')
+        if last is None:   # first time: start from now, don't announce the whole history
+            kodi.update_state(last_added_id=server.last_activity_id(conn))
+            return
+        if kodi.is_playing():
+            return   # keep them for later; nothing pops up over a movie
+        rows = server.additions_since(conn, last)
+        if not rows:
+            return
+        kodi.update_state(last_added_id=int(rows[-1]['id']))
+        names = [r['item'] for r in rows if r['item']]
+        if len(names) == 1:
+            kodi.notify('New in the library: %s' % names[0], ms=10000)
+        elif names:
+            kodi.notify('%d new in the library: %s%s' % (len(names), ', '.join(names[:3]), '...' if len(names) > 3 else ''),
+                        ms=12000)
+
     # -- now playing --------------------------------------------------------------------
     def update_now_playing(self):
         """Tells the server what this TV is playing (every minute while playing; cleared once when it stops)."""
@@ -159,6 +180,7 @@ class Service(xbmc.Monitor):
                 server.ensure_guard(conn, db)
             self.ticks += 1
             self.check_blocks(conn)
+            self.notify_additions(conn)
             # Startup checks may show dialogs: wait until nothing is playing.
             if self.first_tick and not kodi.is_playing():
                 self.first_tick = False

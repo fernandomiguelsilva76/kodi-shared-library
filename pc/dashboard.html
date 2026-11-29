@@ -169,6 +169,24 @@
   dialog .d-f { display: flex; justify-content: flex-end; gap: 8px; padding: 14px 24px; border-top: 1px solid var(--line); background: var(--surface-2);
                 border-radius: 0 0 14px 14px; }
 
+  /* charts */
+  .chart { display: flex; align-items: flex-end; gap: 6px; height: 150px; padding-top: 8px; }
+  .chart .col { flex: 1; display: flex; flex-direction: column; justify-content: flex-end; align-items: stretch; height: 100%; min-width: 0; }
+  .chart .bar { border-radius: 4px 4px 0 0; background: var(--brand); min-height: 2px; }
+  .chart .bar.alt { background: var(--amber); border-radius: 0; }
+  .chart .lbl { font-size: 11px; color: var(--muted); text-align: center; margin-top: 6px; white-space: nowrap; overflow: hidden; }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 5px; vertical-align: -1px; }
+  .hbar { display: grid; grid-template-columns: minmax(90px, 160px) 1fr 40px; gap: 10px; align-items: center; margin: 6px 0; font-size: 13px; }
+  .hbar .track { height: 8px; border-radius: 8px; background: var(--line); overflow: hidden; }
+  .hbar .track span { display: block; height: 100%; background: var(--brand); }
+  .grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+  .form-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
+  .readonly .act, .readonly #settings, .readonly a[href="#settings"], .readonly .select-col { display: none !important; }
+  .ro-badge { display: none; }
+  .readonly .ro-badge { display: inline-flex; }
+  @media (max-width: 1000px) { .grid3 { grid-template-columns: minmax(0, 1fr); } .form-row { grid-template-columns: 1fr; } }
+
   /* ---------- responsive ---------- */
   @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 1000px) {
@@ -183,6 +201,7 @@
   }
   @media (max-width: 640px) {
     .appbar { padding: 0 16px; gap: 10px; } .appbar .updated, .appbar .sub { display: none; }
+    .appbar > div:not(.spacer) { min-width: 0; } .appbar h1 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     main { padding: 16px 16px 40px; gap: 16px; }
     .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     th, td { padding: 10px 12px; } .card-h, .card-b, .toolbar { padding-left: 16px; padding-right: 16px; }
@@ -202,6 +221,11 @@
   <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3l10 18H2z"/><path d="M12 10v4M12 17.5v.5"/></symbol>
   <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v9"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></symbol>
   <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/></symbol>
+  <symbol id="i-broom" viewBox="0 0 24 24"><path d="M14 4l6 6M4 20l8-8M10 10l4 4-4 6-6-6z"/></symbol>
+  <symbol id="i-heart" viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
 </svg>
 
@@ -212,9 +236,11 @@
     <div class="sub" id="sub">Loading…</div>
   </div>
   <div class="spacer"></div>
+  <span class="badge brand ro-badge">Read-only</span>
   <span class="updated" id="updated"></span>
   <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="hide-sm">Refresh</span></button>
-  <button class="btn" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg><span class="hide-sm">Stop</span></button>
+  <a class="btn ro-badge" href="/logout">Sign out</a>
+  <button class="btn act" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg><span class="hide-sm">Stop</span></button>
 </header>
 
 <div class="layout">
@@ -224,8 +250,13 @@
     <a href="#updates"><svg class="i"><use href="#i-refresh"/></svg>Library updates</a>
     <a href="#safeguards"><svg class="i"><use href="#i-shield"/></svg>Safeguards</a>
     <a href="#backups"><svg class="i"><use href="#i-db"/></svg>Backups <span class="badge" id="navBk"></span></a>
+    <a href="#stats"><svg class="i"><use href="#i-chart"/></svg>Statistics</a>
+    <a href="#downloads"><svg class="i"><use href="#i-down"/></svg>Downloads</a>
+    <a href="#cleanup"><svg class="i"><use href="#i-broom"/></svg>Cleanup</a>
+    <a href="#filehealth"><svg class="i"><use href="#i-heart"/></svg>File health</a>
     <a href="#history"><svg class="i"><use href="#i-clock"/></svg>History</a>
     <a href="#library"><svg class="i"><use href="#i-film"/></svg>Library</a>
+    <a href="#settings"><svg class="i"><use href="#i-gear"/></svg>Settings</a>
   </nav>
 
   <main>
@@ -267,8 +298,8 @@
         <div class="card-b">
           <dl class="kv" id="guardInfo"></dl>
           <div style="margin-top:16px;display:flex;gap:8px;flex-wrap:wrap">
-            <button class="btn" id="allow">Allow a mass removal for 15 min</button>
-            <button class="btn primary" id="disallow" hidden>Turn the guard back on</button>
+            <button class="btn act" id="allow">Allow a mass removal for 15 min</button>
+            <button class="btn primary act" id="disallow" hidden>Turn the guard back on</button>
           </div>
         </div>
         <div class="card-b flush" style="border-top:1px solid var(--line)">
@@ -280,9 +311,9 @@
     <section id="backups" class="card">
       <div class="card-h"><div><h2>Backups</h2><p id="bkSub">Copies of the library kept on this PC.</p></div>
         <div class="actions"><span id="agentBadge"></span>
-          <button class="btn primary" id="bkNow"><svg class="i"><use href="#i-db"/></svg>Back up now</button></div></div>
+          <button class="btn primary act" id="bkNow"><svg class="i"><use href="#i-db"/></svg>Back up now</button></div></div>
       <div class="split">
-        <div class="settings">
+        <div class="settings act">
           <label class="switch"><input type="checkbox" id="bkEnabled"> Daily backup</label>
           <div class="field"><label for="bkTime">Time</label><select id="bkTime"></select>
             <span class="help">If the PC is off then, it runs as soon as the PC is on.</span></div>
@@ -293,6 +324,52 @@
         </div>
         <div class="scroll" style="max-height:520px"><table id="copies"></table></div>
       </div>
+    </section>
+
+    <section id="stats" class="card">
+      <div class="card-h"><div><h2>Statistics</h2><p id="statsSub">What the house watches.</p></div></div>
+      <div class="card-b">
+        <div class="kpis" id="statKpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px"></div>
+        <div class="two">
+          <div><p class="section-title">Watched per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartWatched"></div></div>
+          <div><p class="section-title">Added per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartAdded"></div></div>
+        </div>
+        <div class="grid3" style="margin-top:24px">
+          <div><p class="section-title">Watched per TV (last year)</p><div id="statTvs"></div></div>
+          <div><p class="section-title">Most watched genres</p><div id="statGenres"></div></div>
+          <div><p class="section-title">Waiting longest to be watched</p><div id="statWaiting"></div></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="downloads" class="card">
+      <div class="card-h"><div><h2>Downloads</h2><p>From Radarr and Sonarr: coming soon and downloading now.</p></div>
+        <div class="actions"><button class="btn ghost" id="arrRefresh"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button></div></div>
+      <div class="two" style="gap:0">
+        <div style="border-right:1px solid var(--line)"><div class="card-b"><p class="section-title">Movies (Radarr)</p><div id="arrRadarr" class="muted">Loading…</div></div></div>
+        <div><div class="card-b"><p class="section-title">TV shows (Sonarr)</p><div id="arrSonarr" class="muted">Loading…</div></div></div>
+      </div>
+    </section>
+
+    <section id="cleanup" class="card">
+      <div class="card-h"><div><h2>Suggested cleanup</h2><p>Watched a while ago and taking space. Removing moves the files to the Recycle Bin.</p></div></div>
+      <div class="toolbar">
+        <label>Watched more than <select id="clDays"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">6 months</option><option value="365">1 year</option></select> ago</label>
+        <label class="act" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="clUnmonitor" checked> Stop monitoring in Radarr/Sonarr</label>
+        <span style="flex:1"></span>
+        <span class="muted nowrap" id="clSummary"></span>
+        <button class="btn primary act" id="clRemove" disabled>Move to Recycle Bin</button>
+      </div>
+      <div class="scroll" style="max-height:480px"><table id="clTable"></table></div>
+    </section>
+
+    <section id="filehealth" class="card">
+      <div class="card-h"><div><h2>File health</h2><p id="hlSub">Missing files, duplicates, subtitles and files the library does not know.</p></div>
+        <div class="actions"><button class="btn primary" id="hlRun">Check now</button></div></div>
+      <div class="toolbar"><div class="seg" id="hlSeg">
+        <button data-hl="missing" class="on">Missing files</button><button data-hl="duplicates">Duplicates</button>
+        <button data-hl="no_subtitles">No subtitles</button><button data-hl="not_in_library">Not in the library</button></div></div>
+      <div class="scroll" style="max-height:440px"><table id="hlTable"><tbody><tr><td class="empty">Press "Check now" (it reads every file, so it can take a minute on big libraries).</td></tr></tbody></table></div>
     </section>
 
     <section id="history" class="card">
@@ -320,10 +397,35 @@
       </div>
       <div class="scroll" style="max-height:560px"><table id="titles"></table></div>
     </section>
+    <section id="settings" class="card">
+      <div class="card-h"><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
+      <div class="card-b">
+        <p class="section-title">Radarr</p>
+        <div class="form-row"><div class="field"><label for="rdUrl">Address</label><input type="text" id="rdUrl" placeholder="http://localhost:7878"></div>
+          <div class="field"><label for="rdKey">API key</label><input type="password" id="rdKey" placeholder="Radarr > Settings > General > API Key" autocomplete="off"></div>
+          <button class="btn" data-arr="radarr">Save and test</button></div>
+        <p class="section-title" style="margin-top:20px">Sonarr</p>
+        <div class="form-row"><div class="field"><label for="snUrl">Address</label><input type="text" id="snUrl" placeholder="http://localhost:8989"></div>
+          <div class="field"><label for="snKey">API key</label><input type="password" id="snKey" placeholder="Sonarr > Settings > General > API Key" autocomplete="off"></div>
+          <button class="btn" data-arr="sonarr">Save and test</button></div>
+      </div>
+      <div class="card-b" style="border-top:1px solid var(--line)">
+        <p class="section-title">Phone access</p>
+        <p class="muted" style="margin-top:0">A read-only version of this page for phones and tablets on your home network, protected by a PIN. It runs in the background on this PC.</p>
+        <div class="form-row"><label class="switch"><input type="checkbox" id="phEnabled"> Allow phone access</label>
+          <div class="field"><label for="phPin">PIN (4 to 8 digits)</label><input type="password" id="phPin" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="leave empty to keep it"></div>
+          <button class="btn" id="phSave">Save</button></div>
+        <p id="phInfo" class="muted" style="margin-bottom:0"></p>
+      </div>
+      <div class="card-b" style="border-top:1px solid var(--line)">
+        <p class="section-title">Shared folders</p><p id="shareInfo" class="muted" style="margin:0"></p>
+      </div>
+    </section>
   </main>
 </div>
 
-<dialog id="restoreDlg" aria-labelledby="rsTitle">
+<dialog id="restoreDlg"
+ aria-labelledby="rsTitle">
   <div class="d-b">
     <h3 id="rsTitle"><svg class="i"><use href="#i-alert"/></svg>Restore the backup from <span id="rsWhen"></span>?</h3>
     <p>The library of <b>every TV</b> is replaced by this backup. Changes made since then (new movies, watched state) are lost.
@@ -338,6 +440,8 @@
 
 <script>
 const TOKEN = '__TOKEN__';
+const READONLY = __READONLY__;
+if (READONLY) document.body.classList.add('readonly');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
 const ON_MINUTES = 12;
@@ -483,11 +587,11 @@ function render() {
   }
   $('#bkLast').innerHTML = b.last_result ? (/FAILED/i.test(b.last_result) ? `<span class="status bad">${esc(b.last_result)}</span>` : `<span class="status ok">${esc(b.last_result)}</span>`) : 'None yet';
   const typeLabel = {daily: 'Daily', manual: 'Manual', setup: 'Setup', 'before-restore': 'Before restore'};
-  $('#copies').innerHTML = `<thead><tr><th>Backup</th><th>Type</th><th class="num hide-sm">Size</th><th class="num">Actions</th></tr></thead><tbody>` +
+  $('#copies').innerHTML = `<thead><tr><th>Backup</th><th>Type</th><th class="num hide-sm">Size</th><th class="num act">Actions</th></tr></thead><tbody>` +
     (b.copies.length ? b.copies.map(c => `<tr><td><div class="strong nowrap">${esc(c.created)}</div></td>
       <td><span class="badge ${c.reason === 'before-restore' ? 'brand' : ''}">${esc(typeLabel[c.reason] || c.reason)}</span></td>
       <td class="num hide-sm muted">${size(c.size)}</td>
-      <td class="num nowrap"><button class="btn sm" data-restore="${esc(c.name)}" data-when="${esc(c.created)}">Restore</button>
+      <td class="num nowrap act"><button class="btn sm" data-restore="${esc(c.name)}" data-when="${esc(c.created)}">Restore</button>
         <button class="btn sm ghost danger" data-delete="${esc(c.name)}" data-when="${esc(c.created)}" ${b.copies.length <= 1 ? 'disabled title="The only backup cannot be deleted"' : ''}>Delete</button></td></tr>`).join('')
       : '<tr><td colspan="4" class="empty">No backups yet. Use "Back up now".</td></tr>') + '</tbody>';
 
@@ -531,7 +635,7 @@ async function load() { data = await api('/api/overview'); loadedAt = Date.now()
 const KINDS = {
   added: ['Added', 'ok'], removed: ['Removed', 'warn'], blocked: ['Blocked', 'bad'], watched: ['Watched', 'ok'],
   unwatched: ['Unwatched', ''], update: ['Library update', ''], clean: ['Library clean', ''], backup: ['Backup', 'brand'],
-  restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''],
+  restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''], cleanup: ['Cleanup', 'warn'],
 };
 let histGroup = 'all', histTimer = null;
 async function loadHistory() {
@@ -557,6 +661,115 @@ document.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => {
   loadHistory().catch(e => toast('Error: ' + e.message));
 });
 $('#histFilter').oninput = () => { clearTimeout(histTimer); histTimer = setTimeout(() => loadHistory().catch(() => {}), 300); };
+
+/* ---------- statistics ---------- */
+function months12() { const out = [], d = new Date(); d.setDate(1); for (let i = 11; i >= 0; i--) { const x = new Date(d.getFullYear(), d.getMonth() - i, 1); out.push(`${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`); } return out; }
+function chart(el, rows) {
+  const by = Object.fromEntries((rows || []).map(r => [r.month, r])), ms = months12();
+  const max = Math.max(1, ...ms.map(m => (+(by[m]?.movies || 0)) + (+(by[m]?.episodes || 0))));
+  el.innerHTML = ms.map(m => { const mv = +(by[m]?.movies || 0), ep = +(by[m]?.episodes || 0);
+    const name = new Date(m + '-01T00:00').toLocaleString('en', {month: 'short'});
+    return `<div class="col" title="${m}: ${mv} movies, ${ep} episodes"><div class="bar alt" style="height:${100 * ep / max}%"></div>
+      <div class="bar" style="height:${100 * mv / max}%;border-radius:${ep ? 0 : '4px 4px 0 0'}"></div><div class="lbl">${name}</div></div>`; }).join('');
+}
+const hbars = (rows, label, value) => { const max = Math.max(1, ...rows.map(value));
+  return rows.length ? rows.map(r => `<div class="hbar"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${esc(label(r))}</span>
+    <div class="track"><span style="width:${100 * value(r) / max}%"></span></div><span class="muted num">${value(r)}</span></div>`).join('') : '<p class="muted">Nothing yet.</p>'; };
+async function loadStats() {
+  const st = await api('/api/stats');
+  if (!st.available) { $('#statsSub').textContent = 'No library yet.'; return; }
+  const kpi = (l, v, h) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${esc(v)}</div><div class="hint">${h}</div></div>`;
+  const wm = (st.watched || []).reduce((a, r) => a + +r.movies, 0), we = (st.watched || []).reduce((a, r) => a + +r.episodes, 0);
+  $('#statKpis').innerHTML = kpi('Hours watched', Math.round(st.movie_hours + st.episode_hours), `${Math.round(st.movie_hours)} h movies · ${Math.round(st.episode_hours)} h episodes`)
+    + kpi('Movies watched (12 months)', wm, 'by last time watched') + kpi('Episodes watched (12 months)', we, 'by last time watched')
+    + kpi('Waiting to be watched', (st.waiting || []).length ? ((st.waiting[0].days || 0) + ' days') : '–', 'the oldest unwatched movie');
+  chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
+  $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvName(r.client), r => (+r.movies) + (+r.episodes));
+  $('#statGenres').innerHTML = hbars(st.genres || [], r => r.genre, r => +r.count);
+  $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="hbar" style="grid-template-columns:1fr auto"><span class="strong">${esc(w.title)} <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';
+}
+
+/* ---------- downloads (Radarr / Sonarr) ---------- */
+const etaText = e => { if (!e) return ''; const p = String(e).split(':'); return p.length >= 3 ? (+p[0] ? `${+p[0]} h ${p[1]} min` : `${+p[1]} min`) : e; };
+function arrBlock(x, name) {
+  if (!x || !x.configured) return `<p class="muted">Not connected. ${READONLY ? '' : `<a href="#settings">Connect ${name}</a> in Settings.`}</p>`;
+  if (x.error) return `<p class="status bad">Could not reach ${name}: ${esc(x.error)}</p>`;
+  const q = (x.queue || []).map(d => { const p = d.size ? pct(d.size - d.left, d.size) : 0;
+    return `<div style="margin:8px 0"><div class="strong">${esc(d.title)}</div><div style="display:flex;align-items:center;gap:10px"><div class="progress" style="flex:1;width:auto"><span style="width:${p}%;background:var(--brand)"></span></div>
+      <span class="muted nowrap">${p}% ${d.eta ? '· ' + esc(etaText(d.eta)) + ' left' : ''} · ${esc(d.state || d.status)}</span></div></div>`; }).join('');
+  const u = (x.upcoming || []).map(r => `<div class="hbar" style="grid-template-columns:auto 1fr auto"><span class="muted nowrap">${esc(r.date)}</span>
+      <span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title)}</span>${r.has_file ? '<span class="badge ok">In library</span>' : (r.type ? `<span class="badge">${esc(r.type)}</span>` : '<span></span>')}</div>`).join('');
+  return `<p class="section-title" style="margin-top:4px;font-size:11px">Downloading now</p>${q || '<p class="muted">Nothing downloading.</p>'}
+    <p class="section-title" style="margin-top:16px;font-size:11px">Coming soon</p>${u || '<p class="muted">Nothing scheduled.</p>'}`;
+}
+async function loadArr() { const a = await api('/api/arr'); $('#arrRadarr').innerHTML = arrBlock(a.radarr, 'Radarr'); $('#arrSonarr').innerHTML = arrBlock(a.sonarr, 'Sonarr'); }
+
+/* ---------- cleanup ---------- */
+let clItems = [];
+const gb = n => (+n / 1073741824).toFixed(1) + ' GB';
+function clUpdate() {
+  const sel = [...document.querySelectorAll('#clTable input[data-key]:checked')].map(i => i.dataset.key);
+  const size = clItems.filter(i => sel.includes(i.key)).reduce((a, i) => a + +i.size, 0);
+  $('#clSummary').textContent = sel.length ? `${sel.length} selected · ${gb(size)}` : `${clItems.length} suggestions · ${gb(clItems.reduce((a, i) => a + +i.size, 0))}`;
+  $('#clRemove').disabled = !sel.length;
+}
+async function loadCleanup() {
+  clItems = await api('/api/cleanup?days=' + $('#clDays').value);
+  $('#clTable').innerHTML = `<thead><tr><th class="select-col"><input type="checkbox" id="clAll" aria-label="Select all"></th><th>Title</th><th>Last watched</th><th class="num">Size</th><th class="hide-sm">Where</th></tr></thead><tbody>` +
+    (clItems.length ? clItems.map(i => `<tr><td class="select-col"><input type="checkbox" data-key="${esc(i.key)}" ${i.exists ? '' : 'disabled title="File not found on this PC"'}></td>
+      <td><span class="strong">${esc(i.title)}</span> <span class="badge">${i.kind === 'movie' ? 'Movie' : 'TV show'}</span></td>
+      <td class="nowrap"><span title="${esc(i.last)}">${esc(i.days)} days ago</span></td><td class="num nowrap">${i.size ? gb(i.size) : '<span class="muted">?</span>'}</td>
+      <td class="hide-sm muted" style="word-break:break-all;font-size:12px">${esc(i.where)}</td></tr>`).join('')
+      : '<tr><td colspan="5" class="empty">Nothing watched that long ago.</td></tr>') + '</tbody>';
+  const all = $('#clAll'); if (all) all.onchange = () => { document.querySelectorAll('#clTable input[data-key]:not(:disabled)').forEach(c => c.checked = all.checked); clUpdate(); };
+  clUpdate();
+}
+
+/* ---------- file health ---------- */
+let health = null, hlTab = 'missing';
+function renderHealth() {
+  if (!health) return;
+  const h = health, list = h[hlTab] || [];
+  document.querySelectorAll('[data-hl]').forEach(b => { const n = (h[b.dataset.hl] || []).length; b.textContent = b.textContent.replace(/ \(\d+\)$/, '') + ` (${n})`; });
+  $('#hlSub').textContent = `Checked ${h.checked} · ${h.files} library files${h.unmapped ? ` · ${h.unmapped} could not be matched to a folder on this PC` : ''}`;
+  const cols = {missing: ['Title', 'Expected at'], duplicates: ['Title', 'Files'], no_subtitles: ['Title', 'File'], not_in_library: ['File', 'Size']};
+  const empty = {missing: 'No missing files.', duplicates: 'No duplicates.', no_subtitles: 'Every movie has subtitles.', not_in_library: 'Every video file is in the library.'};
+  const row = r => hlTab === 'missing' ? `<td class="strong">${esc(r.title)}</td><td class="muted" style="word-break:break-all;font-size:12px">${esc(r.path)}</td>`
+    : hlTab === 'duplicates' ? `<td class="strong">${esc(r.title)} <span class="badge warn">${esc(r.count)} copies</span></td><td class="muted" style="font-size:12px">${esc(r.files)}</td>`
+    : hlTab === 'no_subtitles' ? `<td class="strong">${esc(r.title)}</td><td class="muted" style="word-break:break-all;font-size:12px">${esc(r.path)}</td>`
+    : `<td style="word-break:break-all">${esc(r.path)}<div class="muted" style="font-size:12px">modified ${esc(r.modified)}</div></td><td class="num nowrap">${gb(r.size)}</td>`;
+  $('#hlTable').innerHTML = `<thead><tr><th>${cols[hlTab][0]}</th><th>${cols[hlTab][1]}</th></tr></thead><tbody>` +
+    (list.length ? list.map(r => `<tr>${row(r)}</tr>`).join('') : `<tr><td colspan="2" class="empty">${empty[hlTab]}</td></tr>`) + '</tbody>';
+}
+$('#hlRun').onclick = async e => { const b = e.currentTarget, l = b.innerHTML; b.disabled = true; b.textContent = 'Checking…';
+  try { health = await api('/api/health'); renderHealth(); } catch (er) { toast('Error: ' + er.message); } finally { b.innerHTML = l; b.disabled = false; } };
+document.querySelectorAll('[data-hl]').forEach(b => b.onclick = () => { hlTab = b.dataset.hl; document.querySelectorAll('[data-hl]').forEach(x => x.classList.toggle('on', x === b)); renderHealth(); });
+
+/* ---------- settings ---------- */
+async function loadConfig() {
+  if (READONLY) return;
+  const c = await api('/api/config');
+  $('#rdUrl').value = c.radarr.url || ''; $('#rdKey').placeholder = c.radarr.has_key ? 'saved (leave empty to keep it)' : 'Radarr > Settings > General > API Key';
+  $('#snUrl').value = c.sonarr.url || ''; $('#snKey').placeholder = c.sonarr.has_key ? 'saved (leave empty to keep it)' : 'Sonarr > Settings > General > API Key';
+  const ph = c.phone; $('#phEnabled').checked = ph.enabled;
+  $('#phInfo').innerHTML = ph.enabled ? `On${ph.running ? '' : ' (starting…)'}. Open on the phone: ${ph.urls.map(u => `<b>${esc(u)}</b>`).join(' or ')}`
+    : (ph.has_pin ? 'Off. A PIN is saved.' : 'Off. Choose a PIN to turn it on.');
+  $('#shareInfo').textContent = (c.shares || []).length ? c.shares.join(' · ') : 'Not known yet: run the setup again.';
+}
+document.querySelectorAll('[data-arr]').forEach(b => b.onclick = e => {
+  const svc = b.dataset.arr, url = $(svc === 'radarr' ? '#rdUrl' : '#snUrl').value.trim(), key = $(svc === 'radarr' ? '#rdKey' : '#snKey').value.trim();
+  act(e.currentTarget, '/api/arr/save', {service: svc, url, key}, () => { $(svc === 'radarr' ? '#rdKey' : '#snKey').value = ''; loadConfig(); loadArr().catch(() => {}); });
+});
+$('#phSave').onclick = e => act(e.currentTarget, '/api/phone/save', {enabled: $('#phEnabled').checked, pin: $('#phPin').value.trim()},
+  () => { $('#phPin').value = ''; setTimeout(() => loadConfig().catch(() => {}), 1500); });
+$('#clDays').onchange = () => loadCleanup().catch(e => toast('Error: ' + e.message));
+$('#clTable').onchange = e => { if (e.target.matches('input[data-key]')) clUpdate(); };
+$('#clRemove').onclick = e => {
+  const keys = [...document.querySelectorAll('#clTable input[data-key]:checked')].map(i => i.dataset.key);
+  if (!keys.length || !confirm(`Move ${keys.length} item(s) to the Recycle Bin? They disappear from every TV at the next library clean.${keys.length > 8 ? '\n\nThis also allows a mass removal for 30 minutes.' : ''}`)) return;
+  act(e.currentTarget, '/api/cleanup/remove', {keys, days: +$('#clDays').value, unmonitor: $('#clUnmonitor').checked}, () => loadCleanup().catch(() => {}));
+};
+$('#arrRefresh').onclick = () => loadArr().catch(e => toast('Error: ' + e.message));
 
 /* ---------- controls ---------- */
 for (let h = 0; h < 24; h++) for (const m of ['00', '30']) $('#bkTime').insertAdjacentHTML('beforeend', `<option>${String(h).padStart(2, '0')}:${m}</option>`);
@@ -594,9 +807,10 @@ const links = [...document.querySelectorAll('nav.side a')];
 const spy = new IntersectionObserver(es => es.forEach(en => {
   if (en.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
 }), {rootMargin: '-30% 0px -60% 0px'});
-['overview', 'tvs', 'updates', 'safeguards', 'backups', 'history', 'library'].forEach(id => spy.observe(document.getElementById(id)));
+['overview', 'tvs', 'updates', 'safeguards', 'backups', 'stats', 'downloads', 'cleanup', 'filehealth', 'history', 'library', 'settings'].forEach(id => spy.observe(document.getElementById(id)));
 
-load().then(() => Promise.all([loadTitles(), loadHistory()])).catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
+load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig()]))
+  .catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
 setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().catch(() => {}); loadHistory().catch(() => {}); } }, 60000);
 </script>
 </body>

@@ -212,7 +212,7 @@ HISTORY_KINDS = {
     'added': ('added',),
     'removed': ('removed', 'blocked'),
     'watched': ('watched', 'unwatched'),
-    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting'),
+    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup'),
 }
 
 
@@ -479,3 +479,17 @@ def now_playing_all(conn):
     return {r['device_id']: {'title': r['now_playing'], 'position': int(r['np_position'] or 0),
                              'total': int(r['np_total'] or 0), 'paused': r['np_paused'] == '1',
                              'age': int(r['age'] or 0)} for r in rows}
+
+
+# -- "new in the library" notifications -----------------------------------------------------
+def activity_available(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'activity'", ()))
+
+
+def last_activity_id(conn):
+    return int(conn.scalar("SELECT IFNULL(MAX(id), 0) FROM kodi_shared.activity") or 0)
+
+
+def additions_since(conn, last_id, limit=50):
+    return conn.query("SELECT id, item, detail FROM kodi_shared.activity WHERE kind = 'added' "
+                      "AND detail IN ('movie', 'episode') AND id > %s ORDER BY id LIMIT " + str(int(limit)), (int(last_id),))

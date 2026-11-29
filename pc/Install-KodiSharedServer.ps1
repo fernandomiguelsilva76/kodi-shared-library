@@ -235,6 +235,25 @@ try {
     }
     if ($written -eq 0) { Write-Warn2 'No shared folder was set up. The add-on will ask for the server details by hand.' }
 
+    # --- 9. PC dashboard: shared folders (cleanup, file health) and the phone version -------------
+    Write-Step 'Dashboard'
+    $dashFile = Join-Path $Root 'dashboard.json'
+    $dash = if (Test-Path $dashFile) { Get-Content $dashFile -Raw | ConvertFrom-Json } else { [pscustomobject]@{} }
+    $valid = @($folders | Where-Object { Test-Path $_ -PathType Container })
+    if ($valid) {
+        if ($dash.PSObject.Properties['shares']) { $dash.shares = $valid } else { $dash | Add-Member -NotePropertyName shares -NotePropertyValue $valid }
+        [IO.File]::WriteAllText($dashFile, ($dash | ConvertTo-Json -Depth 6), $script:Utf8NoBom)
+    }
+    # Read-only phone version: starts with Windows, but only serves when turned on in the dashboard (Settings).
+    $phAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\Start-KodiDashboard.ps1`" -ReadOnlyServer"
+    $phSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 `
+        -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    Register-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -Action $phAction -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+        -Principal $principal -Settings $phSettings -Force | Out-Null
+    if ($dash.phone.enabled) { Start-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard'; Write-Ok 'Phone dashboard running' }
+    else { Write-Ok 'Phone dashboard ready (turn it on in the dashboard, Settings)' }
+
     Write-Host "`n=== Server ready ===" -ForegroundColor Green
     Write-Host @"
 On each TV (once):

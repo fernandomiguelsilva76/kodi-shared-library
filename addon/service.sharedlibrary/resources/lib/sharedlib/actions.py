@@ -625,6 +625,7 @@ KIND_LABELS = {
     'guard': ('Safeguard', ORANGE, 'DefaultIconInfo.png'),
     'tv': ('TV', GREY, 'DefaultNetwork.png'),
     'setting': ('Setting', GREY, 'DefaultAddonProgram.png'),
+    'cleanup': ('Cleanup', ORANGE, 'DefaultIconWarning.png'),
 }
 HISTORY_FILTERS = [('all', 'Everything'), ('added', 'Added'), ('removed', 'Removed and blocked'),
                    ('watched', 'Watched'), ('system', 'Updates, backups and settings')]
