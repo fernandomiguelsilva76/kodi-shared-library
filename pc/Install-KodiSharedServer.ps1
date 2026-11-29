@@ -251,7 +251,12 @@ try {
         -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -Action $phAction -Trigger (New-ScheduledTaskTrigger -AtStartup) `
         -Principal $principal -Settings $phSettings -Force | Out-Null
-    if ($dash.phone.enabled) { Start-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard'; Write-Ok 'Phone dashboard running' }
+    # Restart it so it runs the code this setup just installed (a running copy keeps the old code in memory).
+    Stop-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -ErrorAction SilentlyContinue
+    Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+        Where-Object { $_.CommandLine -like '*Start-KodiDashboard.ps1*-ReadOnlyServer*' } |
+        ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    if ($dash.phone.enabled) { Start-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard'; Write-Ok 'Phone dashboard restarted with this version' }
     else { Write-Ok 'Phone dashboard ready (turn it on in the dashboard, Settings)' }
 
     Write-Host "`n=== Server ready ===" -ForegroundColor Green

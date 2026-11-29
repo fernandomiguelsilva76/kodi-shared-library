@@ -29,6 +29,10 @@ jobs:
       - name: Tests
         run: python -m unittest discover -s tests -v
 
+      - name: Dashboard tests (Windows PowerShell 5.1, like the user's PC)
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
+
       - name: Build add-ons and Kodi repository site
         run: python build.py
 

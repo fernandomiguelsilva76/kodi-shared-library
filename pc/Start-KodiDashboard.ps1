@@ -399,23 +399,26 @@ function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {
     $Ctx.Response.Close()
 }
 
+# Lists are returned with the comma operator: PowerShell unrolls a function's output, so without it an
+# empty list became "nothing" (answered 404) and a one-item list became a plain object (the page broke).
+$NotFound = '__ksl_not_found__'
 function Get-Data([string]$Path, $Req) {
     $q = $Req.QueryString
     switch ($Path) {
         '/api/overview' { return $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
-        '/api/movies'   { return @($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' })) }
-        '/api/tvshows'  { return @($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' })) }
-        '/api/history'  { return @($(if ($Demo) { Get-DemoHistory } else { Get-History $q['group'] $q['q'] })) }
+        '/api/movies'   { return ,@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' })) }
+        '/api/tvshows'  { return ,@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' })) }
+        '/api/history'  { return ,@($(if ($Demo) { Get-DemoHistory } else { Get-History $q['group'] $q['q'] })) }
         '/api/stats'    { return $(if ($Demo) { Get-DemoStats } else { Get-Stats }) }
         '/api/arr'      { return $(if ($Demo) { Get-DemoArr } else { Get-ArrOverview }) }
         '/api/cleanup'  {
             $d = [int]$q['days']; if ($d -lt 0 -or $d -gt 3650) { $d = 90 }
-            return @($(if ($Demo) { Get-DemoCleanup } else { Get-CleanupCandidates $d }) |
-                     Select-Object key, kind, title, last, days, size, exists, where)
+            return ,@($(if ($Demo) { Get-DemoCleanup } else { Get-CleanupCandidates $d }) |
+                      Select-Object key, kind, title, last, days, size, exists, where)
         }
         '/api/health'   { return $(if ($Demo) { Get-DemoHealth } else { Get-Health }) }
         '/api/config'   {
-            if ($ReadOnlyServer) { return $null }
+            if ($ReadOnlyServer) { return $NotFound }
             if ($Demo) {
                 return [ordered]@{ shares = @('G:\MEDIA'); radarr = @{ url = 'http://localhost:7878'; has_key = $true }
                                    sonarr = @{ url = ''; has_key = $false }
@@ -424,7 +427,7 @@ function Get-Data([string]$Path, $Req) {
             return Get-PublicConfig
         }
     }
-    return $null
+    return $NotFound
 }
 
 $lastUse = Get-Date
@@ -465,7 +468,7 @@ try {
                 if ($req.HttpMethod -ne 'GET') { Send $ctx 403 @{ ok = $false; message = 'Read-only view: use the dashboard on the PC.' }; continue }
                 if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
                 $data = Get-Data $path $req
-                if ($null -eq $data) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
+                if ($data -is [string] -and $data -eq $NotFound) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
                 continue
             }
 
@@ -474,7 +477,7 @@ try {
             if ($req.HttpMethod -eq 'GET') {
                 if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
                 $data = Get-Data $path $req
-                if ($null -eq $data) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
+                if ($data -is [string] -and $data -eq $NotFound) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
             } elseif ($req.HttpMethod -eq 'POST') {
                 if ($req.Headers['X-Token'] -ne $Token) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
                 if ($path -eq '/api/stop') { Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }

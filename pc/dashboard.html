@@ -184,6 +184,7 @@
   .form-row { display: grid; grid-template-columns: 1fr 1fr auto; gap: 10px; align-items: end; }
   .readonly .act, .readonly #settings, .readonly a[href="#settings"], .readonly .select-col { display: none !important; }
   .ro-badge { display: none; }
+  .foot { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0 0; }
   .readonly .ro-badge { display: inline-flex; }
   @media (max-width: 1000px) { .grid3 { grid-template-columns: minmax(0, 1fr); } .form-row { grid-template-columns: 1fr; } }
 
@@ -423,6 +424,7 @@
         <p class="section-title">Shared folders</p><p id="shareInfo" class="muted" style="margin:0"></p>
       </div>
     </section>
+    <footer class="foot" id="foot"></footer>
   </main>
 </div>
 
@@ -512,6 +514,8 @@ function render() {
   const d = data, lib = d.library, b = d.backups, g = d.guard;
   $('#sub').textContent = `${d.server.computer}` + (lib ? ` · ${lib.db}` : '') + (d.server.version && d.server.version !== 'dev' ? ` · v${d.server.version}` : '');
   document.title = `Kodi Shared Library${d.server.version ? ' ' + d.server.version : ''}`;
+  $('#foot').textContent = `Kodi Shared Library ${d.server.version && d.server.version !== 'dev' ? 'v' + d.server.version : '(development)'} · ` +
+    `${READONLY ? 'read-only view' : 'full dashboard on this PC'} · ${d.server.computer}`;
   $('#updated').textContent = 'Updated ' + d.server.now.slice(11);
   $('#demo').hidden = !d.server.demo;
 
