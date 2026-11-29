@@ -319,7 +319,7 @@ function Invoke-Action([string]$Path, $Body) {
             if (-not $keys) { throw 'Nothing selected' }
             return @{ ok = $true; message = (Remove-CleanupItems $keys $days ([bool]$Body.unmonitor)) }
         }
-        '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key) } }
+        '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         default { throw "Unknown action $Path" }
     }
@@ -329,7 +329,7 @@ function Invoke-Action([string]$Path, $Body) {
 function Get-PublicConfig {
     $cfg = Get-DashConfig
     return [ordered]@{
-        shares = Get-Shares
+        shares = @(Get-Shares)
         radarr = [ordered]@{ url = "$($cfg.radarr.url)"; has_key = [bool]$cfg.radarr.key }
         sonarr = [ordered]@{ url = "$($cfg.sonarr.url)"; has_key = [bool]$cfg.sonarr.key }
         phone  = Get-PhoneStatus

@@ -244,19 +244,29 @@ function Get-ArrOverview {
     return $res
 }
 
-function Save-ArrConfig([string]$Service, [string]$Url, [string]$Key) {
+function Save-ArrConfig([string]$Service, [string]$Url, [string]$Key, [bool]$Disconnect) {
     if ($Service -notin @('radarr', 'sonarr')) { throw 'Unknown service' }
+    $name = (Get-Culture).TextInfo.ToTitleCase($Service)
     $cfg = Get-DashConfig
-    if (-not $Url) {   # empty URL: remove the integration
+    if ($Disconnect) {
         if ($cfg.PSObject.Properties[$Service]) { $cfg.PSObject.Properties.Remove($Service) }
         Save-DashConfig $cfg
-        return "$Service disconnected."
+        return "$name disconnected."
     }
+    # An empty address means the usual one on this PC.
+    if (-not $Url) { $Url = if ($Service -eq 'radarr') { 'http://localhost:7878' } else { 'http://localhost:8989' } }
+    if ($Url -notmatch '^[a-zA-Z]+://') { $Url = "http://$Url" }
     if ($Url -notmatch '^https?://[^\s]+$') { throw 'The address must start with http:// or https://' }
     $old = $cfg.$Service
     if (-not $Key -and $old) { $Key = $old.key }   # keep the saved key when the field is left empty
-    if ($Key -notmatch '^[A-Za-z0-9]{20,64}$') { throw 'The API key looks wrong (Settings > General > API Key in Radarr/Sonarr)' }
-    $status = Invoke-RestMethod -Uri ($Url.TrimEnd('/') + '/api/v3/system/status') -Headers @{ 'X-Api-Key' = $Key } -TimeoutSec 8
+    if (-not $Key) { throw "Paste the API key ($name > Settings > General > Security > API Key)" }
+    if ($Key -notmatch '^[A-Za-z0-9]{20,64}$') { throw "The API key looks wrong ($name > Settings > General > Security > API Key)" }
+    try { $status = Invoke-RestMethod -Uri ($Url.TrimEnd('/') + '/api/v3/system/status') -Headers @{ 'X-Api-Key' = $Key } -TimeoutSec 8 }
+    catch {
+        $code = $_.Exception.Response.StatusCode.value__
+        if ($code -eq 401) { throw "$name refused the API key. Copy it again from $name > Settings > General." }
+        throw "Could not reach $name at $Url ($($_.Exception.Message)). Is the address right and is $name running?"
+    }
     Set-Prop $cfg $Service ([pscustomobject]@{ url = $Url.TrimEnd('/'); key = $Key })
     Save-DashConfig $cfg
     return "Connected to $($status.appName) $($status.version)."

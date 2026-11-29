@@ -131,7 +131,7 @@
   .btn.sm { height: 28px; padding: 0 10px; font-size: 13px; }
   .btn:disabled { opacity: .55; cursor: not-allowed; }
   :is(.btn, select, input, a):focus-visible { outline: none; box-shadow: var(--focus); }
-  select, input[type=text], input[type=search] { height: 34px; padding: 0 10px; border-radius: var(--radius-sm);
+  select, input[type=text], input[type=search], input[type=password] { height: 34px; padding: 0 10px; border-radius: var(--radius-sm);
          border: 1px solid var(--line-strong); background: var(--surface); }
   .field { display: flex; flex-direction: column; gap: 6px; }
   .field label { font-size: 13px; font-weight: 600; color: var(--ink-2); }
@@ -401,13 +401,15 @@
       <div class="card-h"><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
       <div class="card-b">
         <p class="section-title">Radarr</p>
-        <div class="form-row"><div class="field"><label for="rdUrl">Address</label><input type="text" id="rdUrl" placeholder="http://localhost:7878"></div>
+        <div class="form-row"><div class="field"><label for="rdUrl">Address</label><input type="text" id="rdUrl" placeholder="empty = http://localhost:7878"></div>
           <div class="field"><label for="rdKey">API key</label><input type="password" id="rdKey" placeholder="Radarr > Settings > General > API Key" autocomplete="off"></div>
-          <button class="btn" data-arr="radarr">Save and test</button></div>
+          <div style="display:flex;gap:8px"><button class="btn" data-arr="radarr">Save and test</button><button class="btn ghost danger" data-disc="radarr" hidden>Disconnect</button></div></div>
+        <p class="muted" id="rdState" style="margin:6px 0 0;font-size:13px"></p>
         <p class="section-title" style="margin-top:20px">Sonarr</p>
-        <div class="form-row"><div class="field"><label for="snUrl">Address</label><input type="text" id="snUrl" placeholder="http://localhost:8989"></div>
+        <div class="form-row"><div class="field"><label for="snUrl">Address</label><input type="text" id="snUrl" placeholder="empty = http://localhost:8989"></div>
           <div class="field"><label for="snKey">API key</label><input type="password" id="snKey" placeholder="Sonarr > Settings > General > API Key" autocomplete="off"></div>
-          <button class="btn" data-arr="sonarr">Save and test</button></div>
+          <div style="display:flex;gap:8px"><button class="btn" data-arr="sonarr">Save and test</button><button class="btn ghost danger" data-disc="sonarr" hidden>Disconnect</button></div></div>
+        <p class="muted" id="snState" style="margin:6px 0 0;font-size:13px"></p>
       </div>
       <div class="card-b" style="border-top:1px solid var(--line)">
         <p class="section-title">Phone access</p>
@@ -749,16 +751,27 @@ document.querySelectorAll('[data-hl]').forEach(b => b.onclick = () => { hlTab = 
 async function loadConfig() {
   if (READONLY) return;
   const c = await api('/api/config');
-  $('#rdUrl').value = c.radarr.url || ''; $('#rdKey').placeholder = c.radarr.has_key ? 'saved (leave empty to keep it)' : 'Radarr > Settings > General > API Key';
-  $('#snUrl').value = c.sonarr.url || ''; $('#snKey').placeholder = c.sonarr.has_key ? 'saved (leave empty to keep it)' : 'Sonarr > Settings > General > API Key';
+  for (const [svc, u, k, st, name] of [['radarr', '#rdUrl', '#rdKey', '#rdState', 'Radarr'], ['sonarr', '#snUrl', '#snKey', '#snState', 'Sonarr']]) {
+    const x = c[svc] || {};
+    $(u).value = x.url || '';
+    $(k).placeholder = x.has_key ? 'saved (leave empty to keep it)' : `${name} > Settings > General > API Key`;
+    $(st).innerHTML = x.has_key ? `<span class="status ok">Connected</span> to ${esc(x.url)}` : 'Not connected.';
+    document.querySelector(`[data-disc="${svc}"]`).hidden = !x.has_key;
+  }
   const ph = c.phone; $('#phEnabled').checked = ph.enabled;
   $('#phInfo').innerHTML = ph.enabled ? `On${ph.running ? '' : ' (starting…)'}. Open on the phone: ${ph.urls.map(u => `<b>${esc(u)}</b>`).join(' or ')}`
     : (ph.has_pin ? 'Off. A PIN is saved.' : 'Off. Choose a PIN to turn it on.');
-  $('#shareInfo').textContent = (c.shares || []).length ? c.shares.join(' · ') : 'Not known yet: run the setup again.';
+  const shares = [].concat(c.shares || []).filter(Boolean);
+  $('#shareInfo').textContent = shares.length ? shares.join(' · ') : 'Not known yet: run the setup again.';
 }
 document.querySelectorAll('[data-arr]').forEach(b => b.onclick = e => {
   const svc = b.dataset.arr, url = $(svc === 'radarr' ? '#rdUrl' : '#snUrl').value.trim(), key = $(svc === 'radarr' ? '#rdKey' : '#snKey').value.trim();
   act(e.currentTarget, '/api/arr/save', {service: svc, url, key}, () => { $(svc === 'radarr' ? '#rdKey' : '#snKey').value = ''; loadConfig(); loadArr().catch(() => {}); });
+});
+document.querySelectorAll('[data-disc]').forEach(b => b.onclick = e => {
+  const svc = b.dataset.disc;
+  if (confirm(`Disconnect ${svc === 'radarr' ? 'Radarr' : 'Sonarr'} from this dashboard? (Nothing changes in ${svc === 'radarr' ? 'Radarr' : 'Sonarr'} itself.)`))
+    act(e.currentTarget, '/api/arr/save', {service: svc, disconnect: true}, () => { loadConfig(); loadArr().catch(() => {}); });
 });
 $('#phSave').onclick = e => act(e.currentTarget, '/api/phone/save', {enabled: $('#phEnabled').checked, pin: $('#phPin').value.trim()},
   () => { $('#phPin').value = ''; setTimeout(() => loadConfig().catch(() => {}), 1500); });
