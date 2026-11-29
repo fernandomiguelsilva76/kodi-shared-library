@@ -874,7 +874,7 @@ def dashboard_rows():
 def menu():
     try:
         while True:
-            action = _pick(kodi.ADDON_NAME, dashboard_rows())
+            action = _pick('%s %s' % (kodi.ADDON_NAME, kodi.ADDON_VERSION), dashboard_rows())
             if action is False:
                 return
             if action is not None:

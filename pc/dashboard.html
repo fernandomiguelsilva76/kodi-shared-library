@@ -510,7 +510,8 @@ function problems(d) {
 
 function render() {
   const d = data, lib = d.library, b = d.backups, g = d.guard;
-  $('#sub').textContent = `${d.server.computer}` + (lib ? ` · ${lib.db}` : '');
+  $('#sub').textContent = `${d.server.computer}` + (lib ? ` · ${lib.db}` : '') + (d.server.version ? ` · v${d.server.version}` : '');
+  document.title = `Kodi Shared Library${d.server.version ? ' ' + d.server.version : ''}`;
   $('#updated').textContent = 'Updated ' + d.server.now.slice(11);
   $('#demo').hidden = !d.server.demo;
 

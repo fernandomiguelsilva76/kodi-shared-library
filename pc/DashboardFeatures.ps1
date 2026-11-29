@@ -212,7 +212,10 @@ function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $B
     if (-not $c -or -not $c.url -or -not $c.key) { return $null }
     $req = @{ Uri = ($c.url.TrimEnd('/') + $Path); Headers = @{ 'X-Api-Key' = $c.key }; TimeoutSec = 8; Method = $Method }
     if ($Body) { $req.Body = ($Body | ConvertTo-Json -Depth 5 -Compress); $req.ContentType = 'application/json' }
-    return Invoke-RestMethod @req
+    $result = Invoke-RestMethod @req
+    # Windows PowerShell 5.1 hands a JSON list over as ONE object (the whole array); emit its items one by one
+    # so callers get one entry per movie/episode (an empty list emits nothing).
+    if ($result -is [System.Array]) { foreach ($x in $result) { $x } } else { $result }
 }
 
 function Get-ArrOverview {

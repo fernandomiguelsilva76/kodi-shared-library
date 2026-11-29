@@ -203,6 +203,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
+    SaveStringToFile(ExpandConstant('{app}\version.txt'), '{#AppVersion}', False);
     Shares := RemoveBackslash(Trim(ShareEdit[0].Text));
     if (Trim(ShareEdit[1].Text) <> '') and (CompareText(Trim(ShareEdit[1].Text), Trim(ShareEdit[0].Text)) <> 0) then
       Shares := Shares + ';' + RemoveBackslash(Trim(ShareEdit[1].Text));

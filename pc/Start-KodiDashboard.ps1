@@ -25,6 +25,9 @@ $BackupDir = Join-Path $Root 'backups'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 $Token = [guid]::NewGuid().ToString('N')
 $IdleMinutes = 60
+$AppVersion = 'dev'
+$versionFile = Join-Path $PSScriptRoot 'version.txt'
+if (Test-Path $versionFile) { $AppVersion = (Get-Content $versionFile -Raw).Trim() }
 if (-not $Port) { $Port = if ($ReadOnlyServer) { 8790 } else { 8791 } }
 
 if (-not $Demo) {
@@ -105,7 +108,7 @@ function Get-Overview {
     }
     $ov = (Q "SELECT IFNULL(DATE_FORMAT(allow_until, '%Y-%m-%d %H:%i'), ''), IF(allow_until > NOW(), 1, 0), IFNULL(set_by, '') FROM kodi_shared.guard_override WHERE id = 1")
     return [ordered]@{
-        server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false }
+        server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false; version = $AppVersion }
         library  = $library
         in_progress = Get-InProgress $db
         clients  = Get-Clients
@@ -211,7 +214,7 @@ function Get-DemoOverview {
                                       reason = 'daily'; size = 1572864 + $i * 4096 }
     }
     return [ordered]@{
-        server  = [ordered]@{ computer = 'HOME-PC'; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $true }
+        server  = [ordered]@{ computer = 'HOME-PC'; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $true; version = $AppVersion }
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00' })
