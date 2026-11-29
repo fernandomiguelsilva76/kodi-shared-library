@@ -23,6 +23,14 @@ CREATE TABLE IF NOT EXISTS clients (
   last_seen     DATETIME
 ) ENGINE=InnoDB;
 
+-- What each TV is playing right now (sent by the add-on every minute while something plays).
+ALTER TABLE clients
+  ADD COLUMN IF NOT EXISTS now_playing VARCHAR(512) NULL,
+  ADD COLUMN IF NOT EXISTS np_position INT NULL,
+  ADD COLUMN IF NOT EXISTS np_total    INT NULL,
+  ADD COLUMN IF NOT EXISTS np_paused   TINYINT NULL,
+  ADD COLUMN IF NOT EXISTS np_updated  DATETIME NULL;
+
 -- Video sources that EVERY TV must have (identical), so a library clean never removes content by mistake.
 CREATE TABLE IF NOT EXISTS sources (
   path      VARCHAR(700) PRIMARY KEY,
@@ -184,7 +192,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '4') ON DUPLICATE KEY UPDATE v = '4';
+INSERT INTO meta (k, v) VALUES ('schema_version', '5') ON DUPLICATE KEY UPDATE v = '5';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

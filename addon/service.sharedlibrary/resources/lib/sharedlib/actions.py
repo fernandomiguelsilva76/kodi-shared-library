@@ -374,6 +374,7 @@ def _tv_rows(conn):
     """One dashboard row per registered TV; selecting it shows its details."""
     me = kodi.state()['device_id']
     _, my_major = kodi.kodi_version()
+    playing = server.now_playing_all(conn) if server.now_playing_supported(conn) else {}
     rows = []
     for c in server.all_clients(conn):
         on = c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES
@@ -385,6 +386,13 @@ def _tv_rows(conn):
         if different:
             version = _c(RED, version + ' (different version!)')
         label2 = '%s  |  %s  |  add-on %s' % (state, version, c['addon_version'])
+        np = playing.get(c['device_id']) if on else None
+        np_text = ''
+        if np:
+            pc = int(round(100.0 * np['position'] / np['total'])) if np['total'] else 0
+            np_text = '%s %s  %d%%  (%s of %s)' % ('Paused:' if np['paused'] else 'Playing:', np['title'], pc,
+                                                  library.minutes(np['position']), library.minutes(np['total']))
+            label2 = '%s  |  %s' % (_c(GREEN, np_text), label2)
         details = '\n'.join([
             '[B]%s[/B]%s' % (c['name'], '  (this TV)' if this else ''),
             '',
@@ -396,6 +404,7 @@ def _tv_rows(conn):
             'Add-on version: %s' % c['addon_version'],
             'IP address:     %s' % (c['ip'] or 'not known yet'),
             'Library:        %s' % (c['db_name'] or 'not created yet'),
+            'Now playing:    %s' % (np_text or 'nothing'),
             'Last check-in:  %s' % c['last_seen'],
             '',
             'Each TV checks in every 5 minutes while Kodi is open.',

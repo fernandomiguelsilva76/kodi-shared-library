@@ -9,6 +9,7 @@ from . import actions, discovery, kodi, library, server, xmlfiles
 from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
+LOOP_SECONDS = 60           # the service wakes up every minute; 'now playing' is sent then (only while playing)
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
 
@@ -24,6 +25,8 @@ class Service(xbmc.Monitor):
         self.running_since = 0.0
         self.start_scan_done = False
         self.tasks_missing_logged = False
+        self.np_sent = False          # this TV currently shows as playing on the server
+        self.np_supported = None      # server has the now-playing columns (PC setup 1.3.6+)
 
     # -- Kodi callbacks ---------------------------------------------------
     def onScanFinished(self, library_name):
@@ -71,14 +74,55 @@ class Service(xbmc.Monitor):
         kodi.log('Service started (version %s)' % kodi.ADDON_VERSION)
         if self.waitForAbort(2):   # just enough for Kodi to finish starting
             return
+        loops = 0
+        every = max(1, TICK_SECONDS // LOOP_SECONDS)
         while not self.abortRequested():
             try:
-                self.tick()
+                if loops % every == 0:
+                    self.tick()
+                if loops % 60 == 59 and self.np_supported is False:
+                    self.np_supported = None   # check again hourly, in case the PC setup was updated
+                self.update_now_playing()
             except Exception as e:  # never let the service die
                 kodi.log('Service error: %r' % e, xbmc.LOGERROR)
-            if self.waitForAbort(TICK_SECONDS):
+            loops += 1
+            if self.waitForAbort(LOOP_SECONDS):
                 break
         self.release_task('interrupted: Kodi was closed')
+        self.clear_now_playing()
+
+    # -- now playing --------------------------------------------------------------------
+    def update_now_playing(self):
+        """Tells the server what this TV is playing (every minute while playing; cleared once when it stops)."""
+        info = kodi.now_playing()
+        if info is None and not self.np_sent:
+            return
+        cfg = actions.current_cfg()
+        if not cfg or self.np_supported is False:
+            return
+        try:
+            with server.connect(cfg, timeout=5) as conn:
+                if self.np_supported is None:
+                    self.np_supported = server.now_playing_supported(conn)
+                    if not self.np_supported:
+                        kodi.log('Now playing needs the PC setup 1.3.6 or newer')
+                        return
+                device = kodi.state()['device_id']
+                if info is None:
+                    server.set_now_playing(conn, device, None, None, None, False)
+                else:
+                    server.set_now_playing(conn, device, *info)
+                self.np_sent = info is not None
+        except (MySQLError, OSError) as e:
+            kodi.log('Could not send now playing: %s' % e, xbmc.LOGDEBUG)
+
+    def clear_now_playing(self):
+        if self.np_sent:
+            try:
+                with server.connect(actions.current_cfg(), timeout=3) as conn:
+                    server.set_now_playing(conn, kodi.state()['device_id'], None, None, None, False)
+            except Exception:
+                pass
 
     def release_task(self, why):
         """Kodi is closing: hand back the task so another TV can take over at once."""

@@ -372,6 +372,15 @@ class LogicTests(unittest.TestCase):
         self.assertIn("'x\\'.zip'", c.sql[-1])  # escaped; the PC also only accepts [A-Za-z0-9._-]+.zip
         self.assertEqual(server.human_size(1572864), '1.5 MB')
 
+    def test_now_playing_sql(self):
+        c = FakeConn()
+        server.set_now_playing(c, 'dev1', "Reacher S03E01 - It's", 120, 2880, True)
+        self.assertIn("now_playing = 'Reacher S03E01 - It\\'s'", c.sql[-1])
+        self.assertIn('np_paused = 1', c.sql[-1])
+        self.assertIn("WHERE device_id = 'dev1'", c.sql[-1])
+        server.set_now_playing(c, 'dev1', None, None, None, False)
+        self.assertIn('now_playing = NULL', c.sql[-1])
+
     def test_ago(self):
         self.assertEqual(server.ago(None), 'never')
         self.assertEqual(server.ago('0'), 'just now')

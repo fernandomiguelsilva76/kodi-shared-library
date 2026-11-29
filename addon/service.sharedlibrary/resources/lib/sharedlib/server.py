@@ -453,3 +453,29 @@ def clean_info(info):
     """What was removed, without the internal trigger marker (old entries may have no title)."""
     text = re.sub(r'^ksl-guard-v\d+\s*(\|\s*)?', '', info or '').strip()
     return text or '(no title recorded)'
+
+
+# -- now playing ------------------------------------------------------------------------
+NOW_PLAYING_FRESH_SECONDS = 180   # older than this, the TV probably stopped without telling
+
+
+def now_playing_supported(conn):
+    return bool(conn.query("SHOW COLUMNS FROM kodi_shared.clients LIKE 'now_playing'", ()))
+
+
+def set_now_playing(conn, device_id, title, position, total, paused):
+    """title None clears it (nothing playing)."""
+    conn.query("UPDATE kodi_shared.clients SET now_playing = %s, np_position = %s, np_total = %s, np_paused = %s, "
+               "np_updated = NOW() WHERE device_id = %s",
+               (title, position, total, 1 if paused else 0, device_id))
+
+
+def now_playing_all(conn):
+    """device_id -> {title, position, total, paused, age} for TVs playing something right now."""
+    rows = conn.query(
+        "SELECT device_id, now_playing, np_position, np_total, np_paused, TIMESTAMPDIFF(SECOND, np_updated, NOW()) AS age "
+        "FROM kodi_shared.clients WHERE now_playing IS NOT NULL AND np_updated > NOW() - INTERVAL %d SECOND"
+        % NOW_PLAYING_FRESH_SECONDS)
+    return {r['device_id']: {'title': r['now_playing'], 'position': int(r['np_position'] or 0),
+                             'total': int(r['np_total'] or 0), 'paused': r['np_paused'] == '1',
+                             'age': int(r['age'] or 0)} for r in rows}

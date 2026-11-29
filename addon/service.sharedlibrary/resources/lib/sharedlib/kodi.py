@@ -174,3 +174,24 @@ def ask_restart(msg):
     if yesno(msg + '\n\nKodi must restart for this to take effect. Close Kodi now? (then open it again)',
              yes='Close Kodi', no='Later'):
         quit_kodi()
+
+
+def now_playing():
+    """(title, position seconds, total seconds, paused) of the video playing on this TV, or None."""
+    try:
+        player = xbmc.Player()
+        if not player.isPlayingVideo():
+            return None
+        tag = player.getVideoInfoTag()
+        title, show = tag.getTitle(), tag.getTVShowTitle()
+        if show:
+            label = '%s S%02dE%02d%s' % (show, max(tag.getSeason(), 0), max(tag.getEpisode(), 0),
+                                         (' - ' + title) if title else '')
+        elif title:
+            label = '%s (%d)' % (title, tag.getYear()) if tag.getYear() > 0 else title
+        else:
+            label = xbmc.getInfoLabel('Player.Title') or os.path.basename(player.getPlayingFile())
+        return (label[:500], int(player.getTime()), int(player.getTotalTime()),
+                bool(xbmc.getCondVisibility('Player.Paused')))
+    except Exception:
+        return None

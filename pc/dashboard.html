@@ -233,6 +233,10 @@
       <div id="demo" class="demo" hidden>Demo data: nothing here is real and no action changes anything.</div>
       <div id="health" class="health ok"></div>
       <div class="kpis" id="kpis"></div>
+      <div class="card" id="nowCard" hidden>
+        <div class="card-h"><div><h2>Watching now</h2><p>Sent by each TV every minute while something plays.</p></div></div>
+        <div class="card-b flush"><table id="nowTable"></table></div>
+      </div>
       <div class="card" id="continueCard" hidden>
         <div class="card-h"><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
         <div class="card-b flush"><table id="continueTable"></table></div>
@@ -349,6 +353,24 @@ const size = n => { n = +n; return n < 1048576 ? Math.max(1, Math.round(n / 1024
 const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
 const dur = s => { s = Math.round(+s / 60); return s >= 60 ? `${Math.floor(s / 60)} h ${String(s % 60).padStart(2, '0')}` : `${s} min`; };
 const inProgress = t => !(+t.playcount > 0) && +t.resume > 0;
+const playing = c => isOn(c) && c.np_title;
+let loadedAt = Date.now();
+function npPos(c) {   // move the bar on between refreshes while it is not paused
+  const extra = +c.np_paused ? 0 : (+c.np_age || 0) + (Date.now() - loadedAt) / 1000;
+  return Math.min(+c.np_total || 0, (+c.np_position || 0) + extra);
+}
+function renderNow() {
+  if (!data) return;
+  const now = data.clients.filter(playing);
+  $('#nowCard').hidden = !now.length;
+  $('#nowTable').innerHTML = `<thead><tr><th>TV</th><th>Playing</th><th>Progress</th></tr></thead><tbody>` + now.map(c => {
+    const pos = npPos(c), p = pct(pos, +c.np_total);
+    return `<tr><td class="strong nowrap">${esc(c.name)}</td>
+      <td><span class="status ${+c.np_paused ? 'warn' : 'ok'}">${+c.np_paused ? 'Paused' : 'Playing'}</span> <span class="strong">${esc(c.np_title)}</span></td>
+      <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
+      <span class="muted nowrap">${p}% · ${dur(pos)} of ${dur(c.np_total)}</span></div></td></tr>`; }).join('') + '</tbody>';
+}
+setInterval(renderNow, 15000);
 const isOn = c => c.mins !== null && c.mins !== '' && +c.mins <= ON_MINUTES;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 5000); }
 
@@ -418,7 +440,8 @@ function render() {
   const majors = new Set(d.clients.map(c => String(c.kodi_version).split('.')[0]));
   $('#tvTable').innerHTML = d.clients.length ? `<thead><tr><th>TV</th><th>Status</th><th>Kodi</th><th class="hide-sm">Add-on</th><th class="hide-sm">IP address</th><th>Last check-in</th></tr></thead><tbody>` +
     d.clients.map(c => `<tr><td class="strong">${esc(c.name)}</td>
-      <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}</td>
+      <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}${playing(c)
+        ? `<div class="muted" style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.np_title)}">${+c.np_paused ? 'Paused' : 'Playing'}: ${esc(c.np_title)}</div>` : ''}</td>
       <td class="nowrap">${esc(c.kodi_version)} ${majors.size > 1 ? '<span class="badge bad">differs</span>' : ''}</td>
       <td class="hide-sm">${esc(c.addon_version)}</td><td class="hide-sm muted">${esc(c.ip || '—')}</td>
       <td class="muted">${when(c.last_seen, c.mins)}</td></tr>`).join('') + '</tbody>'
@@ -502,7 +525,7 @@ function renderTitles() {
 }
 
 async function loadTitles() { if (!titles[tab]) titles[tab] = await api('/api/' + tab); renderTitles(); }
-async function load() { data = await api('/api/overview'); render(); }
+async function load() { data = await api('/api/overview'); loadedAt = Date.now(); render(); renderNow(); }
 
 /* ---------- history ---------- */
 const KINDS = {

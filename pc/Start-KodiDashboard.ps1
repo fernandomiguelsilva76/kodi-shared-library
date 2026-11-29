@@ -68,6 +68,19 @@ function Get-BackupFiles {
     return ,$list
 }
 
+function Get-Clients {
+    $cols = @('name', 'ip', 'kodi_version', 'db_name', 'addon_version', 'last_seen', 'mins')
+    $sql = "SELECT name, IFNULL(ip, ''), kodi_version, IFNULL(db_name, ''), addon_version, " +
+           "DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i'), TIMESTAMPDIFF(MINUTE, last_seen, NOW())"
+    if (Q "SHOW COLUMNS FROM kodi_shared.clients LIKE 'now_playing'") {
+        # what the TV is playing, only if it reported it in the last 3 minutes
+        $sql += ", IF(np_updated > NOW() - INTERVAL 180 SECOND, IFNULL(now_playing, ''), ''), IFNULL(np_position, 0), " +
+                "IFNULL(np_total, 0), IFNULL(np_paused, 0), IFNULL(TIMESTAMPDIFF(SECOND, np_updated, NOW()), 0)"
+        $cols += @('np_title', 'np_position', 'np_total', 'np_paused', 'np_age')
+    }
+    return Rows "$sql FROM kodi_shared.clients ORDER BY name" $cols
+}
+
 function Get-Overview {
     $db = Get-VideoDb
     $library = $null
@@ -89,9 +102,7 @@ function Get-Overview {
         server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false }
         library  = $library
         in_progress = Get-InProgress $db
-        clients  = Rows ("SELECT name, IFNULL(ip, ''), kodi_version, IFNULL(db_name, ''), addon_version, " +
-                         "DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i'), TIMESTAMPDIFF(MINUTE, last_seen, NOW()) " +
-                         "FROM kodi_shared.clients ORDER BY name") @('name', 'ip', 'kodi_version', 'db_name', 'addon_version', 'last_seen', 'mins')
+        clients  = Get-Clients
         tasks    = Rows ("SELECT t.task, IFNULL(t.last_by, ''), IFNULL(t.last_result, ''), " +
                          "IF(t.lease_until > NOW() AND IFNULL(c.last_seen > NOW() - INTERVAL 12 MINUTE, 0), 1, 0), " +
                          "IF(t.lease_until > NOW() AND NOT IFNULL(c.last_seen > NOW() - INTERVAL 12 MINUTE, 0), 1, 0), " +
@@ -198,7 +209,8 @@ function Get-DemoOverview {
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00' })
-        clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2' },
+        clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
+                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
         tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
                     [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })
