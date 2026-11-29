@@ -203,7 +203,7 @@ function Get-Health {
                 $notIn += [pscustomobject]@{ path = $_.FullName; size = $_.Length; modified = $_.LastWriteTime.ToString('yyyy-MM-dd') } }
     }
     return [ordered]@{ available = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); files = $rows.Count; unmapped = $unmapped
-                       shares = $shares; missing = $missing; duplicates = $dups; no_subtitles = $noSubs; not_in_library = $notIn }
+                       shares = @($shares); missing = $missing; duplicates = $dups; no_subtitles = $noSubs; not_in_library = $notIn }
 }
 
 # ---------------------------------------------------------------- Radarr / Sonarr
@@ -305,7 +305,7 @@ function Get-PinHash([string]$Pin, [string]$Salt) {
 function Get-PhoneStatus {
     $p = (Get-DashConfig).phone
     $task = Get-ScheduledTask -TaskName $script:PhoneTask -ErrorAction SilentlyContinue
-    return [ordered]@{ enabled = [bool]$p.enabled; has_pin = [bool]$p.pin_hash; urls = Get-LanUrls
+    return [ordered]@{ enabled = [bool]$p.enabled; has_pin = [bool]$p.pin_hash; urls = @(Get-LanUrls)
                        running = [bool]($task -and $task.State -eq 'Running'); installed = [bool]$task }
 }
 

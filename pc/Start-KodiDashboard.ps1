@@ -419,7 +419,7 @@ function Get-Data([string]$Path, $Req) {
             if ($Demo) {
                 return [ordered]@{ shares = @('G:\MEDIA'); radarr = @{ url = 'http://localhost:7878'; has_key = $true }
                                    sonarr = @{ url = ''; has_key = $false }
-                                   phone = @{ enabled = $false; has_pin = $false; urls = @('http://192.168.1.159:8790/'); running = $false; installed = $true } }
+                                   phone = @{ enabled = $true; has_pin = $true; urls = @('http://192.168.1.159:8790/'); running = $true; installed = $true } }
             }
             return Get-PublicConfig
         }
