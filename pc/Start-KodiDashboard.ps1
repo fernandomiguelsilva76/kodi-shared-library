@@ -30,12 +30,22 @@ $versionFile = Join-Path $PSScriptRoot 'version.txt'
 if (Test-Path $versionFile) { $AppVersion = (Get-Content $versionFile -Raw).Trim() }
 if (-not $Port) { $Port = if ($ReadOnlyServer) { 8790 } else { 8791 } }
 
+# The dashboard runs without a window: show start-up problems in a message box (the phone server only logs).
+function Stop-WithError([string]$Message) {
+    Write-Host $Message -ForegroundColor Red
+    try { Add-Content (Join-Path $script:KslRoot 'dashboard.log') ("{0}  {1}" -f (Get-Date -Format 's'), $Message) } catch { }
+    if (-not $ReadOnlyServer) {
+        try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show($Message, 'Kodi Shared Library', 'OK', 'Error') | Out-Null } catch { }
+    }
+    exit 1
+}
+
 if (-not $Demo) {
     $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
         [Security.Principal.WindowsBuiltInRole]::Administrator)
-    if (-not $isAdmin) { Write-Host 'Run it as Administrator (use the Start menu shortcut).' -ForegroundColor Red; exit 1 }
+    if (-not $isAdmin) { Stop-WithError 'The dashboard needs administrator rights. Open it from the Start menu: Kodi Shared Library Dashboard.' }
     $bin = Find-MariaDBBin
-    if (-not $bin) { Write-Host 'MariaDB not found.' -ForegroundColor Red; exit 1 }
+    if (-not $bin) { Stop-WithError 'MariaDB was not found on this PC. Run KodiSharedLibrary-Setup again.' }
     $cnf = Join-Path $Root 'root.cnf'
 }
 
@@ -387,9 +397,15 @@ $listener = New-Object Net.HttpListener
 # The phone server listens on the network (runs as SYSTEM); in demo mode it stays on localhost.
 $listener.Prefixes.Add($(if ($ReadOnlyServer -and -not $Demo) { "http://+:$Port/" } else { "http://localhost:$Port/" }))
 try { $listener.Start() }
-catch { Write-Host "Could not start on port ${Port}: $($_.Exception.Message)" -ForegroundColor Red; exit 1 }
+catch {
+    # Already running (the Start menu shortcut was used again): just open it.
+    if (-not $ReadOnlyServer -and -not $NoBrowser) {
+        try { Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process "http://localhost:$Port/"; exit 0 } catch { }
+    }
+    Stop-WithError "The dashboard could not start on port ${Port}: $($_.Exception.Message)"
+}
 $url = "http://localhost:$Port/"
-Write-Host "Kodi Shared Library dashboard: $url  $(if ($ReadOnlyServer) { '(read-only, phone)' } else { '(close this window or press Stop on the page to end)' })"
+Write-Host "Kodi Shared Library dashboard: $url  $(if ($ReadOnlyServer) { '(read-only, phone)' } else { '(press Stop on the page to end)' })"
 if (-not $NoBrowser -and -not $ReadOnlyServer) { Start-Process $url }
 
 function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {

@@ -30,17 +30,18 @@ Source: "..\pc\*.ps1"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc\schema.sql"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc\Restore.cmd"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc\Dashboard.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\pc\Dashboard.vbs"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\pc\dashboard.html"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\addon\service.sharedlibrary\resources\logo.png"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\dist\site\repo\repository.kodisharedlibrary\*.zip"; DestDir: "{app}\addons"; Flags: ignoreversion
 Source: "..\dist\site\repo\service.sharedlibrary\*.zip"; DestDir: "{app}\addons"; Flags: ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Kodi Shared Library\Kodi Shared Library Dashboard"; Filename: "{app}\Dashboard.cmd"
+Name: "{autoprograms}\Kodi Shared Library\Kodi Shared Library Dashboard"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Dashboard.vbs"""; WorkingDir: "{app}"; Comment: "Opens the dashboard in your browser"
 Name: "{autoprograms}\Kodi Shared Library\Restore a backup"; Filename: "{app}\Restore.cmd"
 
 [Run]
-Filename: "{app}\Dashboard.cmd"; Description: "Open the dashboard"; Flags: postinstall nowait skipifsilent shellexec unchecked
+Filename: "{sys}\wscript.exe"; Parameters: """{app}\Dashboard.vbs"""; Description: "Open the dashboard"; Flags: postinstall nowait skipifsilent unchecked
 
 [UninstallRun]
 Filename: "powershell.exe"; Parameters: "-NoProfile -ExecutionPolicy Bypass -File ""{app}\Uninstall-KodiSharedServer.ps1"""; Flags: runhidden; RunOnceId: "KslUninstall"
