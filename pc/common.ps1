@@ -26,11 +26,26 @@ function Find-MariaDBBin {
     return $null
 }
 
+# Path of the --defaults-file in a service command line. The installer writes it as
+#   "...\mysqld.exe" "--defaults-file=C:\Program Files\MariaDB 11.4\data\my.ini" "MariaDB"
+# so the path has spaces and the quote is before the option; other forms are handled too.
+function Get-DefaultsFileFromCommand([string]$CommandLine) {
+    foreach ($pattern in @('"--defaults-file=([^"]+)"', '--defaults-file="([^"]+)"', '--defaults-file=(\S+)')) {
+        if ($CommandLine -match $pattern) { return $Matches[1] }
+    }
+    return $null
+}
+
 function Find-MyIni {
     $svc = Get-MariaDBService
-    if ($svc -and $svc.PathName -match '--defaults-file="?([^"]+?)"?(\s|$)') {
-        if (Test-Path $Matches[1]) { return $Matches[1] }
+    if ($svc -and $svc.PathName) {
+        $path = Get-DefaultsFileFromCommand $svc.PathName
+        if ($path -and (Test-Path $path)) { return $path }
     }
+    # Fallback: the usual place of a MariaDB installed by its MSI.
+    $guess = Get-ChildItem 'C:\Program Files\MariaDB*\data\my.ini' -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if ($guess) { return $guess.FullName }
     return $null
 }
 

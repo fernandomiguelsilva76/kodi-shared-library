@@ -106,7 +106,8 @@ def _date(s):
 
 def movies():
     res = kodi.rpc('VideoLibrary.GetMovies', {
-        'properties': ['title', 'year', 'playcount', 'dateadded', 'runtime', 'rating', 'plot', 'file', 'art', 'genre'],
+        'properties': ['title', 'year', 'playcount', 'dateadded', 'runtime', 'rating', 'plot', 'file', 'art', 'genre',
+                       'resume'],
         'sort': {'method': 'sorttitle', 'order': 'ascending', 'ignorearticle': True}}) or {}
     return res.get('movies', [])
 
@@ -130,11 +131,40 @@ def recently_added(limit=25):
     return items[:limit]
 
 
+def progress(item):
+    """Percentage watched of a movie/episode stopped part-way, or None."""
+    r = item.get('resume') or {}
+    if item.get('playcount') or not r.get('position') or not r.get('total'):
+        return None
+    return int(round(100.0 * r['position'] / r['total']))
+
+
+def in_progress():
+    """Movies and episodes stopped part-way, most recently played first."""
+    flt = {'field': 'inprogress', 'operator': 'true', 'value': ''}
+    m = (kodi.rpc('VideoLibrary.GetMovies', {'filter': flt, 'properties': ['title', 'year', 'resume', 'lastplayed', 'art']})
+         or {}).get('movies', [])
+    e = (kodi.rpc('VideoLibrary.GetEpisodes', {'filter': flt, 'properties': ['showtitle', 'season', 'episode', 'title',
+                                                                             'resume', 'lastplayed', 'art']})
+         or {}).get('episodes', [])
+    items = [('movie', x) for x in m] + [('episode', x) for x in e]
+    items.sort(key=lambda t: t[1].get('lastplayed') or '', reverse=True)
+    return items
+
+
+def minutes(seconds):
+    s = int(seconds or 0) // 60
+    return '%d h %02d' % (s // 60, s % 60) if s >= 60 else '%d min' % s
+
+
 def movie_details(m):
     return '\n'.join([
         '[B]%s (%s)[/B]' % (m.get('title'), m.get('year') or '?'),
         '',
-        'Watched: %s' % ('yes (%d times)' % m['playcount'] if m.get('playcount') else 'no'),
+        'Watched: %s' % ('yes (%d times)' % m['playcount'] if m.get('playcount') else
+                         ('in progress, %d%% (stopped at %s of %s)' % (progress(m), minutes((m.get('resume') or {}).get('position')),
+                                                                       minutes((m.get('resume') or {}).get('total')))
+                          if progress(m) is not None else 'no')),
         'Genre: %s' % (', '.join(m.get('genre') or []) or '-'),
         'Runtime: %s min' % ((m.get('runtime') or 0) // 60),
         'Rating: %.1f' % (m.get('rating') or 0),

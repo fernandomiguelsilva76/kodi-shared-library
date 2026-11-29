@@ -233,6 +233,10 @@
       <div id="demo" class="demo" hidden>Demo data: nothing here is real and no action changes anything.</div>
       <div id="health" class="health ok"></div>
       <div class="kpis" id="kpis"></div>
+      <div class="card" id="continueCard" hidden>
+        <div class="card-h"><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
+        <div class="card-b flush"><table id="continueTable"></table></div>
+      </div>
     </section>
 
     <section id="tvs" class="card">
@@ -307,7 +311,7 @@
       <div class="toolbar">
         <svg class="i muted"><use href="#i-search"/></svg>
         <input type="search" id="filter" placeholder="Search titles" style="flex:1;min-width:160px" aria-label="Search titles">
-        <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="no">Not watched</option><option value="yes">Watched</option></select>
+        <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="no">Not watched</option><option value="progress">In progress</option><option value="yes">Watched</option></select>
         <span class="muted nowrap" id="count"></span>
       </div>
       <div class="scroll" style="max-height:560px"><table id="titles"></table></div>
@@ -343,6 +347,8 @@ function ago(m) {
 const when = (abs, mins) => `<span class="nowrap" title="${esc(abs)}">${esc(ago(mins))}</span>`;
 const size = n => { n = +n; return n < 1048576 ? Math.max(1, Math.round(n / 1024)) + ' KB' : (n / 1048576).toFixed(1) + ' MB'; };
 const pct = (a, b) => b ? Math.round(100 * a / b) : 0;
+const dur = s => { s = Math.round(+s / 60); return s >= 60 ? `${Math.floor(s / 60)} h ${String(s % 60).padStart(2, '0')}` : `${s} min`; };
+const inProgress = t => !(+t.playcount > 0) && +t.resume > 0;
 const isOn = c => c.mins !== null && c.mins !== '' && +c.mins <= ON_MINUTES;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 5000); }
 
@@ -396,6 +402,14 @@ function render() {
     kpi('i-tv', 'TVs on now', `${on} / ${d.clients.length}`, d.clients.length ? d.clients.map(c => esc(c.name)).join(', ') : 'none registered'),
     kpi('i-db', 'Backups', b.copies.length, b.copies[0] ? 'last ' + esc(b.copies[0].created) : 'none yet'),
   ].join('');
+  const ip = d.in_progress || [];
+  $('#continueCard').hidden = !ip.length;
+  $('#continueTable').innerHTML = `<thead><tr><th>Title</th><th>Progress</th><th class="hide-sm">Last played</th></tr></thead><tbody>` +
+    ip.map(r => { const p = pct(+r.resume, +r.total);
+      return `<tr><td><span class="strong">${esc(r.item)}</span> <span class="badge">${r.kind === 'movie' ? 'Movie' : 'Episode'}</span></td>
+        <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
+        <span class="muted nowrap">${p}% · ${dur(r.resume)} of ${dur(r.total)}</span></div></td>
+        <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`; }).join('') + '</tbody>';
   $('#navTvs').textContent = `${on}/${d.clients.length}`;
   $('#navBk').textContent = b.copies.length;
   $('#navBk').className = 'badge' + (p.some(x => /backup/i.test(x[1])) ? ' bad' : '');
@@ -468,13 +482,17 @@ function renderTitles() {
   if (!list) { $('#titles').innerHTML = '<tbody><tr><td class="empty">Loading…</td></tr></tbody>'; return; }
   const q = $('#filter').value.trim().toLowerCase(), w = $('#watchFilter').value;
   const seen = t => tab === 'movies' ? +t.playcount > 0 : +t.episodes > 0 && +t.watched >= +t.episodes;
-  const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && (w === 'all' || (w === 'yes') === seen(t)));
+  const started = t => tab === 'movies' ? inProgress(t) : +t.watched > 0 && +t.watched < +t.episodes;
+  const keep = t => w === 'all' || (w === 'yes' && seen(t)) || (w === 'no' && !seen(t) && !started(t)) || (w === 'progress' && started(t));
+  const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && keep(t));
   $('#count').textContent = `${rows.length} of ${list.length}`;
   const none = `<tr><td colspan="5" class="empty">Nothing matches.</td></tr>`;
   $('#titles').innerHTML = tab === 'movies'
     ? `<thead><tr><th>Title</th><th>Year</th><th>Watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t =>
         `<tr><td class="strong">${esc(t.title)}</td><td class="muted">${esc(t.year)}</td>
-         <td>${+t.playcount ? '<span class="status ok">Watched</span>' : '<span class="status off">Not yet</span>'}</td>
+         <td>${+t.playcount ? '<span class="status ok">Watched</span>'
+              : inProgress(t) ? `<span class="status warn" title="Stopped at ${dur(t.resume)} of ${dur(t.total)}">In progress ${pct(+t.resume, +t.total)}%</span>`
+              : '<span class="status off">Not yet</span>'}</td>
          <td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`).join('') || none) + '</tbody>'
     : `<thead><tr><th>Title</th><th class="hide-sm">Seasons</th><th>Episodes watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t => {
         const pc = pct(+t.watched, +t.episodes);

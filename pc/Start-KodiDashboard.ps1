@@ -88,6 +88,7 @@ function Get-Overview {
     return [ordered]@{
         server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false }
         library  = $library
+        in_progress = Get-InProgress $db
         clients  = Rows ("SELECT name, IFNULL(ip, ''), kodi_version, IFNULL(db_name, ''), addon_version, " +
                          "DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i'), TIMESTAMPDIFF(MINUTE, last_seen, NOW()) " +
                          "FROM kodi_shared.clients ORDER BY name") @('name', 'ip', 'kodi_version', 'db_name', 'addon_version', 'last_seen', 'mins')
@@ -119,8 +120,9 @@ function Get-Titles([string]$Kind) {
     $db = Get-VideoDb
     if (-not $db) { return ,@() }
     if ($Kind -eq 'movies') {
-        return Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(playCount, 0), LEFT(IFNULL(dateAdded, ''), 10) " +
-                     "FROM $db.movie_view ORDER BY c00") @('title', 'year', 'playcount', 'added')
+        return Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(playCount, 0), LEFT(IFNULL(dateAdded, ''), 10), " +
+                     "IFNULL(ROUND(resumeTimeInSeconds), 0), IFNULL(ROUND(totalTimeInSeconds), 0) " +
+                     "FROM $db.movie_view ORDER BY c00") @('title', 'year', 'playcount', 'added', 'resume', 'total')
     }
     return Rows ("SELECT c00, IFNULL(totalCount, 0), IFNULL(watchedcount, 0), IFNULL(totalSeasons, 0), " +
                  "LEFT(IFNULL(dateAdded, ''), 10) FROM $db.tvshow_view ORDER BY c00") @('title', 'episodes', 'watched', 'seasons', 'added')
@@ -160,6 +162,18 @@ function Get-DemoHistory {
     return @($e | ForEach-Object { [pscustomobject]@{ ts = $_[0]; kind = $_[1]; item = $_[2]; detail = $_[3]; client = $_[4]; mins = $_[5] } })
 }
 
+function Get-InProgress([string]$Db) {
+    if (-not $Db) { return ,@() }
+    return Rows ("SELECT kind, item, resume, total, last FROM (" +
+        "SELECT 'movie' AS kind, CONCAT_WS(' ', c00, CONCAT('(', NULLIF(LEFT(premiered, 4), ''), ')')) AS item, " +
+        "ROUND(resumeTimeInSeconds) AS resume, ROUND(totalTimeInSeconds) AS total, IFNULL(lastPlayed, '') AS last " +
+        "FROM $Db.movie_view WHERE resumeTimeInSeconds > 0 " +
+        "UNION ALL SELECT 'episode', CONCAT(strTitle, ' S', LPAD(c12, 2, '0'), 'E', LPAD(c13, 2, '0'), " +
+        "IF(IFNULL(c00, '') = '', '', CONCAT(' - ', c00))), ROUND(resumeTimeInSeconds), ROUND(totalTimeInSeconds), " +
+        "IFNULL(lastPlayed, '') FROM $Db.episode_view WHERE resumeTimeInSeconds > 0) p " +
+        "ORDER BY last DESC LIMIT 20") @('kind', 'item', 'resume', 'total', 'last')
+}
+
 function Invoke-Script([string]$Name, [string[]]$ScriptArgs) {
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root $Name) @ScriptArgs 2>&1
     return @{ ok = ($LASTEXITCODE -eq 0); output = (($out | ForEach-Object { "$_" }) -join "`n") }
@@ -182,6 +196,8 @@ function Get-DemoOverview {
     return [ordered]@{
         server  = [ordered]@{ computer = 'HOME-PC'; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $true }
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
+        in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00' },
+                        [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00' })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
         tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
@@ -202,9 +218,9 @@ function Get-DemoOverview {
 
 function Get-DemoTitles([string]$Kind) {
     if ($Kind -eq 'movies') {
-        return @('Breeder|2026|0', 'Caught Stealing|2025|1', 'Crime 101|2026|0', 'Mickey 17|2025|1', 'Project Hail Mary|2026|0',
-                 'The Martian|2015|2', 'Tuner|2026|0') | ForEach-Object {
-            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28' } }
+        return @('Breeder|2026|0|0', 'Caught Stealing|2025|1|0', 'Crime 101|2026|0|0', 'Mickey 17|2025|1|0', 'Project Hail Mary|2026|0|0',
+                 'The Martian|2015|2|0', 'Tuner|2026|0|0', 'You Can See Everything|2026|0|2310') | ForEach-Object {
+            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28'; resume = $p[3]; total = '6120' } }
     }
     return @('Black Doves|12|12|2', 'Dark Matter (2024)|9|4|1', 'House of the Dragon|18|18|2', 'Reacher|24|10|3', 'The Bear|38|38|4') | ForEach-Object {
         $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-28' } }

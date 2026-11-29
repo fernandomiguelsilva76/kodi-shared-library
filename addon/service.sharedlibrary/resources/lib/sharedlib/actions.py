@@ -421,8 +421,11 @@ def _textview(title, text):
     return lambda: xbmcgui.Dialog().textviewer(title, text)
 
 
-def _watched(n):
-    return _c(GREEN, 'Watched') if n else _c(GREY, 'Not watched')
+def _watched(n, item=None):
+    if n:
+        return _c(GREEN, 'Watched')
+    p = library.progress(item) if item else None
+    return _c(ORANGE, 'In progress %d%%' % p) if p is not None else _c(GREY, 'Not watched')
 
 
 def library_screen():
@@ -437,7 +440,7 @@ def library_screen():
 
     def movie_rows():
         return [('%s (%s)' % (m['title'], m.get('year') or '?'),
-                 '%s  |  added %s  |  %d min' % (_watched(m.get('playcount')), (m.get('dateadded') or '')[:10],
+                 '%s  |  added %s  |  %d min' % (_watched(m.get('playcount'), m), (m.get('dateadded') or '')[:10],
                                                   (m.get('runtime') or 0) // 60),
                  'DefaultMovies.png', _textview(m['title'], library.movie_details(m)),
                  (m.get('art') or {}).get('poster')) for m in ms]
@@ -468,7 +471,28 @@ def library_screen():
                              'DefaultTVShows.png', None, art.get('tvshow.poster') or art.get('thumb')))
         return rows
 
-    rows = [('Movies', '%d movies  |  %d watched  |  %d to watch' % (len(ms), watched, len(ms) - watched),
+    def continue_rows():
+        rows = []
+        for kind, x in library.in_progress():
+            r = x.get('resume') or {}
+            pc = int(round(100.0 * r.get('position', 0) / r['total'])) if r.get('total') else 0
+            when = '%s of %s  |  last played %s' % (library.minutes(r.get('position')), library.minutes(r.get('total')),
+                                                    (x.get('lastplayed') or '')[:16])
+            art = x.get('art') or {}
+            if kind == 'movie':
+                rows.append(('%s (%s)  %s' % (x['title'], x.get('year') or '?', _c(ORANGE, '%d%%' % pc)), 'Movie  |  ' + when,
+                             'DefaultMovies.png', None, art.get('poster')))
+            else:
+                rows.append(('%s  S%02dE%02d  %s' % (x.get('showtitle'), x.get('season') or 0, x.get('episode') or 0,
+                                                    _c(ORANGE, '%d%%' % pc)), '%s  |  %s' % (x.get('title'), when),
+                             'DefaultTVShows.png', None, art.get('tvshow.poster') or art.get('thumb')))
+        return rows or [('Nothing in progress', 'Movies and episodes stopped part-way appear here', 'DefaultIconInfo.png', None)]
+
+    started = sum(1 for m in ms if library.progress(m) is not None)
+    rows = [('Continue watching', 'Movies and episodes stopped part-way; any TV resumes from the same point',
+             'DefaultInProgressShows.png', lambda: _browse('Continue watching', continue_rows())),
+            ('Movies', '%d movies  |  %d watched  |  %d in progress  |  %d to watch'
+             % (len(ms), watched, started, len(ms) - watched - started),
              'DefaultMovies.png', lambda: _browse('Movies (%d)' % len(ms), movie_rows())),
             ('TV shows', '%d shows  |  %d of %d episodes watched' % (len(ss), weps, eps),
              'DefaultTVShows.png', lambda: _browse('TV shows (%d)' % len(ss), show_rows())),
