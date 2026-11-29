@@ -191,9 +191,10 @@
   /* ---------- responsive ---------- */
   @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 1000px) {
-    .layout { grid-template-columns: minmax(0, 1fr); }
+    .layout { display: block; }
     nav.side { position: sticky; top: 64px; z-index: 9; flex-direction: row; overflow-x: auto; padding: 8px 16px; gap: 4px;
-               background: var(--bg); border-bottom: 1px solid var(--line); }
+               background: var(--bg); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+    nav.side::-webkit-scrollbar { display: none; }
     nav.side a { white-space: nowrap; padding: 6px 10px; }
     nav.side a .badge { display: none; }
     .two, .split { grid-template-columns: minmax(0, 1fr); }
@@ -940,8 +941,12 @@ $('#filter').oninput = renderTitles; $('#watchFilter').onchange = renderTitles;
 
 /* highlight the section in view */
 const links = [...document.querySelectorAll('nav.side a')];
+const nav = document.querySelector('nav.side');
 const spy = new IntersectionObserver(es => es.forEach(en => {
-  if (en.isIntersecting) links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
+  if (!en.isIntersecting) return;
+  links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
+  const on = links.find(a => a.classList.contains('on'));
+  if (on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2, behavior: 'smooth'});
 }), {rootMargin: '-30% 0px -60% 0px'});
 ['overview', 'tvs', 'updates', 'safeguards', 'backups', 'stats', 'downloads', 'cleanup', 'filehealth', 'history', 'library', 'settings'].forEach(id => spy.observe(document.getElementById(id)));
 
