@@ -90,6 +90,57 @@ begin
   B.OnClick := @BrowseClick;
 end;
 
+// Shared folder number Index (0-based) from C:\ProgramData\KodiSharedLibrary\dashboard.json, written by
+// setup 1.4.0+ as  "shares": ["G:\\MEDIA", ...]  (or a single string). '' when unknown.
+function SavedShare(Index: Integer): String;
+var
+  Raw: AnsiString;
+  S: String;
+  P, Q, N: Integer;
+begin
+  Result := '';
+  if not LoadStringFromFile(ExpandConstant('{commonappdata}\KodiSharedLibrary\dashboard.json'), Raw) then
+    Exit;
+  S := String(Raw);
+  P := Pos('"shares"', S);
+  if P = 0 then
+    Exit;
+  S := Trim(Copy(S, P + 8, Length(S)));
+  if (Length(S) = 0) or (S[1] <> ':') then
+    Exit;
+  S := Trim(Copy(S, 2, Length(S)));
+  if (Length(S) > 0) and (S[1] = '[') then
+  begin
+    Q := Pos(']', S);
+    if Q = 0 then
+      Exit;
+    S := Copy(S, 2, Q - 2);
+  end
+  else if Index > 0 then
+    Exit;                           // a single string: there is only a first folder
+  N := 0;
+  while True do
+  begin
+    P := Pos('"', S);
+    if P = 0 then
+      Break;
+    S := Copy(S, P + 1, Length(S));
+    Q := Pos('"', S);
+    if Q = 0 then
+      Break;
+    if N = Index then
+    begin
+      Result := Copy(S, 1, Q - 1);
+      StringChangeEx(Result, '\\', '\', True);
+      Exit;
+    end;
+    S := Copy(S, Q + 1, Length(S));
+    N := N + 1;
+    if (Pos('"', S) = 0) or ((Pos(',', S) = 0) and (N > 0)) then
+      Break;
+  end;
+end;
+
 procedure InitializeWizard;
 var
   Info: TNewStaticText;
@@ -110,6 +161,17 @@ begin
 
   AddFolderRow(0, 'Shared folder:', ScaleY(64));
   AddFolderRow(1, 'Second shared folder (optional, leave empty if not needed):', ScaleY(124));
+
+  // Prefill: what was entered last time, else what an earlier setup saved for the dashboard.
+  ShareEdit[0].Text := GetPreviousData('Share1', SavedShare(0));
+  ShareEdit[1].Text := GetPreviousData('Share2', SavedShare(1));
+end;
+
+// Remembered for the next run of this setup (Inno Setup keeps it in the uninstall registry key).
+procedure RegisterPreviousData(PreviousDataKey: Integer);
+begin
+  SetPreviousData(PreviousDataKey, 'Share1', Trim(ShareEdit[0].Text));
+  SetPreviousData(PreviousDataKey, 'Share2', Trim(ShareEdit[1].Text));
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
