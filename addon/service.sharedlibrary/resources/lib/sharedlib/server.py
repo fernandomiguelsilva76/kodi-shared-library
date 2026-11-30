@@ -198,6 +198,24 @@ def ensure_guard(conn, db_name):
     return sorted(guarded)
 
 
+# -- trailers chosen on a TV or on the PC dashboard ----------------------------------------
+def tmdb_key(conn):
+    """The TMDB key saved in the PC dashboard (published by the PC setup 1.5.4 or newer), or ''."""
+    rows = conn.query("SELECT v FROM kodi_shared.meta WHERE k = 'tmdb_key'", ())
+    return str(list(rows[0].values())[0] or '') if rows else ''
+
+
+def trailer_choices_available(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'trailer_choice'", ()))
+
+
+def remember_trailer(conn, tmdb_id, video_key, by):
+    """Kept by TMDB id: the PC agent puts it back if a library refresh replaces it."""
+    conn.query('INSERT INTO kodi_shared.trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES (%s, %s, %s, NOW()) '
+               'ON DUPLICATE KEY UPDATE video_key = VALUES(video_key), chosen_by = VALUES(chosen_by), chosen_at = NOW()',
+               (str(tmdb_id), video_key, (by or '')[:100]))
+
+
 def log_event(conn, kind, item, detail=''):
     """Adds a history entry from a TV (best effort: never fails the caller)."""
     try:
@@ -212,7 +230,7 @@ HISTORY_KINDS = {
     'added': ('added',),
     'removed': ('removed', 'blocked'),
     'watched': ('watched', 'unwatched'),
-    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup'),
+    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer'),
 }
 
 

@@ -159,6 +159,7 @@ function Save-TmdbConfig([string]$Key, [bool]$Disconnect, $AutoRatings) {
     if ($Disconnect) {
         if ($cfg.PSObject.Properties['tmdb']) { $cfg.PSObject.Properties.Remove('tmdb') }
         Save-DashConfig $cfg
+        Publish-TmdbKey
         return 'TMDB key removed.'
     }
     $Key = "$Key".Trim()
@@ -173,7 +174,19 @@ function Save-TmdbConfig([string]$Key, [bool]$Disconnect, $AutoRatings) {
         if ($code -eq 401) { throw 'TMDB refused the key. Copy it again from themoviedb.org > Settings > API.' }
         throw "Could not reach TMDB ($($_.Exception.Message)). Is the PC online?"
     }
+    Publish-TmdbKey
     return 'TMDB key saved and working.'
+}
+
+# The TVs list trailers from TMDB themselves ("Choose trailer" on the TV), so the key is shared with them
+# through kodi_shared.meta (readable by the TV account only, on the home network).
+function Publish-TmdbKey {
+    $key = "$((Get-DashConfig).tmdb.key)"
+    if ($key -match '^([0-9a-f]{32}|eyJ[A-Za-z0-9_\-\.]{40,1000})$') {
+        Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('tmdb_key', '$key') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
+    } else {
+        Q "DELETE FROM kodi_shared.meta WHERE k = 'tmdb_key'" | Out-Null
+    }
 }
 
 # ---------------------------------------------------------------- ratings refresh
@@ -373,31 +386,69 @@ function Set-MovieTrailer([int]$Id, [string]$Key) {
     # put it back if a Kodi refresh replaces it.
     $tmdb = $null
     try { $tmdb = Get-MovieTmdbId $db $Id } catch { }
-    if ($tmdb) {
-        $cfg = Get-DashConfig
-        $t = if ($cfg.trailers) { $cfg.trailers } else { [pscustomobject]@{} }
-        Set-Prop $t "$tmdb" $Key; Set-Prop $cfg 'trailers' $t; Save-DashConfig $cfg
-    }
+    if ($tmdb) { Save-TrailerChoice $tmdb $Key 'PC dashboard' }
     $nfo = Set-NfoTrailer (ConvertTo-LocalPath ($m.path + $m.file) @(Get-Shares)) $path
     $name = "$($m.title)$(if ($m.year) { " ($($m.year))" })"
     Add-Activity $bin $cnf 'trailer' "Trailer chosen: $name" 'PC dashboard'
     return "Trailer saved for $name. Every TV uses it now" + $(if ($nfo) { ' (also written to its .nfo).' } else { '.' })
 }
 
-# PC agent: puts the chosen trailers back if a library refresh replaced them.
+function Test-TrailerTable { return [bool](Q "SHOW TABLES FROM kodi_shared LIKE 'trailer_choice'") }
+
+# Choices live in kodi_shared.trailer_choice (setup 1.5.4) so the TVs can add them too. Setup 1.5.3 kept them
+# in dashboard.json: they are moved to the table the first time.
+function Save-TrailerChoice([string]$Tmdb, [string]$Key, [string]$By) {
+    if ($Tmdb -notmatch '^\d+$' -or $Key -notmatch $script:YtKey) { return }
+    if (Test-TrailerTable) {
+        Q ("INSERT INTO kodi_shared.trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES ('$Tmdb', '$Key', '$(ConvertTo-SqlText $By 100)', NOW()) " +
+           "ON DUPLICATE KEY UPDATE video_key = VALUES(video_key), chosen_by = VALUES(chosen_by), chosen_at = NOW()") | Out-Null
+        return
+    }
+    $cfg = Get-DashConfig
+    $t = if ($cfg.trailers) { $cfg.trailers } else { [pscustomobject]@{} }
+    Set-Prop $t $Tmdb $Key; Set-Prop $cfg 'trailers' $t; Save-DashConfig $cfg
+}
+
+function Get-TrailerChoices {
+    $choices = @{}
+    $cfg = Get-DashConfig
+    $hasTable = Test-TrailerTable
+    if ($cfg.trailers) {
+        foreach ($p in $cfg.trailers.PSObject.Properties) { $choices[$p.Name] = "$($p.Value)" }
+        if ($hasTable) {
+            foreach ($k in @($choices.Keys)) {
+                if ($k -match '^\d+$' -and $choices[$k] -match $script:YtKey) {
+                    Q "INSERT IGNORE INTO kodi_shared.trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES ('$k', '$($choices[$k])', 'PC dashboard', NOW())" | Out-Null
+                }
+            }
+            $cfg.PSObject.Properties.Remove('trailers'); Save-DashConfig $cfg
+            $choices = @{}
+        }
+    }
+    if ($hasTable) { foreach ($r in (Q "SELECT tmdb_id, video_key FROM kodi_shared.trailer_choice")) { $choices[$r[0]] = $r[1] } }
+    return $choices
+}
+
+# PC agent: puts the chosen trailers back if a library refresh replaced them, and keeps the movie's .nfo in step
+# (a TV cannot write the .nfo; the PC can).
 function Restore-ChosenTrailers {
-    $chosen = (Get-DashConfig).trailers
-    if (-not $chosen) { return 0 }
+    $chosen = Get-TrailerChoices
+    if (-not $chosen.Count) { return 0 }
     $db = Get-VideoDb
     if (-not $db -or $script:RatingSchemas -notcontains $db.ToLower()) { return 0 }
+    $shares = @(Get-Shares)
     $fixed = 0
-    foreach ($p in $chosen.PSObject.Properties) {
-        $tmdb = $p.Name; $key = "$($p.Value)"
+    foreach ($tmdb in @($chosen.Keys)) {
+        $key = "$($chosen[$tmdb])"
         if ($tmdb -notmatch '^\d+$' -or $key -notmatch $script:YtKey) { continue }
         $r = Q ("UPDATE $db.movie m JOIN $db.uniqueid u ON u.media_id = m.idMovie AND u.media_type = 'movie' AND u.type = 'tmdb' " +
                 "SET m.c19 = IF(IFNULL(m.c19, '') LIKE '%action=play_video%', 'plugin://plugin.video.youtube/?action=play_video&videoid=$key', " +
                 "'plugin://plugin.video.youtube/play/?video_id=$key') WHERE u.value = '$tmdb' AND LOCATE('$key', IFNULL(m.c19, '')) = 0; SELECT ROW_COUNT();")
         if ($r) { $fixed += [int]$r[-1][0] }
+        foreach ($f in (Rows ("SELECT IFNULL(v.c19, ''), IFNULL(v.strPath, ''), IFNULL(v.strFileName, '') FROM $db.movie_view v JOIN $db.uniqueid u " +
+                              "ON u.media_id = v.idMovie AND u.media_type = 'movie' AND u.type = 'tmdb' WHERE u.value = '$tmdb'") @('trailer', 'path', 'file'))) {
+            if ($f.trailer -match [regex]::Escape($key)) { Set-NfoTrailer (ConvertTo-LocalPath ($f.path + $f.file) $shares) $f.trailer | Out-Null }
+        }
     }
     if ($fixed) { Add-Activity $bin $cnf 'trailer' "Chosen trailer put back on $fixed movie(s) after a library refresh" 'PC agent' }
     return $fixed

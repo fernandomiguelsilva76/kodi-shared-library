@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Menu shown when the add-on is opened (Add-ons > Program add-ons > Shared Video Library),
 plus the switches between the shared and the local library used by the service."""
+import sys
+
 import xbmc
 import xbmcgui
 
-from . import discovery, kodi, library, server, xmlfiles
+from . import discovery, kodi, library, server, trailers, xmlfiles
 from .mysql import MySQLError
 
 ADV_XML = 'special://profile/advancedsettings.xml'
@@ -451,7 +453,7 @@ def library_screen():
         return [('%s (%s)' % (m['title'], m.get('year') or '?'),
                  '%s  |  added %s  |  %d min' % (_watched(m.get('playcount'), m), (m.get('dateadded') or '')[:10],
                                                   (m.get('runtime') or 0) // 60),
-                 'DefaultMovies.png', _textview(m['title'], library.movie_details(m)),
+                 'DefaultMovies.png', lambda m=m: _movie_menu(m),
                  (m.get('art') or {}).get('poster')) for m in ms]
 
     def show_rows():
@@ -508,6 +510,106 @@ def library_screen():
             ('Recently added', 'The latest movies and episodes', 'DefaultRecentlyAddedMovies.png',
              lambda: _browse('Recently added', recent_rows()))]
     _browse('Library', rows)
+
+
+def _movie_menu(m):
+    name = '%s (%s)' % (m['title'], m.get('year') or '?')
+    action = _pick(name, [
+        ('Details', 'Plot, rating, file, watched state', 'DefaultMovies.png', _textview(m['title'], library.movie_details(m))),
+        ('Choose trailer', 'Replace the trailer the scraper found, on every TV', 'DefaultVideo.png',
+         lambda: choose_trailer(m['movieid']))])
+    if action:
+        action()
+
+
+# -- trailers --------------------------------------------------------------------------------
+def _preview(path):
+    """Plays a trailer full screen and waits until it is stopped, then the list comes back."""
+    player, mon = xbmc.Player(), xbmc.Monitor()
+    player.play(path)
+    for _ in range(40):  # up to 20 s for YouTube to start
+        if player.isPlaying() or mon.waitForAbort(0.5):
+            break
+    while player.isPlaying() and not mon.waitForAbort(0.5):
+        pass
+    xbmc.sleep(300)
+
+
+def choose_trailer(movieid):
+    """Lists the YouTube trailers TMDB has for the movie; the chosen one replaces the scraper's on every TV."""
+    try:
+        m = (kodi.rpc('VideoLibrary.GetMovieDetails', {'movieid': int(movieid),
+                                                        'properties': ['title', 'year', 'trailer', 'uniqueid']}) or {}).get('moviedetails')
+    except kodi.RpcError as e:
+        kodi.ok('Could not read the movie: %s' % e)
+        return
+    if not m:
+        kodi.ok('This movie is not in the library.')
+        return
+    name = '%s (%s)' % (m['title'], m.get('year') or '?')
+
+    def body(conn):
+        key = server.tmdb_key(conn)
+        if not key:
+            kodi.ok('First save your TMDB key in the dashboard on the PC (Settings > TMDB and ratings). '
+                    'It needs the PC setup 1.5.4 or newer.')
+            return
+        current = trailers.youtube_key(m.get('trailer'))
+        xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
+        try:
+            tmdb = trailers.tmdb_movie_id(key, m.get('uniqueid'))
+            opts = trailers.options_for(key, tmdb, current) if tmdb else []
+        except Exception as e:
+            xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
+            kodi.ok('Could not ask TMDB for the trailers: %s' % e)
+            return
+        xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
+        if not tmdb:
+            kodi.ok('%s has no TMDB or IMDb id in the library, so its trailers cannot be looked up.' % name)
+            return
+        if not opts:
+            kodi.ok('TMDB has no YouTube trailers for %s.' % name)
+            return
+        while True:
+            rows = [(o['name'] + ('  ' + _c(GREEN, '(in use)') if o['current'] else ''), trailers.describe(o),
+                     'DefaultVideo.png', o, 'https://i.ytimg.com/vi/%s/mqdefault.jpg' % o['key']) for o in opts]
+            o = _pick('Trailer for %s' % name, rows)
+            if o is False:
+                return
+            path = trailers.trailer_path(o['key'], m.get('trailer'))
+            choice = xbmcgui.Dialog().select(o['name'], ['Preview (full screen; stop to come back here)',
+                                                         'Already in use' if o['current'] else 'Use this trailer on every TV'])
+            if choice == 0:
+                _preview(path)
+            elif choice == 1 and not o['current']:
+                kodi.rpc('VideoLibrary.SetMovieDetails', {'movieid': int(movieid), 'trailer': path})
+                kept = server.trailer_choices_available(conn)
+                if kept:
+                    server.remember_trailer(conn, tmdb, o['key'], kodi.device_name())
+                server.log_event(conn, 'trailer', 'Trailer chosen: %s' % name, 'on %s' % kodi.device_name())
+                if kept:
+                    kodi.notify('Trailer saved for %s on every TV.' % name)
+                else:
+                    kodi.ok('Trailer saved for %s on every TV. Update the PC setup (1.5.4 or newer) so it is kept '
+                            'when the library is refreshed.' % name)
+                return
+            xbmc.sleep(150)
+
+    _with_conn(body)
+
+
+def context_trailer():
+    """Context menu of a movie in Kodi's own library: Choose trailer."""
+    def run():
+        item = getattr(sys, 'listitem', None)
+        dbid = item.getVideoInfoTag().getDbId() if item is not None else -1
+        if not dbid or dbid < 0:
+            dbid = int(xbmc.getInfoLabel('ListItem.DBID') or -1)
+        if dbid < 0:
+            kodi.ok('Choose trailer works on movies of the library.')
+            return
+        choose_trailer(dbid)
+    _guarded(run)
 
 
 # -- backups ------------------------------------------------------------------------------
@@ -626,6 +728,8 @@ KIND_LABELS = {
     'tv': ('TV', GREY, 'DefaultNetwork.png'),
     'setting': ('Setting', GREY, 'DefaultAddonProgram.png'),
     'cleanup': ('Cleanup', ORANGE, 'DefaultIconWarning.png'),
+    'ratings': ('Ratings', GREY, 'DefaultIconInfo.png'),
+    'trailer': ('Trailer', GREY, 'DefaultVideo.png'),
 }
 HISTORY_FILTERS = [('all', 'Everything'), ('added', 'Added'), ('removed', 'Removed and blocked'),
                    ('watched', 'Watched'), ('system', 'Updates, backups and settings')]
@@ -869,6 +973,20 @@ def dashboard_rows():
         rows = [('Server unreachable', _c(RED, 'Cannot reach %s' % cfg['host']), 'DefaultIconError.png', None),
                 ('This TV', kodi.device_name(), 'DefaultAddonProgram.png', this_tv_screen)]
     return rows
+
+
+def _guarded(fn):
+    """Runs fn showing the real error on screen (and keeping it) instead of Kodi's generic "check the log"."""
+    try:
+        fn()
+    except Exception as e:
+        import traceback
+        detail = traceback.format_exc()
+        kodi.log('Unexpected error: %s' % detail, xbmc.LOGERROR)
+        kodi.save_json('last-error.json', {'when': kodi.timestamp(), 'error': detail})
+        xbmcgui.Dialog().textviewer(kodi.ADDON_NAME + ' - unexpected error',
+                                    'Nothing else was changed. Please send a photo of this screen.\n\n'
+                                    '%s: %s\n\n%s' % (type(e).__name__, e, detail))
 
 
 def menu():

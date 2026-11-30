@@ -97,6 +97,13 @@ YouTube videos TMDB has for it (trailers first, official first, English then Por
 preview that plays on the page. *Use this* saves it for every TV (Kodi plays it with its YouTube add-on), writes it to
 the movie's `.nfo` when there is one, and the PC agent puts it back if a library refresh replaces it.
 
+**Choosing the trailer on the TV** (add-on and setup 1.5.4): in Kodi's *Movies*, open a movie's context menu
+(menu key, or long press OK) > **Choose trailer**; or in the add-on: *Library > Movies >* a movie *> Choose trailer*.
+The same list as on the PC, a full-screen preview (stop it to come back to the list), and *Use this trailer on every
+TV*. The choice is kept in the shared database (`kodi_shared.trailer_choice`), so the PC agent puts it back after a
+refresh and writes it to the `.nfo`. The TVs use the TMDB key saved in the PC dashboard, which the PC shares with
+them through the shared database.
+
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no

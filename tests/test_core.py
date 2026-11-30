@@ -399,5 +399,42 @@ class LogicTests(unittest.TestCase):
                                 'nfs://192.168.1.10/D/', 'nfs://192.168.1.10/'])
 
 
+class TrailerTests(unittest.TestCase):
+    def test_youtube_key_and_path(self):
+        from sharedlib import trailers
+        self.assertEqual(trailers.youtube_key('plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI'), 'm08TxIsFTRI')
+        self.assertEqual(trailers.youtube_key('plugin://plugin.video.youtube/?action=play_video&videoid=KzZf7EJ3W9s'), 'KzZf7EJ3W9s')
+        self.assertEqual(trailers.youtube_key('https://youtu.be/x1yfGmXWvS8'), 'x1yfGmXWvS8')
+        self.assertIsNone(trailers.youtube_key(''))
+        self.assertIsNone(trailers.youtube_key('/movies/trailer.mkv'))
+        self.assertEqual(trailers.trailer_path('m08TxIsFTRI', 'plugin://plugin.video.youtube/?action=play_video&videoid=abcdefghijk'),
+                         'plugin://plugin.video.youtube/?action=play_video&videoid=m08TxIsFTRI')
+        self.assertEqual(trailers.trailer_path('m08TxIsFTRI'), 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI')
+
+    def test_options_same_order_as_pc(self):
+        from sharedlib import trailers
+        def v(key, typ, lang, official, size, date, site='YouTube'):
+            return {'site': site, 'key': key, 'type': typ, 'iso_639_1': lang, 'official': official, 'size': size,
+                    'published_at': date + 'T10:00:00.000Z', 'name': key}
+        vids = [v('aaaaaaaaaaa', 'Teaser', 'en', True, 1080, '2025-01-01'), v('bbbbbbbbbbb', 'Trailer', 'pt', True, 1080, '2025-01-01'),
+                v('ccccccccccc', 'Trailer', 'en', False, 2160, '2025-01-01'), v('ddddddddddd', 'Trailer', 'en', True, 1080, '2025-01-01'),
+                v('eeeeeeeeeee', 'Trailer', 'en', True, 2160, '2024-01-01'), v('bad', 'Trailer', 'en', True, 1080, '2025-01-01'),
+                v('fffffffffff', 'Behind the Scenes', 'en', True, 1080, '2025-01-01'),
+                v('ggggggggggg', 'Trailer', 'en', True, 1080, '2025-01-01', site='Vimeo')]
+        opts = trailers.select_options(vids, 'aaaaaaaaaaa')
+        self.assertEqual([o['key'] for o in opts], ['aaaaaaaaaaa', 'eeeeeeeeeee', 'ddddddddddd', 'bbbbbbbbbbb', 'ccccccccccc'])
+        self.assertTrue(opts[0]['current'])
+        self.assertEqual(opts[1]['published'], '2024-01-01')
+        self.assertEqual(trailers.describe(opts[3]), 'Trailer  |  Portuguese  |  1080p  |  2025-01-01  |  official')
+        self.assertEqual(trailers.select_options(None), [])
+
+    def test_remember_trailer_sql(self):
+        c = FakeConn()
+        server.remember_trailer(c, 687163, 'm08TxIsFTRI', "KODI SALA")
+        self.assertIn("VALUES ('687163', 'm08TxIsFTRI', 'KODI SALA', NOW())", c.sql[-1])
+        self.assertIn('ON DUPLICATE KEY UPDATE', c.sql[-1])
+        self.assertEqual(server.tmdb_key(c), '')
+
+
 if __name__ == '__main__':
     unittest.main()

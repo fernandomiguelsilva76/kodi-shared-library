@@ -80,6 +80,15 @@ CREATE TABLE IF NOT EXISTS backup_requests (
 ) ENGINE=InnoDB;
 
 -- History of what happens to the library: added, watched, updates, cleans, backups, restores...
+-- Trailers chosen on a TV or on the PC dashboard, by TMDB id (survives the movie being removed and added
+-- again). The PC agent puts them back if a library refresh replaces them, and writes them to the .nfo.
+CREATE TABLE IF NOT EXISTS trailer_choice (
+  tmdb_id   VARCHAR(20) PRIMARY KEY,
+  video_key VARCHAR(16) NOT NULL,
+  chosen_by VARCHAR(100),
+  chosen_at DATETIME NOT NULL
+) ENGINE=InnoDB;
+
 -- (removals are in delete_log). Filled by triggers on the video database through log_activity,
 -- by the TVs and by the PC. Kept for a year.
 CREATE TABLE IF NOT EXISTS activity (
@@ -192,7 +201,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '5') ON DUPLICATE KEY UPDATE v = '5';
+INSERT INTO meta (k, v) VALUES ('schema_version', '6') ON DUPLICATE KEY UPDATE v = '6';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
@@ -206,6 +215,7 @@ GRANT INSERT, UPDATE, DELETE ON kodi_shared.sources TO 'kodi'@'__KODI_HOST__';
 GRANT UPDATE ON kodi_shared.tasks TO 'kodi'@'__KODI_HOST__';
 GRANT UPDATE (v) ON kodi_shared.backup_settings TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT ON kodi_shared.backup_requests TO 'kodi'@'__KODI_HOST__';
+GRANT INSERT, UPDATE ON kodi_shared.trailer_choice TO 'kodi'@'__KODI_HOST__';
 GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 
 -- Local read-only account used by the backups.
