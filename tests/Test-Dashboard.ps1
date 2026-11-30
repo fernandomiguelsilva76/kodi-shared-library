@@ -160,5 +160,15 @@ try {
 try { Update-Ratings 'test' | Out-Null; Write-Host 'FAIL Update-Ratings ran on an unknown rating table'; $fail++ }
 catch { if ($_.Exception.Message -notmatch 'Unexpected Kodi rating table') { Write-Host "FAIL Update-Ratings: $($_.Exception.Message)"; $fail++ } }
 Write-Host 'checked library media'
+# The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
+$installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
+$copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })
+foreach ($agentScript in 'Sync-KodiBackups.ps1', 'Backup-KodiDatabase.ps1', 'Restore-KodiDatabase.ps1') {
+    $text = Get-Content (Join-Path $repo "pc\$agentScript") -Raw
+    foreach ($m in [regex]::Matches($text, "'([A-Za-z-]+\.ps1)'")) {
+        if ($copied -notcontains $m.Groups[1].Value) { Write-Host "FAIL $agentScript loads $($m.Groups[1].Value), which the setup does not copy next to it"; $fail++ }
+    }
+}
+if (-not $copied) { Write-Host 'FAIL could not read the list of scripts the setup copies'; $fail++ }
 Remove-Item $tmp -Recurse -Force
 if ($fail) { Write-Host "$fail FAILED"; exit 1 } else { Write-Host 'ALL OK' }

@@ -184,7 +184,7 @@ try {
 
     # --- 7. Backups: agent that follows the settings and requests made on the TVs ----------------
     Write-Step 'Backups'
-    foreach ($f in 'common.ps1', 'Backup-KodiDatabase.ps1', 'Restore-KodiDatabase.ps1', 'Sync-KodiBackups.ps1') {
+    foreach ($f in 'common.ps1', 'Backup-KodiDatabase.ps1', 'Restore-KodiDatabase.ps1', 'Sync-KodiBackups.ps1', 'DashboardFeatures.ps1', 'LibraryMedia.ps1') {
         Copy-Item (Join-Path $PSScriptRoot $f) (Join-Path $Root $f) -Force
     }
     # The old fixed 04:00 task is replaced by the agent (daily time and copies kept are set on the TVs).

@@ -45,12 +45,24 @@ function ConvertTo-Num([string]$Text) {
 function Format-Num([double]$Value) { return $Value.ToString('0.0##', $script:Inv) }
 function Int([string]$Text) { $v = ConvertTo-Num $Text; if ($null -eq $v) { return 0 }; return [int]$v }
 
-# YouTube trailer as Kodi stores it -> a link the browser can open.
+# YouTube trailer as Kodi stores it (plugin://plugin.video.youtube/play/?video_id=ID, or the older
+# ?action=play_video&videoid=ID) -> the video id, and a link the browser can open.
+$script:YtKey = '^[A-Za-z0-9_-]{11}$'
+function Get-YouTubeKey([string]$Trailer) {
+    if ($Trailer -match '(?:video_?id=|youtube\.com/watch\?v=|youtu\.be/|youtube(?:-nocookie)?\.com/embed/)([A-Za-z0-9_-]{11})') { return $Matches[1] }
+    return $null
+}
 function Convert-TrailerUrl([string]$Trailer) {
     if (-not $Trailer) { return $null }
-    if ($Trailer -match '(?:videoid=|youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{6,})') { return "https://www.youtube.com/watch?v=$($Matches[1])" }
+    $k = Get-YouTubeKey $Trailer
+    if ($k) { return "https://www.youtube.com/watch?v=$k" }
     if ($Trailer -match '^https?://') { return $Trailer }
     return $null
+}
+# The address Kodi plays, in the same style the library already uses (the YouTube add-on understands both).
+function Format-TrailerPath([string]$Key, [string]$Current) {
+    if ($Current -like '*action=play_video*') { return "plugin://plugin.video.youtube/?action=play_video&videoid=$Key" }
+    return "plugin://plugin.video.youtube/play/?video_id=$Key"
 }
 
 # ---------------------------------------------------------------- details of one title

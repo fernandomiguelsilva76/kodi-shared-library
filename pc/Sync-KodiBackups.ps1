@@ -40,8 +40,11 @@ function Get-VideoDb {
     if (-not $names) { return $null }
     return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
 }
-. (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
-. (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
+# Only needed for the weekly ratings refresh: backups must keep working even if they are missing.
+foreach ($extra in 'DashboardFeatures.ps1', 'LibraryMedia.ps1') {
+    $extraPath = Join-Path $PSScriptRoot $extra
+    if (Test-Path $extraPath) { . $extraPath }
+}
 
 function Get-Zips { @(Get-ChildItem $BackupDir -Filter '*.zip' -ErrorAction SilentlyContinue | Sort-Object Name -Descending) }
 
