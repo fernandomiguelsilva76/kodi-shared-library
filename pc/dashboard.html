@@ -678,12 +678,25 @@ function tvName(client) {
   return c ? c.name : ip || '—';
 }
 
+// What a TV is playing right now (Kodi records the progress only when playback stops): the TVs send
+// "Title (Year)" for a movie and "Show S01E02 - Title" for an episode.
+function playingNow(t) {
+  if (!data || !data.clients) return null;
+  const c = data.clients.find(c => playing(c) && (tab === 'movies'
+    ? c.np_title === `${t.title} (${t.year})` || c.np_title === t.title
+    : String(c.np_title).startsWith(t.title + ' S')));
+  if (!c) return null;
+  const ep = tab === 'movies' ? '' : String(c.np_title).slice(t.title.length + 1).split(' - ')[0] + ' ';
+  return `<span class="status ${+c.np_paused ? 'warn' : 'ok'}" title="${esc(c.np_title)} on ${esc(c.name)}">${+c.np_paused ? 'Paused' : 'Playing'} ${esc(ep)}` +
+         `${+c.np_total ? pct(+c.np_position, +c.np_total) + '% ' : ''}· ${esc(c.name)}</span>`;
+}
+
 function renderTitles() {
   const list = titles[tab];
   if (!list) { $('#titles').innerHTML = '<tbody><tr><td class="empty">Loading…</td></tr></tbody>'; return; }
   const q = $('#filter').value.trim().toLowerCase(), w = $('#watchFilter').value;
   const seen = t => tab === 'movies' ? +t.playcount > 0 : +t.episodes > 0 && +t.watched >= +t.episodes;
-  const started = t => tab === 'movies' ? inProgress(t) : +t.watched > 0 && +t.watched < +t.episodes;
+  const started = t => tab === 'movies' ? inProgress(t) || !!playingNow(t) : +t.watched > 0 && +t.watched < +t.episodes;
   const keep = t => w === 'all' || (w === 'yes' && seen(t)) || (w === 'no' && !seen(t) && !started(t)) || (w === 'progress' && started(t)) || (w === 'new' && isNew(t));
   const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && keep(t));
   const [sk, sd] = currentSort(), val = SORT_VALUE[sk] || SORT_VALUE.title, byTitle = SORT_VALUE.title;
@@ -697,15 +710,15 @@ function renderTitles() {
   $('#titles').innerHTML = tab === 'movies'
     ? `<thead><tr>${th('title', 'Title')}${th('year', 'Year')}${th('rating', 'Rating')}${th('progress', 'Watched')}${th('added', 'Added', 'hide-sm')}</tr></thead><tbody>` + (rows.map(t =>
         `<tr ${open(t)}><td>${title(t)}</td><td class="muted">${esc(t.year)}</td><td>${rate(t)}</td>
-         <td>${+t.playcount ? '<span class="status ok">Watched</span>'
+         <td>${playingNow(t) || (+t.playcount ? '<span class="status ok">Watched</span>'
               : inProgress(t) ? `<span class="status warn" title="Stopped at ${dur(t.resume)} of ${dur(t.total)}">In progress ${pct(+t.resume, +t.total)}%</span>`
-              : '<span class="status off">Not yet</span>'}</td>
+              : '<span class="status off">Not yet</span>')}</td>
          <td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`).join('') || none) + '</tbody>'
     : `<thead><tr>${th('title', 'Title')}${th('year', 'Year', 'hide-sm')}<th class="hide-sm">Seasons</th>${th('rating', 'Rating')}${th('progress', 'Episodes watched')}${th('added', 'Added', 'hide-sm')}</tr></thead><tbody>` + (rows.map(t => {
         const pc = pct(+t.watched, +t.episodes);
         return `<tr ${open(t)}><td>${title(t)}</td><td class="hide-sm muted">${esc(t.year)}</td><td class="hide-sm muted">${esc(t.seasons)}</td><td>${rate(t)}</td>
           <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${pc}%"></span></div>
-          <span class="muted nowrap">${esc(t.watched)} / ${esc(t.episodes)}</span></div></td><td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`; }).join('') || none) + '</tbody>';
+          <span class="muted nowrap">${esc(t.watched)} / ${esc(t.episodes)}</span>${playingNow(t) || ''}</div></td><td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`; }).join('') || none) + '</tbody>';
 }
 
 // "New": added in the last 7 days and not watched yet (TV shows: an episode added lately and some still to watch).
@@ -762,7 +775,7 @@ $('#titles').addEventListener('click', headerSort);
 $('#titles').addEventListener('keydown', headerSort);
 
 async function loadTitles() { syncSortSelect(); if (!titles[tab]) titles[tab] = await api('/api/' + tab); renderTitles(); }
-async function load() { data = await api('/api/overview'); loadedAt = Date.now(); render(); renderNow(); }
+async function load() { data = await api('/api/overview'); loadedAt = Date.now(); render(); renderNow(); if (titles[tab]) renderTitles(); }
 
 /* ---------- history ---------- */
 const KINDS = {
