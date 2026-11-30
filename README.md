@@ -139,8 +139,13 @@ Need to remove many items on purpose? Add-on > **Allow a mass removal (15 min)**
 
 Kodi does not fall back to its local library on its own, so the library looks empty
 (files are still playable via Videos > Files, and nothing is deleted).
-When Kodi starts and the server cannot be reached, the add-on offers to **use the TV's local library
-for now**. When the server is back it offers to switch back, carrying over what you watched meanwhile.
+When Kodi starts and the server cannot be reached, the add-on first waits up to 2 minutes for it (right after
+switching the TV on, the network often comes up a little after Kodi), and only then offers to **use the TV's local
+library for now**. When the server is back it offers to switch back, carrying over what you watched meanwhile.
+
+Kodi opens the shared library only once, when it starts. If the network was not ready then, its library stays empty
+even after the network is back; the add-on notices (the server has titles, Kodi shows none) and offers to close Kodi
+so it opens with the library (on Android TV Kodi cannot restart itself: open it again).
 
 ## Going back to the local library
 

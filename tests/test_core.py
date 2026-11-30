@@ -459,5 +459,58 @@ class NewMarkTests(unittest.TestCase):
         self.assertEqual(actions._new('No date', '', True), 'No date')
 
 
+class StartupNetworkTests(unittest.TestCase):
+    def setUp(self):
+        from sharedlib import kodi, library, service_main
+        self.kodi, self.library, self.sm = kodi, library, service_main
+        self.saved = (server.connect, server.library_totals, library.kodi_title_count, kodi.notify, kodi.log)
+        kodi.notify = lambda *a, **k: None
+        kodi.log = lambda *a, **k: None
+
+    def tearDown(self):
+        server.connect, server.library_totals, self.library.kodi_title_count, self.kodi.notify, self.kodi.log = self.saved
+
+    def service(self):
+        svc = self.sm.Service()
+        svc.waitForAbort = lambda seconds: False
+        return svc
+
+    def test_waits_for_the_server(self):
+        calls = []
+
+        def connect(cfg, timeout=8.0):
+            calls.append(timeout)
+            if len(calls) < 3:
+                raise OSError('Network is unreachable')
+            return 'conn'
+        server.connect = connect
+        svc = self.service()
+        self.assertEqual(svc.wait_for_server({'host': 'pc'}), 'conn')
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(svc.waited_for_network)
+
+    def test_gives_up_after_the_wait(self):
+        def connect(cfg, timeout=8.0):
+            raise OSError('Network is unreachable')
+        server.connect = connect
+        self.assertIsNone(self.service().wait_for_server({'host': 'pc'}))
+
+    def test_detects_kodi_without_its_library(self):
+        svc = self.service()
+        server.library_totals = lambda conn, db: {'movies': 18, 'tvshows': 22, 'episodes': 41}
+        self.library.kodi_title_count = lambda: 0
+        self.assertTrue(svc.kodi_missed_library(None, 'myvideos131'))
+        self.library.kodi_title_count = lambda: 40
+        self.assertFalse(svc.kodi_missed_library(None, 'myvideos131'))
+
+        def broken():
+            raise self.kodi.RpcError('VideoLibrary.GetMovies: Failed to open database')
+        self.library.kodi_title_count = broken
+        self.assertTrue(svc.kodi_missed_library(None, 'myvideos131'))
+        server.library_totals = lambda conn, db: {'movies': 0, 'tvshows': 0, 'episodes': 0}
+        self.assertFalse(svc.kodi_missed_library(None, 'myvideos131'))   # empty library: nothing missed
+        self.assertFalse(svc.kodi_missed_library(None, None))
+
+
 if __name__ == '__main__':
     unittest.main()

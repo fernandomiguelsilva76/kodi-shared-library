@@ -112,6 +112,15 @@ def movies():
     return res.get('movies', [])
 
 
+def kodi_title_count():
+    """Movies + TV shows Kodi itself can see (raises kodi.RpcError if its video library is not open)."""
+    total = 0
+    for method in ('VideoLibrary.GetMovies', 'VideoLibrary.GetTVShows'):
+        res = kodi.rpc(method, {'limits': {'start': 0, 'end': 1}}) or {}
+        total += int((res.get('limits') or {}).get('total') or 0)
+    return total
+
+
 def tvshows():
     res = kodi.rpc('VideoLibrary.GetTVShows', {
         'properties': ['title', 'year', 'episode', 'watchedepisodes', 'season', 'dateadded', 'plot', 'art', 'genre'],

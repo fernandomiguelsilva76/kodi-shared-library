@@ -12,6 +12,8 @@ TICK_SECONDS = 300          # light heartbeat: one connection and a handful of i
 LOOP_SECONDS = 60           # the service wakes up every minute; 'now playing' is sent then (only while playing)
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
+STARTUP_WAIT_SECONDS = 120            # at Kodi start, wait this long for the network before offering the local library
+STARTUP_RETRY_SECONDS = 5
 
 
 class Service(xbmc.Monitor):
@@ -27,6 +29,8 @@ class Service(xbmc.Monitor):
         self.tasks_missing_logged = False
         self.np_sent = False          # this TV currently shows as playing on the server
         self.np_supported = None      # server has the now-playing columns (PC setup 1.3.6+)
+        self.waited_for_network = False
+        self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
 
     # -- Kodi callbacks ---------------------------------------------------
     def onScanFinished(self, library_name):
@@ -169,8 +173,12 @@ class Service(xbmc.Monitor):
             conn = server.connect(cfg)
         except (MySQLError, OSError) as e:
             kodi.log('Cannot reach the server: %s' % e, xbmc.LOGWARNING)
-            self.server_unreachable(cfg)
-            return
+            # Right after the TV is switched on the network often comes up a little after Kodi: wait for it
+            # quietly instead of offering the local library at once.
+            conn = self.wait_for_server(cfg) if self.first_tick and not self.waited_for_network else None
+            if conn is None:
+                self.server_unreachable(cfg)
+                return
         self.db_error_notified = False
         with conn:
             db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
@@ -184,11 +192,21 @@ class Service(xbmc.Monitor):
             # Startup checks may show dialogs: wait until nothing is playing.
             if self.first_tick and not kodi.is_playing():
                 self.first_tick = False
+                if self.kodi_missed_library(conn, db):
+                    # Kodi opens the shared library only once, when it starts; without network then, it stays
+                    # empty until Kodi is opened again. Nothing else (startup scan, checks) can work meanwhile.
+                    kodi.log('Kodi started before the server was reachable: its library is empty', xbmc.LOGWARNING)
+                    self.library_missing = True
+                    if kodi.yesno('Kodi started before the network was ready, so it could not open the shared library '
+                                  '(it looks empty).\n\nClose Kodi now and open it again to load the library?',
+                                  yes='Close Kodi', no='Later'):
+                        kodi.quit_kodi()
+                    return
                 # Right after the checks (a few seconds after Kodi starts): the startup scan.
                 if self.startup_checks(conn, st, version, major, db) and db:
                     self.auto_tasks(conn, st)
                     self.sync_kodi_startup_update(conn)
-            elif not self.first_tick and db:
+            elif not self.first_tick and db and not self.library_missing:
                 self.auto_tasks(conn, st)
 
     # -- coordinated scan / clean -------------------------------------------------
@@ -302,6 +320,41 @@ class Service(xbmc.Monitor):
             except Exception:
                 return False
         return True
+
+    # -- network at Kodi start ------------------------------------------------
+    def wait_for_server(self, cfg):
+        """Kodi start without the server: retries for up to STARTUP_WAIT_SECONDS. Returns a connection or None."""
+        self.waited_for_network = True
+        kodi.notify('Waiting for the network to reach the shared library...', ms=6000)
+        waited = 0
+        while waited < STARTUP_WAIT_SECONDS:
+            if self.waitForAbort(STARTUP_RETRY_SECONDS):
+                return None
+            waited += STARTUP_RETRY_SECONDS
+            try:
+                conn = server.connect(cfg, timeout=4)
+                kodi.log('Server reachable after %d s' % waited)
+                return conn
+            except (MySQLError, OSError):
+                continue
+        kodi.log('Server still unreachable after %d s' % waited, xbmc.LOGWARNING)
+        return None
+
+    def kodi_missed_library(self, conn, db):
+        """True when the server has titles but Kodi shows none: Kodi could not open the shared library when it
+        started (no network yet) and will not retry until it is opened again."""
+        if not db:
+            return False
+        try:
+            totals = server.library_totals(conn, db)
+        except (MySQLError, OSError):
+            return False
+        if not (totals['movies'] or totals['tvshows']):
+            return False
+        try:
+            return library.kodi_title_count() == 0
+        except kodi.RpcError:
+            return True   # Kodi answers with an error when its video library could not be opened
 
     # -- offline handling -----------------------------------------------------
     def server_unreachable(self, cfg):
