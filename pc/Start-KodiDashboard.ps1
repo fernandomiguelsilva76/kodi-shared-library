@@ -152,14 +152,15 @@ function Get-Titles([string]$Kind) {
     if (-not $db) { return ,@() }
     if ($Kind -eq 'movies') {
         $rows = Rows ("SELECT v.c00, IFNULL(LEFT(v.premiered, 4), ''), IFNULL(v.playCount, 0), LEFT(IFNULL(v.dateAdded, ''), 10), " +
-                      "IFNULL(ROUND(v.resumeTimeInSeconds), 0), IFNULL(ROUND(v.totalTimeInSeconds), 0), v.idMovie, IFNULL(a.url, ''), IFNULL(r.rating, '') " +
+                      "IFNULL(ROUND(v.resumeTimeInSeconds), 0), IFNULL(ROUND(v.totalTimeInSeconds), 0), v.idMovie, IFNULL(a.url, ''), IFNULL(r.rating, ''), " +
+                      "IFNULL(LEFT(v.lastPlayed, 10), '') " +
                       "FROM $db.movie_view v LEFT JOIN $db.art a ON a.media_id = v.idMovie AND a.media_type = 'movie' AND a.type = 'poster' " +
-                      "LEFT JOIN $db.rating r ON r.rating_id = v.c05 ORDER BY v.c00") @('title', 'year', 'playcount', 'added', 'resume', 'total', 'id', 'poster', 'rating')
+                      "LEFT JOIN $db.rating r ON r.rating_id = v.c05 ORDER BY v.c00") @('title', 'year', 'playcount', 'added', 'resume', 'total', 'id', 'poster', 'rating', 'last')
     } else {
         $rows = Rows ("SELECT v.c00, IFNULL(v.totalCount, 0), IFNULL(v.watchedcount, 0), IFNULL(v.totalSeasons, 0), LEFT(IFNULL(v.dateAdded, ''), 10), " +
-                      "v.idShow, IFNULL(a.url, ''), IFNULL(r.rating, '') FROM $db.tvshow_view v " +
+                      "v.idShow, IFNULL(a.url, ''), IFNULL(r.rating, ''), IFNULL(LEFT(v.c05, 4), ''), IFNULL(LEFT(v.lastPlayed, 10), '') FROM $db.tvshow_view v " +
                       "LEFT JOIN $db.art a ON a.media_id = v.idShow AND a.media_type = 'tvshow' AND a.type = 'poster' " +
-                      "LEFT JOIN $db.rating r ON r.rating_id = v.c04 ORDER BY v.c00") @('title', 'episodes', 'watched', 'seasons', 'added', 'id', 'poster', 'rating')
+                      "LEFT JOIN $db.rating r ON r.rating_id = v.c04 ORDER BY v.c00") @('title', 'episodes', 'watched', 'seasons', 'added', 'id', 'poster', 'rating', 'year', 'last')
     }
     foreach ($r in $rows) {
         $r.poster = Convert-ArtUrl $r.poster 'w92'
@@ -265,13 +266,14 @@ function Get-DemoTitles([string]$Kind) {
         return @('Breeder|2026|0|0', 'Caught Stealing|2025|1|0', 'Crime 101|2026|0|0', 'Mickey 17|2025|1|0', 'Project Hail Mary|2026|0|0',
                  'The Martian|2015|2|0', 'Tuner|2026|0|0', 'You Can See Everything|2026|0|2310') | ForEach-Object {
             $script:demoId++
-            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28'; resume = $p[3]; total = '6120'
-                                                    id = $script:demoId; poster = $(if ($script:demoId % 3) { '/logo.png' } else { $null }); rating = [math]::Round(5.8 + ($script:demoId * 0.37) % 2.6, 1) } }
+            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-{0:00}' -f ($script:demoId % 28 + 1); resume = $p[3]; total = '6120'
+                                                    last = $(if ($p[2] -ne '0') { '2026-10-{0:00}' -f ($script:demoId % 28 + 1) } else { '' }); id = $script:demoId; poster = $(if ($script:demoId % 3) { '/logo.png' } else { $null }); rating = [math]::Round(5.8 + ($script:demoId * 0.37) % 2.6, 1) } }
     }
     return @('Black Doves|12|12|2', 'Dark Matter (2024)|9|4|1', 'House of the Dragon|18|18|2', 'Reacher|24|10|3', 'The Bear|38|38|4') | ForEach-Object {
         $script:demoId++
-        $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-28'
-                                                id = $script:demoId; poster = '/logo.png'; rating = 7.9 } }
+        $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-{0:00}' -f ($script:demoId % 28 + 1)
+                                                id = $script:demoId; poster = '/logo.png'; rating = [math]::Round(6.9 + ($script:demoId * 0.53) % 2, 1)
+                                                year = [string](2016 + $script:demoId % 9); last = '2026-11-{0:00}' -f ($script:demoId % 27 + 1) } }
 }
 
 # ---------------------------------------------------------------- HTTP

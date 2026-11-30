@@ -193,6 +193,8 @@
   tr.open:focus-visible td { box-shadow: inset 0 0 0 2px var(--brand); outline: none; }
   .star { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .star::before { content: "\2605"; color: var(--amber); }
+  th.sort { cursor: pointer; user-select: none; } th.sort:hover { color: var(--ink); }
+  th.sort.on { color: var(--brand-strong); } th.sort.on::after { content: " \2193"; } th.sort.on.asc::after { content: " \2191"; }
   dialog.detail { width: min(940px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; }
   .hero { position: relative; display: flex; gap: 24px; padding: 28px; min-height: 260px; color: #fff; align-items: flex-end;
           background: linear-gradient(135deg, #1f3c86, #0f172a) center / cover no-repeat; border-radius: 14px 14px 0 0; }
@@ -443,6 +445,7 @@
       <div class="toolbar">
         <svg class="i muted"><use href="#i-search"/></svg>
         <input type="search" id="filter" placeholder="Search titles" style="flex:1;min-width:160px" aria-label="Search titles">
+        <select id="sortBy" aria-label="Sort by"></select>
         <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="no">Not watched</option><option value="progress">In progress</option><option value="yes">Watched</option></select>
         <span class="muted nowrap" id="count"></span>
       </div>
@@ -680,26 +683,72 @@ function renderTitles() {
   const started = t => tab === 'movies' ? inProgress(t) : +t.watched > 0 && +t.watched < +t.episodes;
   const keep = t => w === 'all' || (w === 'yes' && seen(t)) || (w === 'no' && !seen(t) && !started(t)) || (w === 'progress' && started(t));
   const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && keep(t));
+  const [sk, sd] = currentSort(), val = SORT_VALUE[sk] || SORT_VALUE.title, byTitle = SORT_VALUE.title;
+  rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * sd || (byTitle(a) < byTitle(b) ? -1 : byTitle(a) > byTitle(b) ? 1 : 0); });
   $('#count').textContent = `${rows.length} of ${list.length}`;
   const none = `<tr><td colspan="5" class="empty">Nothing matches.</td></tr>`;
   const title = t => `<div class="t-cell">${thumb(t.poster, t.title)}<span class="strong">${esc(t.title)}</span></div>`;
   const rate = t => t.rating ? `<span class="star">${(+t.rating).toFixed(1)}</span>` : '<span class="muted">–</span>';
   const open = t => `class="open" tabindex="0" data-open="${tab === 'movies' ? 'movie' : 'tvshow'}:${esc(t.id)}"`;
   $('#titles').innerHTML = tab === 'movies'
-    ? `<thead><tr><th>Title</th><th>Year</th><th>Rating</th><th>Watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t =>
+    ? `<thead><tr>${th('title', 'Title')}${th('year', 'Year')}${th('rating', 'Rating')}${th('progress', 'Watched')}${th('added', 'Added', 'hide-sm')}</tr></thead><tbody>` + (rows.map(t =>
         `<tr ${open(t)}><td>${title(t)}</td><td class="muted">${esc(t.year)}</td><td>${rate(t)}</td>
          <td>${+t.playcount ? '<span class="status ok">Watched</span>'
               : inProgress(t) ? `<span class="status warn" title="Stopped at ${dur(t.resume)} of ${dur(t.total)}">In progress ${pct(+t.resume, +t.total)}%</span>`
               : '<span class="status off">Not yet</span>'}</td>
          <td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`).join('') || none) + '</tbody>'
-    : `<thead><tr><th>Title</th><th class="hide-sm">Seasons</th><th>Rating</th><th>Episodes watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t => {
+    : `<thead><tr>${th('title', 'Title')}${th('year', 'Year', 'hide-sm')}<th class="hide-sm">Seasons</th>${th('rating', 'Rating')}${th('progress', 'Episodes watched')}${th('added', 'Added', 'hide-sm')}</tr></thead><tbody>` + (rows.map(t => {
         const pc = pct(+t.watched, +t.episodes);
-        return `<tr ${open(t)}><td>${title(t)}</td><td class="hide-sm muted">${esc(t.seasons)}</td><td>${rate(t)}</td>
+        return `<tr ${open(t)}><td>${title(t)}</td><td class="hide-sm muted">${esc(t.year)}</td><td class="hide-sm muted">${esc(t.seasons)}</td><td>${rate(t)}</td>
           <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${pc}%"></span></div>
           <span class="muted nowrap">${esc(t.watched)} / ${esc(t.episodes)}</span></div></td><td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`; }).join('') || none) + '</tbody>';
 }
 
-async function loadTitles() { if (!titles[tab]) titles[tab] = await api('/api/' + tab); renderTitles(); }
+/* ---------- library sort (remembered in this browser) ---------- */
+// Titles sort like Kodi: "The Bear" under B.
+const sortTitle = t => String(t.title || '').toLowerCase().replace(/^(the|a|an) /, '');
+const SORT_VALUE = {
+  title: sortTitle,
+  rating: t => +t.rating || 0,
+  year: t => +t.year || 0,
+  added: t => t.added || '',
+  last: t => t.last || '',
+  progress: t => tab === 'movies' ? (+t.playcount > 0 ? 101 : inProgress(t) ? pct(+t.resume, +t.total) : 0) : pct(+t.watched, +t.episodes),
+};
+const SORT_OPTIONS = [['title:1', 'Title (A to Z)'], ['title:-1', 'Title (Z to A)'], ['rating:-1', 'Rating (highest first)'], ['rating:1', 'Rating (lowest first)'],
+  ['year:-1', 'Year (newest first)'], ['year:1', 'Year (oldest first)'], ['added:-1', 'Recently added'], ['added:1', 'Added longest ago'],
+  ['last:-1', 'Recently watched'], ['progress:-1', 'Most watched'], ['progress:1', 'Least watched']];
+let sortState = {movies: 'title:1', tvshows: 'title:1'};
+try { Object.assign(sortState, JSON.parse(localStorage.getItem('ksl_sort') || '{}')); } catch (e) { }
+function currentSort() { const [k, d] = String(sortState[tab] || 'title:1').split(':'); return [SORT_VALUE[k] ? k : 'title', +d === -1 ? -1 : 1]; }
+function setSort(value) {
+  sortState[tab] = value;
+  try { localStorage.setItem('ksl_sort', JSON.stringify(sortState)); } catch (e) { }
+  syncSortSelect(); renderTitles();
+}
+function syncSortSelect() {
+  const v = currentSort().join(':'), sel = $('#sortBy');
+  if (![...sel.options].some(o => o.value === v)) sel.insertAdjacentHTML('beforeend', `<option value="${v}">${v}</option>`);
+  sel.value = v;
+}
+function th(key, label, cls = '') {
+  const [k, d] = currentSort();
+  return `<th class="sort${k === key ? ' on' + (d === 1 ? ' asc' : '') : ''}${cls ? ' ' + cls : ''}" data-sort="${key}" tabindex="0" title="Sort by ${esc(label.toLowerCase())}">${esc(label)}</th>`;
+}
+$('#sortBy').innerHTML = SORT_OPTIONS.map(([v, l]) => `<option value="${v}">Sort: ${esc(l)}</option>`).join('');
+$('#sortBy').onchange = e => setSort(e.target.value);
+// Clicking a column header sorts by it; clicking it again reverses the order.
+function headerSort(e) {
+  const h = e.target.closest('th[data-sort]'); if (!h) return;
+  if (e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  const [k, d] = currentSort(), key = h.dataset.sort;
+  setSort(`${key}:${k === key ? -d : (key === 'title' ? 1 : -1)}`);
+}
+$('#titles').addEventListener('click', headerSort);
+$('#titles').addEventListener('keydown', headerSort);
+
+async function loadTitles() { syncSortSelect(); if (!titles[tab]) titles[tab] = await api('/api/' + tab); renderTitles(); }
 async function load() { data = await api('/api/overview'); loadedAt = Date.now(); render(); renderNow(); }
 
 /* ---------- history ---------- */

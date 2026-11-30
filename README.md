@@ -86,7 +86,8 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 
 **Posters, details and ratings** (setup 1.5.0): the dashboard's *Library* and *Continue watching* show the posters
 Kodi already scraped (TMDB images are asked in a small size; local `poster.jpg` files are served from the shared
-folder). Click a title for its details: fanart, ratings (with links to IMDb/TMDB), plot, cast, trailer, seasons.
+folder). The list sorts by title, rating, year, date added, last watched or progress (the *Sort* menu, or click a
+column header; click again to reverse), remembered in that browser. Click a title for its details: fanart, ratings (with links to IMDb/TMDB), plot, cast, trailer, seasons.
 *Refresh ratings* (and, unless turned off, the PC agent once a week) updates the ratings in the library: movies from
 Radarr (IMDb and TMDB), TV shows from TMDB when a free TMDB key is saved in Settings (themoviedb.org > Settings > API).
 It only updates or adds ratings in Kodi's `rating` table, never deletes, and refuses Kodi versions it was not written
