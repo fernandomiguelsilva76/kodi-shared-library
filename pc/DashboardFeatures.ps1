@@ -207,10 +207,10 @@ function Get-Health {
 }
 
 # ---------------------------------------------------------------- Radarr / Sonarr
-function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null) {
+function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
     $c = (Get-DashConfig).$Service
     if (-not $c -or -not $c.url -or -not $c.key) { return $null }
-    $req = @{ Uri = ($c.url.TrimEnd('/') + $Path); Headers = @{ 'X-Api-Key' = $c.key }; TimeoutSec = 8; Method = $Method }
+    $req = @{ Uri = ($c.url.TrimEnd('/') + $Path); Headers = @{ 'X-Api-Key' = $c.key }; TimeoutSec = $TimeoutSec; Method = $Method }
     if ($Body) { $req.Body = ($Body | ConvertTo-Json -Depth 5 -Compress); $req.ContentType = 'application/json' }
     $result = Invoke-RestMethod @req
     # Windows PowerShell 5.1 hands a JSON list over as ONE object (the whole array); emit its items one by one

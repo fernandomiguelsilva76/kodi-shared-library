@@ -8,6 +8,7 @@
   - Makes the daily backup at the time set from the TVs (or as soon as the PC is on, if it was off then).
   - Keeps only the number of copies set from the TVs.
   - Publishes the list of copies (kodi_shared.backups) and its own heartbeat, so the TVs can show them.
+  - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
   Everything a TV sends is validated here; restoring is only possible on the PC.
 #>
 [CmdletBinding()]
@@ -25,6 +26,23 @@ function Q([string]$Sql) { Invoke-MariaQuery $bin $cnf $Sql }
 function SetMeta([string]$k, [string]$v) {
     Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('$k', '$(ConvertTo-SqlText $v)') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
 }
+function Rows([string]$Sql, [string[]]$Cols) {
+    $out = @()
+    foreach ($r in (Q $Sql)) {
+        $o = [ordered]@{}
+        for ($i = 0; $i -lt $Cols.Count; $i++) { $v = if ($i -lt $r.Count) { $r[$i] } else { $null }; if ($v -eq 'NULL') { $v = $null }; $o[$Cols[$i]] = $v }
+        $out += [pscustomobject]$o
+    }
+    return ,$out
+}
+function Get-VideoDb {
+    $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
+    if (-not $names) { return $null }
+    return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
+}
+. (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
+. (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
+
 function Get-Zips { @(Get-ChildItem $BackupDir -Filter '*.zip' -ErrorAction SilentlyContinue | Sort-Object Name -Descending) }
 
 function Invoke-Backup([string]$Reason, [int]$Keep) {
@@ -92,6 +110,20 @@ try {
         if ((Get-Date) -ge $due -and -not $doneToday) {
             try { Invoke-Backup 'daily' $keep | Out-Null } catch { }
         }
+    }
+
+    # Weekly ratings refresh (Radarr / TMDB), unless it was turned off in the PC dashboard.
+    try {
+        $cfg = Get-DashConfig
+        $ready = ($cfg.radarr.url -and $cfg.radarr.key) -or $cfg.tmdb.key
+        if ($ready -and $cfg.ratings.auto -ne $false) {
+            $last = @(Q "SELECT IFNULL(TIMESTAMPDIFF(HOUR, CAST(v AS DATETIME), NOW()), 999) FROM kodi_shared.meta WHERE k = 'ratings_at'")
+            if (-not $last -or [int]$last[0][0] -ge 168) { Log (Update-Ratings 'weekly, PC') }
+        }
+    } catch {
+        Log "ratings refresh failed: $($_.Exception.Message)"
+        Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('ratings_at', '$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
+        Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('ratings_result', 'FAILED: $(ConvertTo-SqlText $_.Exception.Message 200)') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
     }
 
     # Retention also applies when the TVs lower the number of copies.

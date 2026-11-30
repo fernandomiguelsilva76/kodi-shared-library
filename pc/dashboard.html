@@ -185,6 +185,43 @@
   .readonly .act, .readonly #settings, .readonly a[href="#settings"], .readonly .select-col { display: none !important; }
   .ro-badge { display: none; }
   .foot { text-align: center; color: var(--muted); font-size: 12px; padding: 8px 0 0; }
+  /* ---------- posters, ratings, title details ---------- */
+  .thumb { width: 34px; height: 50px; border-radius: 4px; object-fit: cover; background: var(--surface-2); border: 1px solid var(--line);
+           display: inline-grid; place-items: center; color: var(--muted); font-weight: 700; font-size: 14px; flex: none; vertical-align: middle; }
+  .t-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
+  tr.open { cursor: pointer; }
+  tr.open:focus-visible td { box-shadow: inset 0 0 0 2px var(--brand); outline: none; }
+  .star { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .star::before { content: "\2605"; color: var(--amber); }
+  dialog.detail { width: min(940px, calc(100vw - 24px)); max-height: calc(100vh - 32px); overflow: auto; }
+  .hero { position: relative; display: flex; gap: 24px; padding: 28px; min-height: 260px; color: #fff; align-items: flex-end;
+          background: linear-gradient(135deg, #1f3c86, #0f172a) center / cover no-repeat; border-radius: 14px 14px 0 0; }
+  .hero::before { content: ""; position: absolute; inset: 0; border-radius: inherit;
+                  background: linear-gradient(0deg, rgba(8, 12, 22, .92) 0%, rgba(8, 12, 22, .55) 55%, rgba(8, 12, 22, .25) 100%); }
+  .hero > * { position: relative; }
+  .hero .poster { width: 150px; aspect-ratio: 2 / 3; border-radius: 10px; object-fit: cover; box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+                  background: rgba(255, 255, 255, .08); display: grid; place-items: center; font-size: 42px; font-weight: 700; flex: none; }
+  .hero h3 { margin: 0; font-size: 26px; line-height: 1.2; color: #fff; }
+  .hero .tag { margin: 4px 0 0; opacity: .85; font-style: italic; }
+  .hero .meta { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; font-size: 13px; opacity: .9; }
+  .hero .x { position: absolute; top: 12px; right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0; cursor: pointer;
+             background: rgba(0, 0, 0, .45); color: #fff; font-size: 20px; line-height: 1; }
+  .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+  .chip { display: inline-flex; align-items: baseline; gap: 6px; padding: 5px 10px; border-radius: 8px; background: rgba(255, 255, 255, .14);
+          font-size: 13px; color: #fff; text-decoration: none; }
+  .chip b { font-size: 16px; } .chip small { opacity: .75; } .chip.main { background: rgba(245, 158, 11, .28); }
+  a.chip:hover { background: rgba(255, 255, 255, .24); }
+  .d-body { padding: 20px 28px 24px; display: grid; gap: 20px; }
+  .d-body p.plot { margin: 0; color: var(--ink-2); font-size: 15px; line-height: 1.6; }
+  .cast { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+  .cast div { display: flex; gap: 10px; align-items: center; min-width: 0; font-size: 13px; }
+  .cast img, .cast span.ph { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; background: var(--surface-2);
+                             display: grid; place-items: center; color: var(--muted); font-weight: 700; border: 1px solid var(--line); }
+  .cast em { display: block; color: var(--muted); font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  @media (max-width: 640px) {
+    .hero { flex-direction: column; align-items: flex-start; padding: 20px; gap: 14px; }
+    .hero .poster { width: 110px; font-size: 30px; } .hero h3 { font-size: 21px; } .d-body { padding: 16px 20px 20px; }
+  }
   .readonly .ro-badge { display: inline-flex; }
   @media (max-width: 1000px) { .grid3 { grid-template-columns: minmax(0, 1fr); } .form-row { grid-template-columns: 1fr; } }
 
@@ -208,6 +245,8 @@
     .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
     th, td { padding: 10px 12px; } .card-h, .card-b, .toolbar { padding-left: 16px; padding-right: 16px; }
     .hide-sm { display: none; }
+    #nowTable .nowrap, #continueTable .nowrap { white-space: normal; } .progress { width: 64px; }
+    .card-h { flex-wrap: wrap; } .card-h .actions { margin-left: 0; flex-wrap: wrap; } .seg { flex-wrap: wrap; }
   }
 </style>
 </head>
@@ -268,11 +307,11 @@
       <div class="kpis" id="kpis"></div>
       <div class="card" id="nowCard" hidden>
         <div class="card-h"><div><h2>Watching now</h2><p>Sent by each TV every minute while something plays.</p></div></div>
-        <div class="card-b flush"><table id="nowTable"></table></div>
+        <div class="card-b flush" style="overflow-x:auto"><table id="nowTable"></table></div>
       </div>
       <div class="card" id="continueCard" hidden>
         <div class="card-h"><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
-        <div class="card-b flush"><table id="continueTable"></table></div>
+        <div class="card-b flush" style="overflow-x:auto"><table id="continueTable"></table></div>
       </div>
     </section>
 
@@ -389,8 +428,10 @@
 
     <section id="library" class="card">
       <div class="card-h"><div><h2>Library</h2><p id="libSub"></p></div>
-        <div class="actions"><div class="seg" role="tablist">
+        <div class="actions"><button class="btn ghost act" id="rtRefresh" title="Update the ratings of every title from Radarr / TMDB"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings</button>
+          <div class="seg" role="tablist">
           <button data-tab="movies" class="on" role="tab">Movies</button><button data-tab="tvshows" role="tab">TV shows</button></div></div></div>
+      <p class="muted" id="rtLast" style="margin:0;padding:8px 20px;font-size:12px;border-bottom:1px solid var(--line)" hidden></p>
       <div class="toolbar">
         <svg class="i muted"><use href="#i-search"/></svg>
         <input type="search" id="filter" placeholder="Search titles" style="flex:1;min-width:160px" aria-label="Search titles">
@@ -412,6 +453,15 @@
           <div class="field"><label for="snKey">API key</label><input type="password" id="snKey" placeholder="Sonarr > Settings > General > API Key" autocomplete="off"></div>
           <div style="display:flex;gap:8px"><button class="btn" data-arr="sonarr">Save and test</button><button class="btn ghost danger" data-disc="sonarr" hidden>Disconnect</button></div></div>
         <p class="muted" id="snState" style="margin:6px 0 0;font-size:13px"></p>
+      </div>
+      <div class="card-b" style="border-top:1px solid var(--line)">
+        <p class="section-title">TMDB and ratings</p>
+        <p class="muted" style="margin-top:0">Movie ratings come from Radarr (IMDb and TMDB). A free TMDB key adds the TV show ratings
+          (themoviedb.org &gt; Settings &gt; API: the "API Key" or the "API Read Access Token").</p>
+        <div class="form-row"><div class="field"><label for="tmKey">TMDB key</label><input type="password" id="tmKey" autocomplete="off"></div>
+          <label class="switch" style="align-self:center"><input type="checkbox" id="rtAuto"> Refresh ratings every week</label>
+          <div style="display:flex;gap:8px"><button class="btn" id="tmSave">Save and test</button><button class="btn ghost danger" id="tmRemove" hidden>Remove</button></div></div>
+        <p class="muted" id="tmState" style="margin:6px 0 0;font-size:13px"></p>
       </div>
       <div class="card-b" style="border-top:1px solid var(--line)">
         <p class="section-title">Phone access</p>
@@ -441,6 +491,7 @@
   </div>
   <div class="d-f"><button class="btn" id="rsCancel">Cancel</button><button class="btn primary" id="rsGo" disabled>Restore</button></div>
 </dialog>
+<dialog id="detailDlg" class="detail" aria-labelledby="dtTitle"><div id="detailBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
 <script>
@@ -541,7 +592,7 @@ function render() {
   $('#continueCard').hidden = !ip.length;
   $('#continueTable').innerHTML = `<thead><tr><th>Title</th><th>Progress</th><th class="hide-sm">Last played</th></tr></thead><tbody>` +
     ip.map(r => { const p = pct(+r.resume, +r.total);
-      return `<tr><td><span class="strong">${esc(r.item)}</span> <span class="badge">${r.kind === 'movie' ? 'Movie' : 'Episode'}</span></td>
+      return `<tr class="open" tabindex="0" data-open="${r.kind === 'movie' ? 'movie' : 'tvshow'}:${esc(r.id)}"><td><div class="t-cell">${thumb(r.poster, r.item)}<span><span class="strong">${esc(r.item)}</span> <span class="badge">${r.kind === 'movie' ? 'Movie' : 'Episode'}</span></span></div></td>
         <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
         <span class="muted nowrap">${p}% · ${dur(r.resume)} of ${dur(r.total)}</span></div></td>
         <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`; }).join('') + '</tbody>';
@@ -623,16 +674,19 @@ function renderTitles() {
   const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && keep(t));
   $('#count').textContent = `${rows.length} of ${list.length}`;
   const none = `<tr><td colspan="5" class="empty">Nothing matches.</td></tr>`;
+  const title = t => `<div class="t-cell">${thumb(t.poster, t.title)}<span class="strong">${esc(t.title)}</span></div>`;
+  const rate = t => t.rating ? `<span class="star">${(+t.rating).toFixed(1)}</span>` : '<span class="muted">–</span>';
+  const open = t => `class="open" tabindex="0" data-open="${tab === 'movies' ? 'movie' : 'tvshow'}:${esc(t.id)}"`;
   $('#titles').innerHTML = tab === 'movies'
-    ? `<thead><tr><th>Title</th><th>Year</th><th>Watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t =>
-        `<tr><td class="strong">${esc(t.title)}</td><td class="muted">${esc(t.year)}</td>
+    ? `<thead><tr><th>Title</th><th>Year</th><th>Rating</th><th>Watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t =>
+        `<tr ${open(t)}><td>${title(t)}</td><td class="muted">${esc(t.year)}</td><td>${rate(t)}</td>
          <td>${+t.playcount ? '<span class="status ok">Watched</span>'
               : inProgress(t) ? `<span class="status warn" title="Stopped at ${dur(t.resume)} of ${dur(t.total)}">In progress ${pct(+t.resume, +t.total)}%</span>`
               : '<span class="status off">Not yet</span>'}</td>
          <td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`).join('') || none) + '</tbody>'
-    : `<thead><tr><th>Title</th><th class="hide-sm">Seasons</th><th>Episodes watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t => {
+    : `<thead><tr><th>Title</th><th class="hide-sm">Seasons</th><th>Rating</th><th>Episodes watched</th><th class="hide-sm">Added</th></tr></thead><tbody>` + (rows.map(t => {
         const pc = pct(+t.watched, +t.episodes);
-        return `<tr><td class="strong">${esc(t.title)}</td><td class="hide-sm muted">${esc(t.seasons)}</td>
+        return `<tr ${open(t)}><td>${title(t)}</td><td class="hide-sm muted">${esc(t.seasons)}</td><td>${rate(t)}</td>
           <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${pc}%"></span></div>
           <span class="muted nowrap">${esc(t.watched)} / ${esc(t.episodes)}</span></div></td><td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`; }).join('') || none) + '</tbody>';
 }
@@ -645,6 +699,7 @@ const KINDS = {
   added: ['Added', 'ok'], removed: ['Removed', 'warn'], blocked: ['Blocked', 'bad'], watched: ['Watched', 'ok'],
   unwatched: ['Unwatched', ''], update: ['Library update', ''], clean: ['Library clean', ''], backup: ['Backup', 'brand'],
   restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''], cleanup: ['Cleanup', 'warn'],
+  ratings: ['Ratings', 'brand'],
 };
 let histGroup = 'all', histTimer = null;
 async function loadHistory() {
@@ -886,6 +941,15 @@ async function loadConfig() {
        ${code ? 'Point the phone camera at the code, or open' : 'Open on the phone'} (home Wi-Fi):<br>` +
       (urls.length ? urls.map(u => `<b>${esc(u)}</b>`).join('<br>or ') : `<b>http://&lt;this PC's IP&gt;:8790/</b>`) + `</span></span>`
     : (ph.has_pin ? 'Off. A PIN is saved.' : 'Off. Choose a PIN to turn it on.');
+  const tm = c.tmdb || {}, rt = c.ratings || {};
+  $('#tmKey').value = '';
+  $('#tmKey').placeholder = tm.has_key ? 'saved (leave empty to keep it)' : 'paste the key from themoviedb.org';
+  $('#tmRemove').hidden = !tm.has_key;
+  $('#rtAuto').checked = rt.auto !== false;
+  $('#tmState').innerHTML = (tm.has_key ? '<span class="status ok">TMDB key saved</span>' : 'No TMDB key: TV show ratings are not refreshed.') +
+    (rt.last_at ? ` · Last refresh ${esc(rt.last_at.slice(0, 16))}: ${esc(rt.last_result)}` : '');
+  $('#rtLast').hidden = !rt.last_at;
+  $('#rtLast').textContent = rt.last_at ? `Ratings last refreshed ${rt.last_at.slice(0, 16)}: ${rt.last_result}` : '';
   const shares = [].concat(c.shares || []).filter(Boolean);
   $('#shareInfo').textContent = shares.length ? shares.join(' · ') : 'Not known yet: run the setup again.';
 }
@@ -908,6 +972,73 @@ $('#clRemove').onclick = e => {
   act(e.currentTarget, '/api/cleanup/remove', {keys, days: +$('#clDays').value, unmonitor: $('#clUnmonitor').checked}, () => loadCleanup().catch(() => {}));
 };
 $('#arrRefresh').onclick = () => loadArr().catch(e => toast('Error: ' + e.message));
+$('#tmSave').onclick = e => {
+  const key = $('#tmKey').value.trim();
+  if (key) act(e.currentTarget, '/api/tmdb/save', {key}, () => loadConfig());
+  else act(e.currentTarget, '/api/tmdb/save', {auto: $('#rtAuto').checked}, () => loadConfig());
+};
+$('#rtAuto').onchange = e => act(null, '/api/tmdb/save', {auto: e.target.checked}, () => loadConfig());
+$('#tmRemove').onclick = e => confirm('Remove the TMDB key from this dashboard?') && act(e.currentTarget, '/api/tmdb/save', {disconnect: true}, () => loadConfig());
+$('#rtRefresh').onclick = e => act(e.currentTarget, '/api/ratings/refresh', {}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig().catch(() => {}); });
+
+/* ---------- title details ---------- */
+// A poster, or the first letter when there is none (or it fails to load, e.g. offline).
+function thumb(url, name) {
+  const l = esc(String(name || '?').trim()[0] || '?');
+  return url ? `<img class="thumb" src="${esc(url)}" alt="" loading="lazy" data-l="${l}" onerror="noImg(this)">` : `<span class="thumb" aria-hidden="true">${l}</span>`;
+}
+function noImg(img) { const s = document.createElement('span'); s.className = img.className; s.textContent = img.dataset.l || ''; img.replaceWith(s); }
+const fmtVotes = v => !+v ? '' : +v >= 1e6 ? (v / 1e6).toFixed(1) + 'M votes' : +v >= 1e3 ? Math.round(v / 1e3) + 'k votes' : v + ' votes';
+const ID_LINKS = {imdb: v => `https://www.imdb.com/title/${v}/`, tmdb: (v, k) => `https://www.themoviedb.org/${k === 'movie' ? 'movie' : 'tv'}/${v}`,
+                  tvdb: v => `https://thetvdb.com/dereferrer/series/${v}`};
+async function openTitle(key) {
+  const [kind, id] = key.split(':');
+  if (!/^\d+$/.test(id)) return;
+  const dlg = $('#detailDlg');
+  $('#detailBody').innerHTML = '<div class="d-body"><p class="muted">Loading…</p></div>';
+  if (!dlg.open) dlg.showModal();
+  let t;
+  try { t = await api(`/api/title?kind=${kind}&id=${id}`); if (t.ok === false) throw new Error(t.message); }
+  catch (e) { $('#detailBody').innerHTML = `<div class="d-body"><p>Could not open it: ${esc(e.message)}</p><div><button class="btn" onclick="this.closest('dialog').close()">Close</button></div></div>`; return; }
+  const ratings = [].concat(t.ratings || []), ids = [].concat(t.ids || []), cast = [].concat(t.cast || []), seasons = [].concat(t.seasons || []);
+  const link = r => { const x = ids.find(i => (r.type === 'imdb' && i.type === 'imdb') || (/tmdb|themoviedb/.test(r.type) && i.type === 'tmdb'));
+                      return x && ID_LINKS[x.type] ? ID_LINKS[x.type](x.value, kind) : ''; };
+  const chip = r => { const href = link(r), tag = href ? 'a' : 'span';
+    return `<${tag} class="chip${r.default ? ' main' : ''}"${href ? ` href="${esc(href)}" target="_blank" rel="noopener"` : ''} title="${r.default ? 'Main rating shown in Kodi' : ''}">${esc(r.source)} <b>${r.rating != null ? (+r.rating).toFixed(1) : '–'}</b> <small>${esc(fmtVotes(r.votes))}</small></${tag}>`; };
+  const meta = [t.year, kind === 'movie' && t.runtime ? dur(t.runtime) : '', t.genre, kind === 'tvshow' ? t.studio : ''].filter(Boolean).map(esc);
+  const status = kind === 'movie'
+    ? (+t.playcount ? `<span class="status ok">Watched${t.last ? ' on ' + esc(t.last) : ''}</span>` : +t.resume > 0 ? `<span class="status warn">In progress ${pct(+t.resume, +t.total)}%</span>` : '<span class="status off">Not watched yet</span>')
+    : `<span class="status ${t.watched >= t.episodes && t.episodes ? 'ok' : t.watched ? 'warn' : 'off'}">${t.watched} of ${t.episodes} episodes watched</span>`;
+  $('#detailBody').innerHTML = `
+    <div class="hero" style="${t.fanart ? `background-image:url('${esc(t.fanart)}')` : ''}">
+      <button class="x" aria-label="Close" onclick="this.closest('dialog').close()">&times;</button>
+      ${t.poster ? `<img class="poster" src="${esc(t.poster)}" alt="" data-l="${esc(String(t.title || "?")[0])}" onerror="noImg(this)">` : `<span class="poster">${esc(String(t.title || '?')[0])}</span>`}
+      <div style="min-width:0">
+        <h3 id="dtTitle">${esc(t.title)}</h3>
+        ${t.original ? `<div style="opacity:.8">${esc(t.original)}</div>` : ''}
+        ${t.tagline ? `<p class="tag">${esc(t.tagline)}</p>` : ''}
+        <div class="meta">${meta.map(m => `<span>${m}</span>`).join('<span aria-hidden="true">·</span>')}</div>
+        <div class="chips">${ratings.map(chip).join('')}${t.trailer ? `<a class="chip" href="${esc(t.trailer)}" target="_blank" rel="noopener">&#9654; Trailer</a>` : ''}</div>
+      </div>
+    </div>
+    <div class="d-body">
+      <div>${status}</div>
+      ${t.plot ? `<p class="plot">${esc(t.plot)}</p>` : ''}
+      <dl class="kv">${t.director ? `<dt>Director</dt><dd>${esc(t.director)}</dd>` : ''}
+        <dt>Added</dt><dd>${esc(t.added)}</dd><dt>${kind === 'movie' ? 'File' : 'Folder'}</dt><dd style="word-break:break-all" class="muted">${esc(t.file)}</dd></dl>
+      ${seasons.length ? `<div><p class="section-title">Seasons</p><table><tbody>${seasons.map(s => `<tr><td class="strong">${+s.season ? 'Season ' + esc(s.season) : 'Specials'}</td>
+        <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${pct(+s.watched, +s.episodes)}%"></span></div>
+        <span class="muted nowrap">${esc(s.watched)} / ${esc(s.episodes)}</span></div></td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${cast.length ? `<div><p class="section-title">Cast</p><div class="cast">${cast.map(c => `<div>${c.thumb ? `<img src="${esc(c.thumb)}" alt="" loading="lazy">` : `<span class="ph">${esc(String(c.name)[0])}</span>`}
+        <span style="min-width:0"><span class="strong">${esc(c.name)}</span><em>${esc(c.role)}</em></span></div>`).join('')}</div></div>` : ''}
+    </div>`;
+}
+document.addEventListener('click', e => {
+  const row = e.target.closest('tr[data-open]');
+  if (row && !e.target.closest('a, button, input')) openTitle(row.dataset.open);
+});
+document.addEventListener('keydown', e => { const row = e.target.closest && e.target.closest('tr[data-open]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTitle(row.dataset.open); } });
+$('#detailDlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 /* ---------- controls ---------- */
 for (let h = 0; h < 24; h++) for (const m of ['00', '30']) $('#bkTime').insertAdjacentHTML('beforeend', `<option>${String(h).padStart(2, '0')}:${m}</option>`);

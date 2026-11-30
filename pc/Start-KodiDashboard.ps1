@@ -67,6 +67,7 @@ function Rows([string]$Sql, [string[]]$Cols) {
 }
 
 . (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
+. (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
 
 function Get-VideoDb {
     $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
@@ -150,19 +151,28 @@ function Get-Titles([string]$Kind) {
     $db = Get-VideoDb
     if (-not $db) { return ,@() }
     if ($Kind -eq 'movies') {
-        return Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(playCount, 0), LEFT(IFNULL(dateAdded, ''), 10), " +
-                     "IFNULL(ROUND(resumeTimeInSeconds), 0), IFNULL(ROUND(totalTimeInSeconds), 0) " +
-                     "FROM $db.movie_view ORDER BY c00") @('title', 'year', 'playcount', 'added', 'resume', 'total')
+        $rows = Rows ("SELECT v.c00, IFNULL(LEFT(v.premiered, 4), ''), IFNULL(v.playCount, 0), LEFT(IFNULL(v.dateAdded, ''), 10), " +
+                      "IFNULL(ROUND(v.resumeTimeInSeconds), 0), IFNULL(ROUND(v.totalTimeInSeconds), 0), v.idMovie, IFNULL(a.url, ''), IFNULL(r.rating, '') " +
+                      "FROM $db.movie_view v LEFT JOIN $db.art a ON a.media_id = v.idMovie AND a.media_type = 'movie' AND a.type = 'poster' " +
+                      "LEFT JOIN $db.rating r ON r.rating_id = v.c05 ORDER BY v.c00") @('title', 'year', 'playcount', 'added', 'resume', 'total', 'id', 'poster', 'rating')
+    } else {
+        $rows = Rows ("SELECT v.c00, IFNULL(v.totalCount, 0), IFNULL(v.watchedcount, 0), IFNULL(v.totalSeasons, 0), LEFT(IFNULL(v.dateAdded, ''), 10), " +
+                      "v.idShow, IFNULL(a.url, ''), IFNULL(r.rating, '') FROM $db.tvshow_view v " +
+                      "LEFT JOIN $db.art a ON a.media_id = v.idShow AND a.media_type = 'tvshow' AND a.type = 'poster' " +
+                      "LEFT JOIN $db.rating r ON r.rating_id = v.c04 ORDER BY v.c00") @('title', 'episodes', 'watched', 'seasons', 'added', 'id', 'poster', 'rating')
     }
-    return Rows ("SELECT c00, IFNULL(totalCount, 0), IFNULL(watchedcount, 0), IFNULL(totalSeasons, 0), " +
-                 "LEFT(IFNULL(dateAdded, ''), 10) FROM $db.tvshow_view ORDER BY c00") @('title', 'episodes', 'watched', 'seasons', 'added')
+    foreach ($r in $rows) {
+        $r.poster = Convert-ArtUrl $r.poster 'w92'
+        $v = ConvertTo-Num $r.rating; $r.rating = $(if ($v) { [math]::Round($v, 1) } else { $null })
+    }
+    return ,$rows
 }
 
 $HistoryKinds = @{
     added   = "'added'"
     removed = "'removed', 'blocked'"
     watched = "'watched', 'unwatched'"
-    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup'"
+    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings'"
 }
 
 function Get-History([string]$Group, [string]$Search) {
@@ -194,14 +204,17 @@ function Get-DemoHistory {
 
 function Get-InProgress([string]$Db) {
     if (-not $Db) { return ,@() }
-    return Rows ("SELECT kind, item, resume, total, last FROM (" +
+    $rows = Rows ("SELECT kind, item, resume, total, last, open_id, IFNULL((SELECT url FROM $Db.art a WHERE a.media_id = p.open_id " +
+        "AND a.media_type = IF(p.kind = 'movie', 'movie', 'tvshow') AND a.type = 'poster' LIMIT 1), '') FROM (" +
         "SELECT 'movie' AS kind, CONCAT_WS(' ', c00, CONCAT('(', NULLIF(LEFT(premiered, 4), ''), ')')) AS item, " +
-        "ROUND(resumeTimeInSeconds) AS resume, ROUND(totalTimeInSeconds) AS total, IFNULL(lastPlayed, '') AS last " +
+        "ROUND(resumeTimeInSeconds) AS resume, ROUND(totalTimeInSeconds) AS total, IFNULL(lastPlayed, '') AS last, idMovie AS open_id " +
         "FROM $Db.movie_view WHERE resumeTimeInSeconds > 0 " +
         "UNION ALL SELECT 'episode', CONCAT(strTitle, ' S', LPAD(c12, 2, '0'), 'E', LPAD(c13, 2, '0'), " +
         "IF(IFNULL(c00, '') = '', '', CONCAT(' - ', c00))), ROUND(resumeTimeInSeconds), ROUND(totalTimeInSeconds), " +
-        "IFNULL(lastPlayed, '') FROM $Db.episode_view WHERE resumeTimeInSeconds > 0) p " +
-        "ORDER BY last DESC LIMIT 20") @('kind', 'item', 'resume', 'total', 'last')
+        "IFNULL(lastPlayed, ''), idShow FROM $Db.episode_view WHERE resumeTimeInSeconds > 0) p " +
+        "ORDER BY last DESC LIMIT 20") @('kind', 'item', 'resume', 'total', 'last', 'id', 'poster')
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    return ,$rows
 }
 
 function Invoke-Script([string]$Name, [string[]]$ScriptArgs) {
@@ -226,8 +239,8 @@ function Get-DemoOverview {
     return [ordered]@{
         server  = [ordered]@{ computer = 'HOME-PC'; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $true; version = $AppVersion }
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
-        in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00' },
-                        [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00' })
+        in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00'; id = '8'; poster = '/logo.png' },
+                        [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00'; id = '4'; poster = $null })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
                                        np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
@@ -251,14 +264,18 @@ function Get-DemoTitles([string]$Kind) {
     if ($Kind -eq 'movies') {
         return @('Breeder|2026|0|0', 'Caught Stealing|2025|1|0', 'Crime 101|2026|0|0', 'Mickey 17|2025|1|0', 'Project Hail Mary|2026|0|0',
                  'The Martian|2015|2|0', 'Tuner|2026|0|0', 'You Can See Everything|2026|0|2310') | ForEach-Object {
-            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28'; resume = $p[3]; total = '6120' } }
+            $script:demoId++
+            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-28'; resume = $p[3]; total = '6120'
+                                                    id = $script:demoId; poster = $(if ($script:demoId % 3) { '/logo.png' } else { $null }); rating = [math]::Round(5.8 + ($script:demoId * 0.37) % 2.6, 1) } }
     }
     return @('Black Doves|12|12|2', 'Dark Matter (2024)|9|4|1', 'House of the Dragon|18|18|2', 'Reacher|24|10|3', 'The Bear|38|38|4') | ForEach-Object {
-        $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-28' } }
+        $script:demoId++
+        $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; episodes = $p[1]; watched = $p[2]; seasons = $p[3]; added = '2026-11-28'
+                                                id = $script:demoId; poster = '/logo.png'; rating = 7.9 } }
 }
 
 # ---------------------------------------------------------------- HTTP
-function Send($Ctx, [int]$Code, $Body, [string]$Type = 'application/json; charset=utf-8') {
+function Send($Ctx, [int]$Code, $Body, [string]$Type = 'application/json; charset=utf-8', [string]$Cache = 'no-store') {
     if ($Body -is [byte[]]) { $bytes = $Body }
     else {
         if ($Type -like 'application/json*') { $Body = ConvertTo-Json -InputObject $Body -Depth 6 -Compress }
@@ -266,7 +283,7 @@ function Send($Ctx, [int]$Code, $Body, [string]$Type = 'application/json; charse
     }
     $Ctx.Response.StatusCode = $Code
     $Ctx.Response.ContentType = $Type
-    $Ctx.Response.Headers['Cache-Control'] = 'no-store'
+    $Ctx.Response.Headers['Cache-Control'] = $Cache
     $Ctx.Response.Headers['X-Content-Type-Options'] = 'nosniff'
     $Ctx.Response.ContentLength64 = $bytes.Length
     $Ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
@@ -334,6 +351,8 @@ function Invoke-Action([string]$Path, $Body) {
         }
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
+        '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
+        '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         default { throw "Unknown action $Path" }
     }
 }
@@ -346,7 +365,16 @@ function Get-PublicConfig {
         radarr = [ordered]@{ url = "$($cfg.radarr.url)"; has_key = [bool]$cfg.radarr.key }
         sonarr = [ordered]@{ url = "$($cfg.sonarr.url)"; has_key = [bool]$cfg.sonarr.key }
         phone  = Get-PhoneStatus
+        tmdb   = [ordered]@{ has_key = [bool]$cfg.tmdb.key }
+        ratings = Get-RatingsStatus $cfg
     }
+}
+
+function Get-RatingsStatus($Cfg) {
+    $meta = @{}
+    foreach ($r in (Q "SELECT k, v FROM kodi_shared.meta WHERE k IN ('ratings_at', 'ratings_result')")) { $meta[$r[0]] = $r[1] }
+    return [ordered]@{ auto = ($Cfg.ratings.auto -ne $false); last_at = "$($meta['ratings_at'])"; last_result = "$($meta['ratings_result'])"
+                       ready = [bool](($Cfg.radarr.url -and $Cfg.radarr.key) -or $Cfg.tmdb.key) }
 }
 
 # ---------------------------------------------------------------- phone sessions (read-only server)
@@ -433,17 +461,38 @@ function Get-Data([string]$Path, $Req) {
                       Select-Object key, kind, title, last, days, size, exists, where)
         }
         '/api/health'   { return $(if ($Demo) { Get-DemoHealth } else { Get-Health }) }
+        '/api/title'    {
+            $kind = $q['kind']; $id = 0
+            if ($kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            return $(if ($Demo) { Get-DemoDetail $kind $id } else { Get-TitleDetail $kind $id })
+        }
+        '/api/art'      {
+            if ($Demo) { return $NotFound }
+            $file = Resolve-ArtFile "$($q['p'])"
+            if (-not $file) { return $NotFound }
+            return @{ __file = $file }
+        }
         '/api/config'   {
             if ($ReadOnlyServer) { return $NotFound }
             if ($Demo) {
                 return [ordered]@{ shares = @('G:\MEDIA'); radarr = @{ url = 'http://localhost:7878'; has_key = $true }
                                    sonarr = @{ url = ''; has_key = $false }
-                                   phone = @{ enabled = $true; has_pin = $true; urls = @('http://192.168.1.159:8790/'); running = $true; installed = $true } }
+                                   phone = @{ enabled = $true; has_pin = $true; urls = @('http://192.168.1.159:8790/'); running = $true; installed = $true }
+                                   tmdb = @{ has_key = $false }
+                                   ratings = @{ auto = $true; ready = $true; last_at = '2026-11-29 04:15:00'; last_result = 'Ratings refreshed from Radarr: 14 movie(s) updated.' } }
             }
             return Get-PublicConfig
         }
     }
     return $NotFound
+}
+
+function Send-Data($Ctx, $Data) {
+    if ($Data -is [string] -and $Data -eq $NotFound) { Send $Ctx 404 @{ error = 'Not found' }; return }
+    if ($Data -is [hashtable] -and $Data.ContainsKey('__file')) {
+        Send $Ctx 200 ([IO.File]::ReadAllBytes($Data.__file)) (Get-ArtContentType $Data.__file) 'private, max-age=86400'; return
+    }
+    Send $Ctx 200 $Data
 }
 
 $lastUse = Get-Date
@@ -483,8 +532,7 @@ try {
                 }
                 if ($req.HttpMethod -ne 'GET') { Send $ctx 403 @{ ok = $false; message = 'Read-only view: use the dashboard on the PC.' }; continue }
                 if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
-                $data = Get-Data $path $req
-                if ($data -is [string] -and $data -eq $NotFound) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
+                Send-Data $ctx (Get-Data $path $req)
                 continue
             }
 
@@ -492,8 +540,7 @@ try {
             if ($req.Url.Host -notin @('localhost', '127.0.0.1')) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
             if ($req.HttpMethod -eq 'GET') {
                 if ($path -eq '/') { Send $ctx 200 $page 'text/html; charset=utf-8'; continue }
-                $data = Get-Data $path $req
-                if ($data -is [string] -and $data -eq $NotFound) { Send $ctx 404 @{ error = 'Not found' } } else { Send $ctx 200 $data }
+                Send-Data $ctx (Get-Data $path $req)
             } elseif ($req.HttpMethod -eq 'POST') {
                 if ($req.Headers['X-Token'] -ne $Token) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
                 if ($path -eq '/api/stop') { Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }

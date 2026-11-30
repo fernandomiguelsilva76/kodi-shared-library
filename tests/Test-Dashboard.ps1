@@ -17,6 +17,7 @@ foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Lan
     Invoke-Expression $f.Extent.Text
 }
 . (Join-Path $repo 'pc\DashboardFeatures.ps1')
+. (Join-Path $repo 'pc\LibraryMedia.ps1')
 $HistoryKinds = @{ added = "'added'" }
 $AppVersion = 'test'
 $NotFound = '__ksl_not_found__'
@@ -104,5 +105,60 @@ foreach ($n in 0, 1, 2) {
     if (-not ((Get-Data '/api/nope' $Req) -eq $NotFound)) { Write-Host "FAIL unknown endpoint $label should be 'not found'"; $fail++ }
     Write-Host "checked $label"
 }
+# ---------------------------------------------------------------- library media (artwork, details, ratings)
+$script:Rows = 1
+foreach ($n in 1, 2) {
+    $script:Rows = $n
+    foreach ($k in 'movie', 'tvshow') {
+        $Req.QueryString = @{ kind = $k; id = '5' }
+        $d = Get-Data '/api/title' $Req
+        $j = ConvertTo-Json -InputObject $d -Depth 6 | ConvertFrom-Json
+        foreach ($p in 'ratings', 'ids', 'cast') { Assert-List $j $p "title $k [$n rows]" }
+        if ($k -eq 'tvshow') { Assert-List $j 'seasons' "title tvshow [$n rows]" }
+    }
+}
+foreach ($bad in @(@{ kind = 'movie'; id = 'x' }, @{ kind = 'episode'; id = '1' }, @{ kind = 'movie'; id = '-3' })) {
+    $Req.QueryString = $bad
+    if ((Get-Data '/api/title' $Req) -ne $NotFound) { Write-Host "FAIL /api/title accepted $($bad.kind) $($bad.id)"; $fail++ }
+}
+$Req.QueryString = @{ days = '90'; group = 'all'; q = '' }
+$cases = @{
+    'https://image.tmdb.org/t/p/original/abc.jpg' = 'https://image.tmdb.org/t/p/w92/abc.jpg'
+    'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fx.png/' = 'https://image.tmdb.org/t/p/w92/x.png'
+    'https://assets.fanart.tv/fanart/movies/1/a.jpg' = 'https://assets.fanart.tv/fanart/movies/1/a.jpg'
+}
+foreach ($c in $cases.Keys) { $got = Convert-ArtUrl $c 'w92'; if ($got -ne $cases[$c]) { Write-Host "FAIL Convert-ArtUrl $c -> $got"; $fail++ } }
+$local = 'nfs://pc/x/MEDIA/MOVIES/One (2020)/poster.jpg'; $got = Convert-ArtUrl $local 'w92'
+if ($got -notlike '/api/art?p=*' -or [uri]::UnescapeDataString($got.Substring(11)) -ne $local) { Write-Host "FAIL Convert-ArtUrl local -> $got"; $fail++ }
+if ($null -ne (Convert-ArtUrl '' 'w92')) { Write-Host 'FAIL Convert-ArtUrl empty'; $fail++ }
+'img' | Set-Content "$tmp\MEDIA\MOVIES\One (2020)\poster.jpg"
+'secret' | Set-Content "$tmp\secret.jpg"
+'txt' | Set-Content "$tmp\MEDIA\MOVIES\One (2020)\notes.txt"
+if (-not (Resolve-ArtFile 'nfs://pc/x/MEDIA/MOVIES/One (2020)/poster.jpg')) { Write-Host 'FAIL Resolve-ArtFile poster'; $fail++ }
+foreach ($bad in 'nfs://pc/x/MEDIA/../secret.jpg', 'nfs://pc/x/MEDIA/MOVIES/../../secret.jpg', 'nfs://pc/x/MEDIA/MOVIES/One (2020)/notes.txt', 'nfs://pc/x/OTHER/poster.jpg') {
+    if (Resolve-ArtFile $bad) { Write-Host "FAIL Resolve-ArtFile served $bad"; $fail++ }
+}
+foreach ($t in @(@('plugin://plugin.video.youtube/?action=play_video&videoid=m08TxIsFTRI', 'https://www.youtube.com/watch?v=m08TxIsFTRI'), @('', $null), @('special://x', $null))) {
+    if ((Convert-TrailerUrl $t[0]) -ne $t[1]) { Write-Host "FAIL Convert-TrailerUrl $($t[0])"; $fail++ }
+}
+# Ratings SQL: decimal point whatever the Windows language, update vs add, main rating only when there is none.
+$prev = [Threading.Thread]::CurrentThread.CurrentCulture
+[Threading.Thread]::CurrentThread.CurrentCulture = 'pt-PT'
+try {
+    $ex = @([pscustomobject]@{ id = '11'; type = 'themoviedb'; rating = '6.900000'; votes = '100' })
+    $p = Get-RatingStatements 'myvideos131' 'movie' 5 $ex @{ imdb = @(7.45, 2000); tmdb = @(7.1, 150) } $true
+    $sql = $p.sql -join ' | '
+    if ($p.changed -ne 2 -or $sql -notmatch 'VALUES \(5, ''movie'', ''imdb'', 7\.45, 2000\)' -or $sql -notmatch 'SET rating = 7\.1, votes = 150 WHERE rating_id = 11' -or $sql -match 'c05') {
+        Write-Host "FAIL ratings SQL: $sql"; $fail++ }
+    $p = Get-RatingStatements 'myvideos131' 'movie' 5 $ex @{ tmdb = @(6.9, 100) } $true
+    if ($p.changed -ne 0) { Write-Host "FAIL ratings: unchanged rating was rewritten"; $fail++ }
+    $p = Get-RatingStatements 'myvideos131' 'tvshow' 9 @() @{ tmdb = @(8.0, 50); imdb = @(0, 0) } $false
+    $sql = $p.sql -join ' | '
+    if ($p.changed -ne 1 -or $sql -notmatch "'tvshow', 'tmdb', 8\.0, 50" -or $sql -notmatch 'UPDATE myvideos131\.tvshow SET c04 = LAST_INSERT_ID\(\) WHERE idShow = 9') { Write-Host "FAIL tv ratings SQL: $sql"; $fail++ }
+} finally { [Threading.Thread]::CurrentThread.CurrentCulture = $prev }
+# The refresh refuses a rating table it does not recognise (the fake database answers 'x' to SHOW COLUMNS).
+try { Update-Ratings 'test' | Out-Null; Write-Host 'FAIL Update-Ratings ran on an unknown rating table'; $fail++ }
+catch { if ($_.Exception.Message -notmatch 'Unexpected Kodi rating table') { Write-Host "FAIL Update-Ratings: $($_.Exception.Message)"; $fail++ } }
+Write-Host 'checked library media'
 Remove-Item $tmp -Recurse -Force
 if ($fail) { Write-Host "$fail FAILED"; exit 1 } else { Write-Host 'ALL OK' }

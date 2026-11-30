@@ -84,6 +84,14 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Phone access*: a read-only version of the dashboard for phones on the home network, protected by a PIN
   (Settings > Phone access). It runs in the background on port 8790; the full dashboard opens from the Start menu.
 
+**Posters, details and ratings** (setup 1.5.0): the dashboard's *Library* and *Continue watching* show the posters
+Kodi already scraped (TMDB images are asked in a small size; local `poster.jpg` files are served from the shared
+folder). Click a title for its details: fanart, ratings (with links to IMDb/TMDB), plot, cast, trailer, seasons.
+*Refresh ratings* (and, unless turned off, the PC agent once a week) updates the ratings in the library: movies from
+Radarr (IMDb and TMDB), TV shows from TMDB when a free TMDB key is saved in Settings (themoviedb.org > Settings > API).
+It only updates or adds ratings in Kodi's `rating` table, never deletes, and refuses Kodi versions it was not written
+for. The change shows on every TV at once.
+
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no
