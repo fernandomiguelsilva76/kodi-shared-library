@@ -99,7 +99,7 @@ preview that plays on the page. *Use this* saves it for every TV (Kodi plays it 
 the movie's `.nfo` when there is one, and the PC agent puts it back if a library refresh replaces it.
 
 **Choosing the trailer on the TV** (add-on and setup 1.5.4): in Kodi's *Movies*, open a movie's context menu
-(menu key, or long press OK) > **Choose trailer**; or in the add-on: *Library > Movies >* a movie *> Choose trailer*.
+(menu key, or long press OK) > **Choose trailer** (and **Watch trailer**, 1.5.6, to play the one in use); or in the add-on: *Library > Movies >* a movie *> Choose trailer*.
 The same list as on the PC, a full-screen preview (stop it to come back to the list), and *Use this trailer on every
 TV*. The choice is kept in the shared database (`kodi_shared.trailer_choice`), so the PC agent puts it back after a
 refresh and writes it to the `.nfo`. The TVs use the TMDB key saved in the PC dashboard, which the PC shares with

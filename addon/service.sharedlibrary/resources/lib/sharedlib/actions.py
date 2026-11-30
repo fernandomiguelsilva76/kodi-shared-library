@@ -516,6 +516,7 @@ def _movie_menu(m):
     name = '%s (%s)' % (m['title'], m.get('year') or '?')
     action = _pick(name, [
         ('Details', 'Plot, rating, file, watched state', 'DefaultMovies.png', _textview(m['title'], library.movie_details(m))),
+        ('Watch trailer', 'Play the trailer in use', 'DefaultVideo.png', lambda: watch_trailer(m['movieid'])),
         ('Choose trailer', 'Replace the trailer the scraper found, on every TV', 'DefaultVideo.png',
          lambda: choose_trailer(m['movieid']))])
     if action:
@@ -598,17 +599,43 @@ def choose_trailer(movieid):
     _with_conn(body)
 
 
+def _context_movie_id():
+    """The library id of the movie whose context menu was opened, or -1."""
+    item = getattr(sys, 'listitem', None)
+    dbid = item.getVideoInfoTag().getDbId() if item is not None else -1
+    if not dbid or dbid < 0:
+        dbid = int(xbmc.getInfoLabel('ListItem.DBID') or -1)
+    return dbid
+
+
 def context_trailer():
     """Context menu of a movie in Kodi's own library: Choose trailer."""
     def run():
-        item = getattr(sys, 'listitem', None)
-        dbid = item.getVideoInfoTag().getDbId() if item is not None else -1
-        if not dbid or dbid < 0:
-            dbid = int(xbmc.getInfoLabel('ListItem.DBID') or -1)
+        dbid = _context_movie_id()
         if dbid < 0:
             kodi.ok('Choose trailer works on movies of the library.')
             return
         choose_trailer(dbid)
+    _guarded(run)
+
+
+def watch_trailer(movieid):
+    """Plays the movie's trailer (the one chosen on a TV or the PC, or the scraper's)."""
+    m = (kodi.rpc('VideoLibrary.GetMovieDetails', {'movieid': int(movieid), 'properties': ['title', 'trailer']}) or {}).get('moviedetails') or {}
+    if not m.get('trailer'):
+        kodi.ok('%s has no trailer yet. Use "Choose trailer" to pick one.' % (m.get('title') or 'This movie'))
+        return
+    xbmc.Player().play(m['trailer'])
+
+
+def context_watch_trailer():
+    """Context menu of a movie in Kodi's own library: Watch trailer."""
+    def run():
+        dbid = _context_movie_id()
+        if dbid < 0:
+            kodi.ok('Watch trailer works on movies of the library.')
+            return
+        watch_trailer(dbid)
     _guarded(run)
 
 
