@@ -461,6 +461,39 @@ function Get-DemoTrailers {
     return [ordered]@{ ready = $true; current = 'mHC6FzMhBeI'; options = @(Select-TrailerOptions $v 'mHC6FzMhBeI'); message = '' }
 }
 
+# ---------------------------------------------------------------- history repair
+# Until add-on 1.5.7 the TVs logged an addition at the moment Kodi inserts the still empty row, so movies and
+# shows were never logged and episodes read "Show S0?E0?". The PC agent removes those episode entries and adds
+# what is missing from the last days, dated when Kodi added it (matched on the cleaned-up name, so nothing is
+# added twice).
+function Repair-AddedHistory([int]$Days = 14) {
+    $db = Get-VideoDb
+    if (-not $db -or -not (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'")) { return 0 }
+    Q "DELETE FROM kodi_shared.activity WHERE kind = 'added' AND detail = 'episode' AND item LIKE '% S0?E0?%'" | Out-Null
+    $known = @{}
+    foreach ($r in (Q "SELECT detail, IFNULL(item, '') FROM kodi_shared.activity WHERE kind = 'added' AND ts > NOW() - INTERVAL $($Days + 30) DAY")) {
+        $known["$($r[0])|$(ConvertTo-SqlText $r[1] 500)"] = $true
+    }
+    $recent = Rows ("SELECT 'movie', CONCAT_WS(' ', c00, CONCAT('(', NULLIF(LEFT(premiered, 4), ''), ')')), IFNULL(dateAdded, '') FROM $db.movie_view " +
+                    "WHERE dateAdded > NOW() - INTERVAL $Days DAY AND IFNULL(c00, '') <> '' " +
+                    "UNION ALL SELECT 'episode', CONCAT(strTitle, ' S', LPAD(c12, 2, '0'), 'E', LPAD(c13, 2, '0'), IF(IFNULL(c00, '') = '', '', CONCAT(' - ', c00))), " +
+                    "IFNULL(dateAdded, '') FROM $db.episode_view WHERE dateAdded > NOW() - INTERVAL $Days DAY AND IFNULL(c13, '') <> '' " +
+                    "ORDER BY 3") @('kind', 'item', 'ts')
+    $values = @()
+    foreach ($r in $recent) {
+        $item = ConvertTo-SqlText $r.item 500
+        $k = "$($r.kind)|$item"
+        if (-not $item -or $known[$k] -or "$($r.ts)" -notmatch '^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$') { continue }
+        $known[$k] = $true
+        $values += "('$($r.ts)', 'added', '$item', '$($r.kind)', 'PC (history repair)')"
+    }
+    for ($i = 0; $i -lt $values.Count; $i += 100) {
+        $chunk = $values[$i..([math]::Min($i + 99, $values.Count - 1))]
+        Q ("INSERT INTO kodi_shared.activity (ts, kind, item, detail, client) VALUES " + ($chunk -join ', ')) | Out-Null
+    }
+    return $values.Count
+}
+
 # ---------------------------------------------------------------- demo
 function Get-DemoDetail([string]$Kind, [int]$Id) {
     if ($Kind -eq 'tvshow') {

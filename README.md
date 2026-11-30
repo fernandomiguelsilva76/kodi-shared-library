@@ -70,7 +70,9 @@ done on the PC, because it replaces the library of every TV. Needs the PC setup 
 
 **History**: on the TV (dashboard > *History*) and on the PC dashboard: everything added, removed (or blocked),
 watched or marked unwatched, every library update and clean, backups, restores, safeguard changes and TVs joining,
-with who did it and when. Kept for a year. Additions and watched changes are recorded by MariaDB itself, so changes
+with who did it and when. Kept for a year. (Before add-on 1.5.7 new movies and shows were not recorded, because Kodi adds a title in
+two steps; the PC setup 1.5.7 fills in the last two weeks.) Titles added in the last 7 days and not watched are
+marked *New* in the PC dashboard (also a filter) and *NEW* in the add-on's Library. Additions and watched changes are recorded by MariaDB itself, so changes
 made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.3 or newer.
 
 **PC dashboard extras** (setup 1.4.0):

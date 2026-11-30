@@ -297,7 +297,18 @@ class LogicTests(unittest.TestCase):
         self.assertIn('AFTER UPDATE ON `myvideos131`.`files`', creates['ksl_log_watched'])
         self.assertIn("IF IFNULL(NEW.playCount, 0) <> IFNULL(OLD.playCount, 0) THEN", creates['ksl_log_watched'])
         self.assertTrue(creates['ksl_log_watched'].rstrip().endswith('END IF; END'))
-        self.assertIn("ksl-log-v1", creates['ksl_log_episode_add'])
+        self.assertIn("ksl-log-v2", creates['ksl_log_episode_add'])
+        # Kodi inserts an empty row and then fills it in: the addition is logged when the title arrives.
+        named = creates['ksl_log_movie_named']
+        self.assertIn('AFTER UPDATE ON `myvideos131`.`movie`', named)
+        self.assertIn("IF NOT (IFNULL(OLD.c00, '') <> '') AND (IFNULL(NEW.c00, '') <> '') THEN CALL kodi_shared.log_activity('added'", named)
+        self.assertIn("IF IFNULL(NEW.c00, '') <> '' THEN", creates['ksl_log_movie_add'])
+        self.assertIn('AFTER UPDATE ON `myvideos131`.`tvshow`', creates['ksl_log_tvshow_named'])
+        self.assertIn("IF NOT ((IFNULL(OLD.c00, '') <> '' OR IFNULL(OLD.c13, '') <> ''))", creates['ksl_log_episode_named'])
+        # TVs with the v1 triggers replace them.
+        c = FakeConn({'ksl_log_movie_add': "BEGIN SET @ksl_version = 'ksl-log-v1'; CALL ... END"}, history=True)
+        server.ensure_guard(c, 'myvideos131')
+        self.assertTrue(any(q.startswith('DROP TRIGGER') and 'ksl_log_movie_add' in q for q in c.sql))
         self.assertIn("ksl-guard-v2", creates['ksl_guard_episode'])
         self.assertIn("(SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = OLD.idShow)", creates['ksl_guard_episode'])
 
@@ -434,6 +445,18 @@ class TrailerTests(unittest.TestCase):
         self.assertIn("VALUES ('687163', 'm08TxIsFTRI', 'KODI SALA', NOW())", c.sql[-1])
         self.assertIn('ON DUPLICATE KEY UPDATE', c.sql[-1])
         self.assertEqual(server.tmdb_key(c), '')
+
+
+class NewMarkTests(unittest.TestCase):
+    def test_new_mark(self):
+        import datetime
+        from sharedlib import actions
+        today = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        old = (datetime.datetime.now() - datetime.timedelta(days=9)).strftime('%Y-%m-%d %H:%M:%S')
+        self.assertIn('NEW', actions._new('Whalefall (2026)', today, True))
+        self.assertEqual(actions._new('Whalefall (2026)', today, False), 'Whalefall (2026)')
+        self.assertEqual(actions._new('Old (2020)', old, True), 'Old (2020)')
+        self.assertEqual(actions._new('No date', '', True), 'No date')
 
 
 if __name__ == '__main__':

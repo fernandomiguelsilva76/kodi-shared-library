@@ -446,7 +446,7 @@
         <svg class="i muted"><use href="#i-search"/></svg>
         <input type="search" id="filter" placeholder="Search titles" style="flex:1;min-width:160px" aria-label="Search titles">
         <select id="sortBy" aria-label="Sort by"></select>
-        <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="no">Not watched</option><option value="progress">In progress</option><option value="yes">Watched</option></select>
+        <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="new">New (last 7 days)</option><option value="no">Not watched</option><option value="progress">In progress</option><option value="yes">Watched</option></select>
         <span class="muted nowrap" id="count"></span>
       </div>
       <div class="scroll" style="max-height:560px"><table id="titles"></table></div>
@@ -681,13 +681,14 @@ function renderTitles() {
   const q = $('#filter').value.trim().toLowerCase(), w = $('#watchFilter').value;
   const seen = t => tab === 'movies' ? +t.playcount > 0 : +t.episodes > 0 && +t.watched >= +t.episodes;
   const started = t => tab === 'movies' ? inProgress(t) : +t.watched > 0 && +t.watched < +t.episodes;
-  const keep = t => w === 'all' || (w === 'yes' && seen(t)) || (w === 'no' && !seen(t) && !started(t)) || (w === 'progress' && started(t));
+  const keep = t => w === 'all' || (w === 'yes' && seen(t)) || (w === 'no' && !seen(t) && !started(t)) || (w === 'progress' && started(t)) || (w === 'new' && isNew(t));
   const rows = list.filter(t => (!q || t.title.toLowerCase().includes(q)) && keep(t));
   const [sk, sd] = currentSort(), val = SORT_VALUE[sk] || SORT_VALUE.title, byTitle = SORT_VALUE.title;
   rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * sd || (byTitle(a) < byTitle(b) ? -1 : byTitle(a) > byTitle(b) ? 1 : 0); });
   $('#count').textContent = `${rows.length} of ${list.length}`;
   const none = `<tr><td colspan="5" class="empty">Nothing matches.</td></tr>`;
-  const title = t => `<div class="t-cell">${thumb(t.poster, t.title)}<span class="strong">${esc(t.title)}</span></div>`;
+  const title = t => `<div class="t-cell">${thumb(t.poster, t.title)}<span class="strong">${esc(t.title)}</span>${isNew(t)
+    ? `<span class="badge brand" title="Added ${esc(t.added)}">${tab === 'movies' ? 'New' : 'New episodes'}</span>` : ''}</div>`;
   const rate = t => t.rating ? `<span class="star">${(+t.rating).toFixed(1)}</span>` : '<span class="muted">–</span>';
   const open = t => `class="open" tabindex="0" data-open="${tab === 'movies' ? 'movie' : 'tvshow'}:${esc(t.id)}"`;
   $('#titles').innerHTML = tab === 'movies'
@@ -702,6 +703,15 @@ function renderTitles() {
         return `<tr ${open(t)}><td>${title(t)}</td><td class="hide-sm muted">${esc(t.year)}</td><td class="hide-sm muted">${esc(t.seasons)}</td><td>${rate(t)}</td>
           <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${pc}%"></span></div>
           <span class="muted nowrap">${esc(t.watched)} / ${esc(t.episodes)}</span></div></td><td class="hide-sm muted nowrap">${esc(t.added)}</td></tr>`; }).join('') || none) + '</tbody>';
+}
+
+// "New": added in the last 7 days and not watched yet (TV shows: an episode added lately and some still to watch).
+const NEW_DAYS = 7;
+function isNew(t) {
+  if (!t.added) return false;
+  const days = (Date.now() - new Date(t.added + 'T00:00:00').getTime()) / 864e5;
+  if (!(days >= -1 && days < NEW_DAYS)) return false;
+  return tab === 'movies' ? !(+t.playcount > 0) : +t.watched < +t.episodes;
 }
 
 /* ---------- library sort (remembered in this browser) ---------- */

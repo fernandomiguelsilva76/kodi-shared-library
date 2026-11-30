@@ -264,9 +264,9 @@ function Get-DemoOverview {
 function Get-DemoTitles([string]$Kind) {
     if ($Kind -eq 'movies') {
         return @('Breeder|2026|0|0', 'Caught Stealing|2025|1|0', 'Crime 101|2026|0|0', 'Mickey 17|2025|1|0', 'Project Hail Mary|2026|0|0',
-                 'The Martian|2015|2|0', 'Tuner|2026|0|0', 'You Can See Everything|2026|0|2310') | ForEach-Object {
+                 'The Martian|2015|2|0', 'Tuner|2026|0|0', 'Whalefall|2026|0|0', 'You Can See Everything|2026|0|2310') | ForEach-Object {
             $script:demoId++
-            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = '2026-11-{0:00}' -f ($script:demoId % 28 + 1); resume = $p[3]; total = '6120'
+            $p = $_ -split '\|'; [pscustomobject]@{ title = $p[0]; year = $p[1]; playcount = $p[2]; added = $(if ($p[0] -eq 'Whalefall') { (Get-Date).AddDays(-1).ToString('yyyy-MM-dd') } else { '2026-11-{0:00}' -f ($script:demoId % 28 + 1) }); resume = $p[3]; total = '6120'
                                                     last = $(if ($p[2] -ne '0') { '2026-10-{0:00}' -f ($script:demoId % 28 + 1) } else { '' }); id = $script:demoId; poster = $(if ($script:demoId % 3) { '/logo.png' } else { $null }); rating = [math]::Round(5.8 + ($script:demoId * 0.37) % 2.6, 1) } }
     }
     return @('Black Doves|12|12|2', 'Dark Matter (2024)|9|4|1', 'House of the Dragon|18|18|2', 'Reacher|24|10|3', 'The Bear|38|38|4') | ForEach-Object {

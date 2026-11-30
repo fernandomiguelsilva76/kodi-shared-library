@@ -130,7 +130,7 @@ def compare_sources(mine, canonical):
 
 
 # -- mass delete guard ------------------------------------------------------
-LOG_VERSION = 'ksl-log-v1'
+LOG_VERSION = 'ksl-log-v2'   # bumping it makes every TV re-create the history triggers
 
 # "Show S01E08 - Title" for an episode row available as alias {r}
 _EPISODE_NAME = ("CONCAT(COALESCE((SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = {r}.idShow), 'unknown show'), "
@@ -138,13 +138,31 @@ _EPISODE_NAME = ("CONCAT(COALESCE((SELECT NULLIF(s.c00, '') FROM tvshow s WHERE 
                  "IF(IFNULL({r}.c00, '') = '', '', CONCAT(' - ', {r}.c00)))")
 _MOVIE_NAME = "CONCAT_WS(' ', {r}.c00, CONCAT('(', NULLIF(LEFT({r}.premiered, 4), ''), ')'))"
 
+# Kodi adds a title in two steps: an INSERT of an empty row, then an UPDATE with the title and details. So an
+# addition is logged when the row gets its title (v2); the INSERT triggers only log rows that already have one
+# (v1 logged at the INSERT, where the name is still empty: movies and shows were skipped, episodes read "S0?E0?").
+_NAMED = {'movie': "IFNULL({r}.c00, '') <> ''", 'tvshow': "IFNULL({r}.c00, '') <> ''",
+          'episode': "(IFNULL({r}.c00, '') <> '' OR IFNULL({r}.c13, '') <> '')"}
+
+
+def _added(table, name_sql):
+    return ("IF %s THEN CALL kodi_shared.log_activity('added', %s, '%s'); END IF;"
+            % (_NAMED[table].format(r='NEW'), name_sql, table))
+
+
+def _named_now(table, name_sql):
+    return ("IF NOT (%s) AND (%s) THEN CALL kodi_shared.log_activity('added', %s, '%s'); END IF;"
+            % (_NAMED[table].format(r='OLD'), _NAMED[table].format(r='NEW'), name_sql, table))
+
+
 # History triggers: name -> (timing/event, table, statement(s) ending with ';').
 LOG_TRIGGERS = {
-    'ksl_log_movie_add': ('AFTER INSERT', 'movie',
-                          "CALL kodi_shared.log_activity('added', %s, 'movie');" % _MOVIE_NAME.format(r='NEW')),
-    'ksl_log_tvshow_add': ('AFTER INSERT', 'tvshow', "CALL kodi_shared.log_activity('added', NEW.c00, 'tvshow');"),
-    'ksl_log_episode_add': ('AFTER INSERT', 'episode',
-                            "CALL kodi_shared.log_activity('added', %s, 'episode');" % _EPISODE_NAME.format(r='NEW')),
+    'ksl_log_movie_add': ('AFTER INSERT', 'movie', _added('movie', _MOVIE_NAME.format(r='NEW'))),
+    'ksl_log_movie_named': ('AFTER UPDATE', 'movie', _named_now('movie', _MOVIE_NAME.format(r='NEW'))),
+    'ksl_log_tvshow_add': ('AFTER INSERT', 'tvshow', _added('tvshow', 'NEW.c00')),
+    'ksl_log_tvshow_named': ('AFTER UPDATE', 'tvshow', _named_now('tvshow', 'NEW.c00')),
+    'ksl_log_episode_add': ('AFTER INSERT', 'episode', _added('episode', _EPISODE_NAME.format(r='NEW'))),
+    'ksl_log_episode_named': ('AFTER UPDATE', 'episode', _named_now('episode', _EPISODE_NAME.format(r='NEW'))),
     # Watched / not watched: only when the play count really changes (not on every resume point update).
     'ksl_log_watched': ('AFTER UPDATE', 'files',
                         "IF IFNULL(NEW.playCount, 0) <> IFNULL(OLD.playCount, 0) THEN "

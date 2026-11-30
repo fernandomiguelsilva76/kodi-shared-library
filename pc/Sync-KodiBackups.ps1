@@ -8,6 +8,7 @@
   - Makes the daily backup at the time set from the TVs (or as soon as the PC is on, if it was off then).
   - Keeps only the number of copies set from the TVs.
   - Publishes the list of copies (kodi_shared.backups) and its own heartbeat, so the TVs can show them.
+  - Records in the history the additions the TV add-on before 1.5.7 missed.
   - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
   - Puts back the trailers chosen on a TV or in the PC dashboard if a library refresh replaced them (and writes
     them to the movie's .nfo); shares the TMDB key with the TVs.
@@ -116,6 +117,10 @@ try {
             try { Invoke-Backup 'daily' $keep | Out-Null } catch { }
         }
     }
+
+    # Additions the older TV add-ons did not record in the history.
+    try { $n = Repair-AddedHistory; if ($n) { Log "history: $n missing addition(s) recorded" } }
+    catch { Log "history repair failed: $($_.Exception.Message)" }
 
     # Trailers chosen on a TV or in the PC dashboard: put them back if a library refresh replaced them, keep the
     # .nfo in step, and share the TMDB key with the TVs.

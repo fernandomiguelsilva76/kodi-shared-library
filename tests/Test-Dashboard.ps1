@@ -189,6 +189,32 @@ foreach ($bad in @(@(5, 'short'), @(5, "abc'; DROP x"), @(0, 'm08TxIsFTRI'))) {
 }
 if ((Restore-ChosenTrailers) -ne 0) { Write-Host 'FAIL Restore-ChosenTrailers with no choices'; $fail++ }
 Write-Host 'checked trailers'
+# ---------------------------------------------------------------- history repair (additions missed by add-ons before 1.5.7)
+& {
+    $script:repairSql = @()
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:repairSql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match '^SHOW TABLES') { return ,@(,@('activity')) }
+        if ($Sql -match '^SELECT detail') { return ,@(,@('movie', "Ocean's Eleven (2001)")) }
+        if ($Sql -match "^SELECT 'movie'") {
+            return ,@(@('movie', "Ocean's Eleven (2001)", '2026-11-25 10:00:00'), @('movie', 'Whalefall (2026)', '2026-11-29 21:00:00'),
+                      @('episode', 'Reacher S03E01 - Persona Non Grata', '2026-11-29 22:00:00'), @('movie', 'Whalefall (2026)', '2026-11-29 21:00:00'),
+                      @('movie', 'Bad Date', 'NULL'))
+        }
+        return ,@()
+    }
+    $n = Repair-AddedHistory
+    $ins = @($script:repairSql | Where-Object { $_ -like 'INSERT*' })
+    if ($n -ne 2 -or $ins.Count -ne 1 -or $ins[0] -notmatch "\('2026-11-29 21:00:00', 'added', 'Whalefall \(2026\)', 'movie'" -or
+        $ins[0] -notmatch "'Reacher S03E01 - Persona Non Grata', 'episode'" -or $ins[0] -match 'Ocean') {
+        Write-Host "FAIL Repair-AddedHistory ($n): $($ins -join ' / ')"; $script:fail++
+    }
+    if (-not ($script:repairSql | Where-Object { $_ -like "DELETE FROM kodi_shared.activity WHERE kind = 'added' AND detail = 'episode' AND item LIKE '% S0?E0?%'" })) {
+        Write-Host 'FAIL Repair-AddedHistory did not remove the S0?E0? entries'; $script:fail++
+    }
+}
+Write-Host 'checked history repair'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

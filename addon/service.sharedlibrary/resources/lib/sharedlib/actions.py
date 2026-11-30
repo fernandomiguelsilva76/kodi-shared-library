@@ -432,6 +432,20 @@ def _textview(title, text):
     return lambda: xbmcgui.Dialog().textviewer(title, text)
 
 
+def _is_new(dateadded, days=7):
+    """Added in the last days (Kodi's 'YYYY-MM-DD HH:MM:SS')."""
+    import datetime
+    try:
+        added = datetime.datetime.strptime((dateadded or '')[:10], '%Y-%m-%d')
+    except ValueError:
+        return False
+    return (datetime.datetime.now() - added).days < days
+
+
+def _new(label, dateadded, unwatched):
+    return '%s  %s' % (label, _c(ORANGE, 'NEW')) if unwatched and _is_new(dateadded) else label
+
+
 def _watched(n, item=None):
     if n:
         return _c(GREEN, 'Watched')
@@ -450,7 +464,7 @@ def library_screen():
     weps = sum(s.get('watchedepisodes') or 0 for s in ss)
 
     def movie_rows():
-        return [('%s (%s)' % (m['title'], m.get('year') or '?'),
+        return [(_new('%s (%s)' % (m['title'], m.get('year') or '?'), m.get('dateadded'), not m.get('playcount')),
                  '%s  |  added %s  |  %d min' % (_watched(m.get('playcount'), m), (m.get('dateadded') or '')[:10],
                                                   (m.get('runtime') or 0) // 60),
                  'DefaultMovies.png', lambda m=m: _movie_menu(m),
@@ -461,7 +475,7 @@ def library_screen():
         for s in ss:
             total, seen = s.get('episode') or 0, s.get('watchedepisodes') or 0
             prog = _c(GREEN, 'All watched') if total and seen >= total else '%d of %d episodes watched' % (seen, total)
-            rows.append(('%s (%s)' % (s['title'], s.get('year') or '?'),
+            rows.append((_new('%s (%s)' % (s['title'], s.get('year') or '?'), s.get('dateadded'), seen < total),
                          '%s  |  %s seasons  |  added %s' % (prog, s.get('season') or 0, (s.get('dateadded') or '')[:10]),
                          'DefaultTVShows.png', _textview(s['title'], library.show_details(s)),
                          (s.get('art') or {}).get('poster')))
