@@ -9,6 +9,7 @@
   - Keeps only the number of copies set from the TVs.
   - Publishes the list of copies (kodi_shared.backups) and its own heartbeat, so the TVs can show them.
   - Records in the history the additions the TV add-on before 1.5.7 missed.
+  - Makes the rating Kodi shows the IMDb one (or the one chosen in the PC dashboard).
   - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
   - Puts back the trailers chosen on a TV or in the PC dashboard if a library refresh replaced them (and writes
     them to the movie's .nfo); shares the TMDB key with the TVs.
@@ -126,6 +127,10 @@ try {
     # .nfo in step, and share the TMDB key with the TVs.
     try { Publish-TmdbKey; $n = Restore-ChosenTrailers; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
     catch { Log "trailer check failed: $($_.Exception.Message)" }
+
+    # The rating Kodi shows (IMDb by default, chosen in the PC dashboard), also on titles added since the last run.
+    try { $n = Set-MainRatings; if ($n) { Log "main rating set on $n title(s)" } }
+    catch { Log "main rating failed: $($_.Exception.Message)" }
 
     # Weekly ratings refresh (Radarr / TMDB), unless it was turned off in the PC dashboard.
     try {

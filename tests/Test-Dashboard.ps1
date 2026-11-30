@@ -156,6 +156,13 @@ try {
     $sql = $p.sql -join ' | '
     if ($p.changed -ne 1 -or $sql -notmatch "'tvshow', 'tmdb', 8\.0, 50" -or $sql -notmatch 'UPDATE myvideos131\.tvshow SET c04 = LAST_INSERT_ID\(\) WHERE idShow = 9') { Write-Host "FAIL tv ratings SQL: $sql"; $fail++ }
 } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $prev }
+# Main rating: IMDb first by default, TMDB first on request, nothing for "scraper"; only titles that change.
+$ms = Get-MainRatingSql 'myvideos131' 'imdb'
+if ($ms.Count -ne 2 -or $ms[0] -notmatch "COALESCE\(MIN\(CASE WHEN rating_type = 'imdb'" -or $ms[0] -notmatch 'SET x\.c05 = p\.rid' -or
+    $ms[1] -notmatch 'UPDATE myvideos131\.tvshow x' -or $ms[1] -notmatch 'x\.c04' -or $ms[0] -notmatch "<> CAST\(p\.rid AS CHAR\)") { Write-Host "FAIL main rating SQL: $($ms -join ' | ')"; $fail++ }
+if ((Get-MainRatingSql 'myvideos131' 'tmdb')[0] -notmatch "COALESCE\(MIN\(CASE WHEN rating_type IN \('themoviedb', 'tmdb'\)") { Write-Host 'FAIL main rating TMDB first'; $fail++ }
+if (@(Get-MainRatingSql 'myvideos131' 'scraper').Count) { Write-Host 'FAIL main rating scraper changed something'; $fail++ }
+try { Save-MainRating 'average' | Out-Null; Write-Host 'FAIL Save-MainRating accepted an unknown choice'; $fail++ } catch { }
 # The refresh refuses a rating table it does not recognise (the fake database answers 'x' to SHOW COLUMNS).
 try { Update-Ratings 'test' | Out-Null; Write-Host 'FAIL Update-Ratings ran on an unknown rating table'; $fail++ }
 catch { if ($_.Exception.Message -notmatch 'Unexpected Kodi rating table') { Write-Host "FAIL Update-Ratings: $($_.Exception.Message)"; $fail++ } }

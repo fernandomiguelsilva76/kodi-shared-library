@@ -354,6 +354,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
+        '/api/ratings/main' { return @{ ok = $true; message = (Save-MainRating ([string]$Body.main)) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
@@ -376,7 +377,8 @@ function Get-PublicConfig {
 function Get-RatingsStatus($Cfg) {
     $meta = @{}
     foreach ($r in (Q "SELECT k, v FROM kodi_shared.meta WHERE k IN ('ratings_at', 'ratings_result')")) { $meta[$r[0]] = $r[1] }
-    return [ordered]@{ auto = ($Cfg.ratings.auto -ne $false); last_at = "$($meta['ratings_at'])"; last_result = "$($meta['ratings_result'])"
+    $main = if ($script:MainRatingChoices -contains "$($Cfg.ratings.main)") { "$($Cfg.ratings.main)" } else { 'imdb' }
+    return [ordered]@{ auto = ($Cfg.ratings.auto -ne $false); main = $main; last_at = "$($meta['ratings_at'])"; last_result = "$($meta['ratings_result'])"
                        ready = [bool](($Cfg.radarr.url -and $Cfg.radarr.key) -or $Cfg.tmdb.key) }
 }
 

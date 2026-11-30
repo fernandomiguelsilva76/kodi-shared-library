@@ -470,6 +470,9 @@
         <p class="muted" style="margin-top:0">Movie ratings come from Radarr (IMDb and TMDB). A free TMDB key adds the TV show ratings
           (themoviedb.org &gt; Settings &gt; API: the "API Key" or the "API Read Access Token").</p>
         <div class="form-row"><div class="field"><label for="tmKey">TMDB key</label><input type="password" id="tmKey" autocomplete="off"></div>
+          <div class="field"><label for="rtMain">Rating shown in Kodi</label><select id="rtMain">
+            <option value="imdb">IMDb (TMDB when there is none)</option><option value="tmdb">TMDB (IMDb when there is none)</option>
+            <option value="scraper">As Kodi's scraper chose</option></select></div>
           <label class="switch" style="align-self:center"><input type="checkbox" id="rtAuto"> Refresh ratings every week</label>
           <div style="display:flex;gap:8px"><button class="btn" id="tmSave">Save and test</button><button class="btn ghost danger" id="tmRemove" hidden>Remove</button></div></div>
         <p class="muted" id="tmState" style="margin:6px 0 0;font-size:13px"></p>
@@ -1013,6 +1016,7 @@ async function loadConfig() {
   $('#tmKey').placeholder = tm.has_key ? 'saved (leave empty to keep it)' : 'paste the key from themoviedb.org';
   $('#tmRemove').hidden = !tm.has_key;
   $('#rtAuto').checked = rt.auto !== false;
+  $('#rtMain').value = rt.main || 'imdb';
   $('#tmState').innerHTML = (tm.has_key ? '<span class="status ok">TMDB key saved</span>' : 'No TMDB key: TV show ratings are not refreshed.') +
     (rt.last_at ? ` · Last refresh ${esc(rt.last_at.slice(0, 16))}: ${esc(rt.last_result)}` : '');
   $('#rtLast').hidden = !rt.last_at;
@@ -1044,6 +1048,7 @@ $('#tmSave').onclick = e => {
   if (key) act(e.currentTarget, '/api/tmdb/save', {key}, () => loadConfig());
   else act(e.currentTarget, '/api/tmdb/save', {auto: $('#rtAuto').checked}, () => loadConfig());
 };
+$('#rtMain').onchange = e => act(null, '/api/ratings/main', {main: e.target.value}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig(); });
 $('#rtAuto').onchange = e => act(null, '/api/tmdb/save', {auto: e.target.checked}, () => loadConfig());
 $('#tmRemove').onclick = e => confirm('Remove the TMDB key from this dashboard?') && act(e.currentTarget, '/api/tmdb/save', {disconnect: true}, () => loadConfig());
 $('#rtRefresh').onclick = e => act(e.currentTarget, '/api/ratings/refresh', {}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig().catch(() => {}); });

@@ -94,6 +94,9 @@ column header; click again to reverse), remembered in that browser. Click a titl
 Radarr (IMDb and TMDB), TV shows from TMDB when a free TMDB key is saved in Settings (themoviedb.org > Settings > API).
 It only updates or adds ratings in Kodi's `rating` table, never deletes, and refuses Kodi versions it was not written
 for. The change shows on every TV at once.
+Kodi shows one rating per title: *Rating shown in Kodi* (Settings) makes it the IMDb one by default (TMDB when a
+title has no IMDb rating, as most TV shows), or TMDB first, or leaves the scraper's choice. The PC agent applies it to
+new titles on each run.
 
 **Choosing the trailer** (setup 1.5.3, needs the TMDB key): in a movie's details, *Choose trailer* lists the
 YouTube videos TMDB has for it (trailers first, official first, English then Portuguese, best quality), each with a

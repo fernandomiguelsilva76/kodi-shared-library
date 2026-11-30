@@ -219,6 +219,46 @@ function Get-RatingStatements([string]$Db, [string]$MediaType, [int]$Id, $Existi
     return [pscustomobject]@{ sql = $sql; changed = $changed }
 }
 
+# ---------------------------------------------------------------- main rating
+# Kodi shows one rating per title (movie.c05 / tvshow.c04 point at a row of the rating table). By default the
+# PC makes it the IMDb one, or TMDB when there is no IMDb rating (TV shows mostly have only TMDB); "tmdb" is the
+# other way round; "scraper" leaves whatever Kodi's scraper chose.
+$script:MainRatingChoices = @('imdb', 'tmdb', 'scraper')
+function Get-MainRatingPref { $p = "$((Get-DashConfig).ratings.main)"; if ($script:MainRatingChoices -contains $p) { $p } else { 'imdb' } }
+
+function Get-MainRatingSql([string]$Db, [string]$Pref) {
+    if ($Pref -eq 'scraper') { return @() }
+    $imdb = "MIN(CASE WHEN rating_type = 'imdb' THEN rating_id END)"
+    $tmdb = "MIN(CASE WHEN rating_type IN ('themoviedb', 'tmdb') THEN rating_id END)"
+    $pick = if ($Pref -eq 'tmdb') { "COALESCE($tmdb, $imdb)" } else { "COALESCE($imdb, $tmdb)" }
+    $sql = @()
+    foreach ($t in @(@('movie', 'c05', 'idMovie'), @('tvshow', 'c04', 'idShow'))) {
+        $sql += "UPDATE $Db.$($t[0]) x JOIN (SELECT media_id, $pick AS rid FROM $Db.rating WHERE media_type = '$($t[0])' GROUP BY media_id) p " +
+                "ON p.media_id = x.$($t[2]) SET x.$($t[1]) = p.rid WHERE p.rid IS NOT NULL AND IFNULL(x.$($t[1]), '') <> CAST(p.rid AS CHAR)"
+    }
+    return $sql
+}
+
+# Returns how many titles changed their main rating.
+function Set-MainRatings([string]$Pref = (Get-MainRatingPref)) {
+    $db = Get-VideoDb
+    if (-not $db -or $script:RatingSchemas -notcontains $db.ToLower()) { return 0 }
+    $n = 0
+    foreach ($st in (Get-MainRatingSql $db $Pref)) { $r = @(Q "$st; SELECT ROW_COUNT();"); if ($r) { $n += [int]$r[-1][0] } }
+    return $n
+}
+
+function Save-MainRating([string]$Pref) {
+    if ($script:MainRatingChoices -notcontains $Pref) { throw "Unknown choice '$Pref'" }
+    $cfg = Get-DashConfig
+    $r = if ($cfg.ratings) { $cfg.ratings } else { [pscustomobject]@{} }
+    Set-Prop $r 'main' $Pref; Set-Prop $cfg 'ratings' $r; Save-DashConfig $cfg
+    if ($Pref -eq 'scraper') { return 'Kodi keeps the rating its scraper chose for new titles (the ones already changed stay as they are).' }
+    $n = Set-MainRatings $Pref
+    $name = if ($Pref -eq 'tmdb') { 'TMDB' } else { 'IMDb' }
+    return "Kodi now shows the $name rating ($n title(s) changed). Refresh ratings adds it where it is missing."
+}
+
 function Get-ArrRatings {
     # Radarr knows IMDb and TMDB ratings for every movie it manages.
     $byTmdb = @{}; $byImdb = @{}
@@ -292,6 +332,7 @@ function Update-Ratings([string]$By = 'PC dashboard') {
         if ($batch.Count -ge 150 -and $st -notlike 'INSERT*') { Q (($batch -join '; ') + ';') | Out-Null; $batch = @() }
     }
     if ($batch) { Q (($batch -join '; ') + ';') | Out-Null }
+    Set-MainRatings | Out-Null
 
     $src = @(); if ($useRadarr) { $src += 'Radarr' }; if ($useTmdb) { $src += 'TMDB' }
     $msg = "Ratings refreshed from $($src -join ' and '): $movies movie(s)" + $(if ($useTmdb) { " and $shows TV show(s)" } else { '' }) + ' updated' +
