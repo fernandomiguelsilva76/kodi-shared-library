@@ -26,7 +26,8 @@ function Resolve-ArtFile([string]$KodiPath) {
     if (-not $local) { return $null }
     try { $full = [IO.Path]::GetFullPath($local) } catch { return $null }
     if ($script:ArtExt -notcontains [IO.Path]::GetExtension($full).ToLower()) { return $null }
-    $inside = $shares | Where-Object { $full.StartsWith($_.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) }
+    # Both sides through GetFullPath: it also expands short 8.3 names (C:\Users\RUNNER~1), so they compare alike.
+    $inside = $shares | Where-Object { try { $full.StartsWith([IO.Path]::GetFullPath($_).TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) } catch { $false } }
     if (-not $inside -or -not (Test-Path -LiteralPath $full -PathType Leaf)) { return $null }
     return $full
 }
