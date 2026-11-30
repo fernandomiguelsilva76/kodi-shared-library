@@ -160,6 +160,35 @@ try {
 try { Update-Ratings 'test' | Out-Null; Write-Host 'FAIL Update-Ratings ran on an unknown rating table'; $fail++ }
 catch { if ($_.Exception.Message -notmatch 'Unexpected Kodi rating table') { Write-Host "FAIL Update-Ratings: $($_.Exception.Message)"; $fail++ } }
 Write-Host 'checked library media'
+# ---------------------------------------------------------------- trailers
+foreach ($t in @(@('plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI', 'm08TxIsFTRI'), @('plugin://plugin.video.youtube/?action=play_video&videoid=KzZf7EJ3W9s', 'KzZf7EJ3W9s'),
+                 @('https://www.youtube.com/watch?v=mHC6FzMhBeI', 'mHC6FzMhBeI'), @('https://youtu.be/x1yfGmXWvS8', 'x1yfGmXWvS8'), @('', $null), @('/movies/trailer.mkv', $null))) {
+    if ((Get-YouTubeKey $t[0]) -ne $t[1]) { Write-Host "FAIL Get-YouTubeKey $($t[0])"; $fail++ }
+}
+if ((Format-TrailerPath 'm08TxIsFTRI' 'plugin://plugin.video.youtube/?action=play_video&videoid=abcdefghijk') -ne 'plugin://plugin.video.youtube/?action=play_video&videoid=m08TxIsFTRI') { Write-Host 'FAIL Format-TrailerPath old style'; $fail++ }
+if ((Format-TrailerPath 'm08TxIsFTRI' '') -ne 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI') { Write-Host 'FAIL Format-TrailerPath default'; $fail++ }
+$vids = @(@('aaaaaaaaaaa', 'Teaser', 'en', $true, 1080, '2025-01-01'), @('bbbbbbbbbbb', 'Trailer', 'pt', $true, 1080, '2025-01-01'), @('ccccccccccc', 'Trailer', 'en', $false, 2160, '2025-01-01'),
+          @('ddddddddddd', 'Trailer', 'en', $true, 1080, '2025-01-01'), @('eeeeeeeeeee', 'Trailer', 'en', $true, 2160, '2024-01-01'), @('bad', 'Trailer', 'en', $true, 1080, '2025-01-01'),
+          @('fffffffffff', 'Behind the Scenes', 'en', $true, 1080, '2025-01-01')) |
+        ForEach-Object { [pscustomobject]@{ site = 'YouTube'; key = $_[0]; type = $_[1]; iso_639_1 = $_[2]; official = $_[3]; size = $_[4]; published_at = $_[5]; name = $_[0] } }
+$vids += [pscustomobject]@{ site = 'Vimeo'; key = 'ggggggggggg'; type = 'Trailer'; iso_639_1 = 'en'; official = $true; size = 1080; published_at = '2025-01-01'; name = 'v' }
+$order = (@(Select-TrailerOptions $vids 'aaaaaaaaaaa') | ForEach-Object key) -join ','
+if ($order -ne 'aaaaaaaaaaa,eeeeeeeeeee,ddddddddddd,bbbbbbbbbbb,ccccccccccc') { Write-Host "FAIL trailer order: $order"; $fail++ }
+$one = ConvertTo-Json -InputObject @(Select-TrailerOptions @($vids[3]) '') -Compress
+if ($one -notmatch '^\[') { Write-Host 'FAIL one trailer is not a list'; $fail++ }
+# .nfo: the <trailer> of a Kodi movie .nfo is set; other files are left alone.
+$nfoDir = "$tmp\MEDIA\MOVIES\One (2020)"
+[IO.File]::WriteAllText("$nfoDir\One (2020).nfo", "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<movie>`n  <title>One</title>`n  <trailer>plugin://old</trailer>`n</movie>")
+[IO.File]::WriteAllText("$nfoDir\movie.nfo", 'https://www.themoviedb.org/movie/1')
+$n = Set-NfoTrailer "$nfoDir\One (2020).mkv" 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI'
+$x = [xml](Get-Content -LiteralPath "$nfoDir\One (2020).nfo" -Raw)
+if ($n -ne 1 -or $x.movie.trailer -ne 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI' -or $x.movie.title -ne 'One') { Write-Host "FAIL Set-NfoTrailer ($n): $($x.movie.trailer)"; $fail++ }
+if ((Get-Content -LiteralPath "$nfoDir\movie.nfo" -Raw).Trim() -ne 'https://www.themoviedb.org/movie/1') { Write-Host 'FAIL Set-NfoTrailer changed a URL-only .nfo'; $fail++ }
+foreach ($bad in @(@(5, 'short'), @(5, "abc'; DROP x"), @(0, 'm08TxIsFTRI'))) {
+    try { Set-MovieTrailer $bad[0] $bad[1] | Out-Null; Write-Host "FAIL Set-MovieTrailer accepted $($bad[0]) $($bad[1])"; $fail++ } catch { }
+}
+if ((Restore-ChosenTrailers) -ne 0) { Write-Host 'FAIL Restore-ChosenTrailers with no choices'; $fail++ }
+Write-Host 'checked trailers'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

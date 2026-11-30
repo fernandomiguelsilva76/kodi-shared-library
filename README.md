@@ -92,6 +92,11 @@ Radarr (IMDb and TMDB), TV shows from TMDB when a free TMDB key is saved in Sett
 It only updates or adds ratings in Kodi's `rating` table, never deletes, and refuses Kodi versions it was not written
 for. The change shows on every TV at once.
 
+**Choosing the trailer** (setup 1.5.3, needs the TMDB key): in a movie's details, *Choose trailer* lists the
+YouTube videos TMDB has for it (trailers first, official first, English then Portuguese, best quality), each with a
+preview that plays on the page. *Use this* saves it for every TV (Kodi plays it with its YouTube add-on), writes it to
+the movie's `.nfo` when there is one, and the PC agent puts it back if a library refresh replaces it.
+
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no

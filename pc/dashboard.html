@@ -218,7 +218,15 @@
   .cast img, .cast span.ph { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex: none; background: var(--surface-2);
                              display: grid; place-items: center; color: var(--muted); font-weight: 700; border: 1px solid var(--line); }
   .cast em { display: block; color: var(--muted); font-style: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .trlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+  .tr { display: flex; gap: 12px; padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); align-items: flex-start; }
+  .tr.cur { border-color: var(--brand); }
+  .trthumb { position: relative; width: 128px; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: 6px; overflow: hidden; cursor: pointer; flex: none; background: #000; }
+  .trthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .trthumb span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 22px; background: rgba(0, 0, 0, .25); }
+  .trthumb:hover span { background: rgba(0, 0, 0, .05); }
   @media (max-width: 640px) {
+    .trthumb { width: 100px; } .trlist { grid-template-columns: minmax(0, 1fr); }
     .hero { flex-direction: column; align-items: flex-start; padding: 20px; gap: 14px; }
     .hero .poster { width: 110px; font-size: 30px; } .hero h3 { font-size: 21px; } .d-body { padding: 16px 20px 20px; }
   }
@@ -699,7 +707,7 @@ const KINDS = {
   added: ['Added', 'ok'], removed: ['Removed', 'warn'], blocked: ['Blocked', 'bad'], watched: ['Watched', 'ok'],
   unwatched: ['Unwatched', ''], update: ['Library update', ''], clean: ['Library clean', ''], backup: ['Backup', 'brand'],
   restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''], cleanup: ['Cleanup', 'warn'],
-  ratings: ['Ratings', 'brand'],
+  ratings: ['Ratings', 'brand'], trailer: ['Trailer', 'brand'],
 };
 let histGroup = 'all', histTimer = null;
 async function loadHistory() {
@@ -1024,6 +1032,9 @@ async function openTitle(key) {
     <div class="d-body">
       <div>${status}</div>
       ${t.plot ? `<p class="plot">${esc(t.plot)}</p>` : ''}
+      ${kind === 'movie' ? `<div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <p class="section-title" style="margin:0">Trailer</p><span class="muted">${t.trailer ? 'The TVs play the one linked above.' : 'None set.'}</span>
+        <button class="btn sm" id="trChoose" data-id="${esc(t.id)}">Choose trailer</button></div><div id="trPick"></div></div>` : ''}
       <dl class="kv">${t.director ? `<dt>Director</dt><dd>${esc(t.director)}</dd>` : ''}
         <dt>Added</dt><dd>${esc(t.added)}</dd><dt>${kind === 'movie' ? 'File' : 'Folder'}</dt><dd style="word-break:break-all" class="muted">${esc(t.file)}</dd></dl>
       ${seasons.length ? `<div><p class="section-title">Seasons</p><table><tbody>${seasons.map(s => `<tr><td class="strong">${+s.season ? 'Season ' + esc(s.season) : 'Specials'}</td>
@@ -1033,6 +1044,42 @@ async function openTitle(key) {
         <span style="min-width:0"><span class="strong">${esc(c.name)}</span><em>${esc(c.role)}</em></span></div>`).join('')}</div></div>` : ''}
     </div>`;
 }
+/* ---------- trailer picker (in the movie details) ---------- */
+const LANGS = {en: 'English', pt: 'Portuguese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian'};
+async function loadTrailers(id) {
+  const box = $('#trPick');
+  box.innerHTML = '<p class="muted">Looking for trailers…</p>';
+  let r;
+  try { r = await api(`/api/trailers?id=${id}`); if (r.ok === false) throw new Error(r.message); }
+  catch (e) { box.innerHTML = `<p class="muted">Could not get the trailers: ${esc(e.message)}</p>`; return; }
+  const opts = [].concat(r.options || []);
+  if (!r.ready || !opts.length) { box.innerHTML = `<p class="muted">${esc(r.message || 'TMDB has no YouTube trailers for this movie.')}</p>`; return; }
+  box.innerHTML = `<div id="trPreview" style="margin:12px 0"></div><div class="trlist">` + opts.map(o => `
+    <div class="tr${o.current ? ' cur' : ''}">
+      <button class="trthumb" data-preview="${esc(o.key)}" aria-label="Preview ${esc(o.name)}"><img src="https://i.ytimg.com/vi/${esc(o.key)}/mqdefault.jpg" alt="" loading="lazy"><span>&#9654;</span></button>
+      <div style="min-width:0;flex:1"><div class="strong" style="overflow:hidden;text-overflow:ellipsis">${esc(o.name)}</div>
+        <div class="muted" style="font-size:12px">${[o.type, LANGS[o.lang] || o.lang, o.size ? o.size + 'p' : '', o.published].filter(Boolean).map(esc).join(' · ')}</div>
+        <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${o.official ? '<span class="badge ok">Official</span>' : '<span class="badge">Not official</span>'}
+          ${o.current ? '<span class="badge brand">In use</span>' : `<button class="btn sm primary" data-use="${esc(o.key)}">Use this</button>`}</div></div>
+    </div>`).join('') + '</div>';
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('#trChoose, [data-preview], [data-use]');
+  if (!b || !b.closest('#detailDlg')) return;
+  if (b.id === 'trChoose') { b.hidden = true; loadTrailers(b.dataset.id); return; }
+  if (b.dataset.preview) {
+    $('#trPreview').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(b.dataset.preview)}?autoplay=1&rel=0" title="Trailer preview"
+      allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000"></iframe>`;
+    $('#trPreview').scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    return;
+  }
+  if (b.dataset.use) {
+    const id = $('#trChoose').dataset.id;
+    act(b, '/api/trailer/set', {id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle('movie:' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(id); }); });
+  }
+});
+// Closing the details stops a playing preview.
+$('#detailDlg').addEventListener('close', () => { $('#detailBody').innerHTML = ''; });
 document.addEventListener('click', e => {
   const row = e.target.closest('tr[data-open]');
   if (row && !e.target.closest('a, button, input')) openTitle(row.dataset.open);

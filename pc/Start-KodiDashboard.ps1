@@ -172,7 +172,7 @@ $HistoryKinds = @{
     added   = "'added'"
     removed = "'removed', 'blocked'"
     watched = "'watched', 'unwatched'"
-    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings'"
+    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer'"
 }
 
 function Get-History([string]$Group, [string]$Search) {
@@ -353,6 +353,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
+        '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
     }
 }
@@ -465,6 +466,11 @@ function Get-Data([string]$Path, $Req) {
             $kind = $q['kind']; $id = 0
             if ($kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
             return $(if ($Demo) { Get-DemoDetail $kind $id } else { Get-TitleDetail $kind $id })
+        }
+        '/api/trailers' {
+            $id = 0
+            if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            return $(if ($Demo) { Get-DemoTrailers } else { Get-TrailerOptions $id })
         }
         '/api/art'      {
             if ($Demo) { return $NotFound }

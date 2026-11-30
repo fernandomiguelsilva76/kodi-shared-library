@@ -9,6 +9,7 @@
   - Keeps only the number of copies set from the TVs.
   - Publishes the list of copies (kodi_shared.backups) and its own heartbeat, so the TVs can show them.
   - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
+  - Puts back the trailers chosen in the PC dashboard if a library refresh replaced them.
   Everything a TV sends is validated here; restoring is only possible on the PC.
 #>
 [CmdletBinding()]
@@ -114,6 +115,10 @@ try {
             try { Invoke-Backup 'daily' $keep | Out-Null } catch { }
         }
     }
+
+    # Trailers chosen in the PC dashboard: put them back if a library refresh replaced them.
+    try { $n = Restore-ChosenTrailers; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
+    catch { Log "trailer check failed: $($_.Exception.Message)" }
 
     # Weekly ratings refresh (Radarr / TMDB), unless it was turned off in the PC dashboard.
     try {

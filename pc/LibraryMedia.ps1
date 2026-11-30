@@ -1,4 +1,4 @@
-# Library media for the dashboard: artwork, title details, and the ratings refresh (Radarr / TMDB).
+# Library media for the dashboard: artwork, title details, the ratings refresh (Radarr / TMDB) and the trailer choice.
 # Dot-sourced by Start-KodiDashboard.ps1 and Sync-KodiBackups.ps1 (needs Q, Rows, Get-VideoDb, $bin, $cnf
 # and DashboardFeatures.ps1). Kodi already scraped everything: this only reads its tables, and the ratings
 # refresh only updates or adds rows in its `rating` table. It never deletes anything.
@@ -287,6 +287,127 @@ function Update-Ratings([string]$By = 'PC dashboard') {
     Q ("INSERT INTO kodi_shared.meta (k, v) VALUES ('ratings_result', '$(ConvertTo-SqlText $msg 250)') ON DUPLICATE KEY UPDATE v = VALUES(v)") | Out-Null
     Add-Activity $bin $cnf 'ratings' $msg $By
     return $msg
+}
+
+# ---------------------------------------------------------------- trailers
+# The movie's TMDB id: from the library, or found through its IMDb id.
+function Get-MovieTmdbId([string]$Db, [int]$Id) {
+    $u = @{}
+    foreach ($r in (Rows "SELECT type, value FROM $Db.uniqueid WHERE media_type = 'movie' AND media_id = $Id" @('type', 'value'))) { $u[$r.type] = $r.value }
+    if ("$($u.tmdb)" -match '^\d+$') { return $u.tmdb }
+    if ("$($u.imdb)" -match '^tt\d+$') {
+        $found = @((Invoke-Tmdb "/find/$($u.imdb)?external_source=imdb_id").movie_results)
+        if ($found -and "$($found[0].id)" -match '^\d+$') { return "$($found[0].id)" }
+    }
+    return $null
+}
+
+# TMDB videos -> the YouTube ones worth offering: the current trailer first, then trailers before teasers,
+# official ones first, English then Portuguese, best quality, newest.
+$script:VideoTypes = @('Trailer', 'Teaser', 'Clip', 'Featurette')
+function Select-TrailerOptions($Videos, [string]$CurrentKey) {
+    $lang = @{ en = 0; pt = 1 }
+    return @(@($Videos) | Where-Object { $_ -and $_.site -eq 'YouTube' -and "$($_.key)" -match $script:YtKey -and $script:VideoTypes -contains $_.type } |
+        Sort-Object @{ Expression = { $_.key -ne $CurrentKey } }, @{ Expression = { [array]::IndexOf($script:VideoTypes, $_.type) } },
+                    @{ Expression = { -not $_.official } }, @{ Expression = { $l = "$($_.iso_639_1)"; if ($lang.ContainsKey($l)) { $lang[$l] } else { 2 } } },
+                    @{ Expression = { [int]$_.size }; Descending = $true }, @{ Expression = { "$($_.published_at)" }; Descending = $true } |
+        Select-Object -First 30 | ForEach-Object {
+            $pub = "$($_.published_at)"
+            [pscustomobject]@{ key = $_.key; name = "$($_.name)"; type = $_.type; lang = "$($_.iso_639_1)"; official = [bool]$_.official
+                               size = [int]$_.size; published = $pub.Substring(0, [math]::Min(10, $pub.Length)); current = ($_.key -eq $CurrentKey) } })
+}
+
+function Get-TrailerOptions([int]$Id) {
+    $db = Get-VideoDb
+    if (-not $db) { throw 'No library database yet' }
+    $m = @(Rows "SELECT IFNULL(c19, '') FROM $db.movie WHERE idMovie = $Id" @('trailer'))
+    if (-not $m) { throw 'This movie is no longer in the library' }
+    $current = Get-YouTubeKey $m[0].trailer
+    if (-not (Get-DashConfig).tmdb.key) {
+        return [ordered]@{ ready = $false; current = $current; options = @()
+                           message = 'Add your TMDB key in Settings (TMDB and ratings) to see the trailers available for this movie.' }
+    }
+    $tmdb = Get-MovieTmdbId $db $Id
+    if (-not $tmdb) { return [ordered]@{ ready = $false; current = $current; options = @(); message = 'This movie has no TMDB or IMDb id in the library.' } }
+    $v = Invoke-Tmdb "/movie/$tmdb/videos?include_video_language=en,pt,null"
+    return [ordered]@{ ready = $true; current = $current; options = @(Select-TrailerOptions $v.results $current); message = '' }
+}
+
+# Writes the trailer into the movie's .nfo (same name as the video, or movie.nfo), so a Kodi "refresh"
+# from the .nfo keeps it. Only well-formed <movie> files are touched.
+function Set-NfoTrailer([string]$VideoFile, [string]$TrailerPath) {
+    if (-not $VideoFile -or -not (Test-Path -LiteralPath $VideoFile -PathType Leaf)) { return 0 }
+    $dir = Split-Path $VideoFile -Parent
+    $done = 0
+    foreach ($nfo in @((Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($VideoFile) + '.nfo')), (Join-Path $dir 'movie.nfo')) | Select-Object -Unique) {
+        if (-not (Test-Path -LiteralPath $nfo -PathType Leaf)) { continue }
+        try {
+            $doc = New-Object Xml.XmlDocument
+            $doc.PreserveWhitespace = $true
+            $doc.Load($nfo)
+            if ($doc.DocumentElement.Name -ne 'movie') { continue }
+            $node = $doc.DocumentElement.SelectSingleNode('trailer')
+            if (-not $node) { $node = $doc.DocumentElement.AppendChild($doc.CreateElement('trailer')) }
+            if ($node.InnerText -eq $TrailerPath) { $done++; continue }
+            $node.InnerText = $TrailerPath
+            $doc.Save($nfo)
+            $done++
+        } catch { }
+    }
+    return $done
+}
+
+function Set-MovieTrailer([int]$Id, [string]$Key) {
+    if ($Id -le 0) { throw 'Unknown movie' }
+    if ($Key -notmatch $script:YtKey) { throw 'Invalid YouTube video' }
+    $db = Get-VideoDb
+    if (-not $db) { throw 'No library database yet' }
+    if ($script:RatingSchemas -notcontains $db.ToLower()) { throw "Choosing trailers is not ready for this Kodi version ($db): nothing was changed." }
+    $m = @(Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(c19, ''), IFNULL(strPath, ''), IFNULL(strFileName, '') " +
+                 "FROM $db.movie_view WHERE idMovie = $Id") @('title', 'year', 'trailer', 'path', 'file'))
+    if (-not $m) { throw 'This movie is no longer in the library' }
+    $m = $m[0]
+    $path = Format-TrailerPath $Key $m.trailer
+    Q "UPDATE $db.movie SET c19 = '$path' WHERE idMovie = $Id" | Out-Null
+    # Remember the choice by TMDB id (it survives the movie being removed and added again), so the PC agent can
+    # put it back if a Kodi refresh replaces it.
+    $tmdb = $null
+    try { $tmdb = Get-MovieTmdbId $db $Id } catch { }
+    if ($tmdb) {
+        $cfg = Get-DashConfig
+        $t = if ($cfg.trailers) { $cfg.trailers } else { [pscustomobject]@{} }
+        Set-Prop $t "$tmdb" $Key; Set-Prop $cfg 'trailers' $t; Save-DashConfig $cfg
+    }
+    $nfo = Set-NfoTrailer (ConvertTo-LocalPath ($m.path + $m.file) @(Get-Shares)) $path
+    $name = "$($m.title)$(if ($m.year) { " ($($m.year))" })"
+    Add-Activity $bin $cnf 'trailer' "Trailer chosen: $name" 'PC dashboard'
+    return "Trailer saved for $name. Every TV uses it now" + $(if ($nfo) { ' (also written to its .nfo).' } else { '.' })
+}
+
+# PC agent: puts the chosen trailers back if a library refresh replaced them.
+function Restore-ChosenTrailers {
+    $chosen = (Get-DashConfig).trailers
+    if (-not $chosen) { return 0 }
+    $db = Get-VideoDb
+    if (-not $db -or $script:RatingSchemas -notcontains $db.ToLower()) { return 0 }
+    $fixed = 0
+    foreach ($p in $chosen.PSObject.Properties) {
+        $tmdb = $p.Name; $key = "$($p.Value)"
+        if ($tmdb -notmatch '^\d+$' -or $key -notmatch $script:YtKey) { continue }
+        $r = Q ("UPDATE $db.movie m JOIN $db.uniqueid u ON u.media_id = m.idMovie AND u.media_type = 'movie' AND u.type = 'tmdb' " +
+                "SET m.c19 = IF(IFNULL(m.c19, '') LIKE '%action=play_video%', 'plugin://plugin.video.youtube/?action=play_video&videoid=$key', " +
+                "'plugin://plugin.video.youtube/play/?video_id=$key') WHERE u.value = '$tmdb' AND LOCATE('$key', IFNULL(m.c19, '')) = 0; SELECT ROW_COUNT();")
+        if ($r) { $fixed += [int]$r[-1][0] }
+    }
+    if ($fixed) { Add-Activity $bin $cnf 'trailer' "Chosen trailer put back on $fixed movie(s) after a library refresh" 'PC agent' }
+    return $fixed
+}
+
+function Get-DemoTrailers {
+    $v = @(@('m08TxIsFTRI', 'Official Trailer', 'Trailer', 'en', $true, 2160, '2025-06-24'), @('KzZf7EJ3W9s', 'Trailer oficial (legendado)', 'Trailer', 'pt', $true, 1080, '2025-06-25'),
+           @('mHC6FzMhBeI', 'Official Teaser', 'Teaser', 'en', $true, 1080, '2025-02-10'), @('x1yfGmXWvS8', 'Fan made trailer', 'Trailer', 'en', $false, 1080, '2025-01-02')) |
+         ForEach-Object { [pscustomobject]@{ site = 'YouTube'; key = $_[0]; name = $_[1]; type = $_[2]; iso_639_1 = $_[3]; official = $_[4]; size = $_[5]; published_at = $_[6] } }
+    return [ordered]@{ ready = $true; current = 'mHC6FzMhBeI'; options = @(Select-TrailerOptions $v 'mHC6FzMhBeI'); message = '' }
 }
 
 # ---------------------------------------------------------------- demo
