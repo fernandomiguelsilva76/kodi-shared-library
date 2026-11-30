@@ -513,7 +513,8 @@ function problems(d) {
 
 function render() {
   const d = data, lib = d.library, b = d.backups, g = d.guard;
-  $('#sub').textContent = `${d.server.computer}` + (lib ? ` · ${lib.db}` : '') + (d.server.version && d.server.version !== 'dev' ? ` · v${d.server.version}` : '');
+  $('#sub').textContent = `${d.server.computer}` + (lib ? ` · ${libraryLabel(lib.db)}` : '') + (d.server.version && d.server.version !== 'dev' ? ` · v${d.server.version}` : '');
+  $('#sub').title = lib && lib.db ? `Library database on this PC: ${lib.db}` : '';
   document.title = `Kodi Shared Library${d.server.version ? ' ' + d.server.version : ''}`;
   $('#foot').textContent = `Kodi Shared Library ${d.server.version && d.server.version !== 'dev' ? 'v' + d.server.version : '(development)'} · ` +
     `${READONLY ? 'read-only view' : 'full dashboard on this PC'} · ${d.server.computer}`;
@@ -941,6 +942,13 @@ $('#filter').oninput = renderTitles; $('#watchFilter').onchange = renderTitles;
 
 /* highlight the section in view */
 const links = [...document.querySelectorAll('nav.side a')];
+// Kodi names its library database MyVideos + schema number (131 = Kodi 21); show the Kodi version instead.
+const KODI_DB = {119: 19, 121: 20, 131: 21};
+function libraryLabel(db) {
+  const m = /^myvideos(\d+)$/i.exec(db || '');
+  if (!m) return db || '';
+  return KODI_DB[m[1]] ? `Kodi ${KODI_DB[m[1]]} library` : 'Kodi library';
+}
 const nav = document.querySelector('nav.side');
 const spy = new IntersectionObserver(es => es.forEach(en => {
   if (!en.isIntersecting) return;
