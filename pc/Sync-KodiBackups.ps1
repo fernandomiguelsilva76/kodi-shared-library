@@ -40,7 +40,7 @@ function Rows([string]$Sql, [string[]]$Cols) {
     return ,$out
 }
 function Get-VideoDb {
-    $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
+    $names = @(foreach ($r in (Q "SHOW DATABASES LIKE 'myvideos%'")) { $r[0] })
     if (-not $names) { return $null }
     return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
 }
@@ -137,7 +137,7 @@ try {
         $cfg = Get-DashConfig
         $ready = ($cfg.radarr.url -and $cfg.radarr.key) -or $cfg.tmdb.key
         if ($ready -and $cfg.ratings.auto -ne $false) {
-            $last = @(Q "SELECT IFNULL(TIMESTAMPDIFF(HOUR, CAST(v AS DATETIME), NOW()), 999) FROM kodi_shared.meta WHERE k = 'ratings_at'")
+            $last = Q ("SELECT IFNULL(TIMESTAMPDIFF(HOUR, CAST(v AS DATETIME), NOW()), 999) FROM kodi_shared.meta WHERE k = 'ratings_at'")
             if (-not $last -or [int]$last[0][0] -ge 168) { Log (Update-Ratings 'weekly, PC') }
         }
     } catch {

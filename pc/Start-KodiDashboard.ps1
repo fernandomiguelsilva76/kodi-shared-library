@@ -70,7 +70,7 @@ function Rows([string]$Sql, [string[]]$Cols) {
 . (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
 
 function Get-VideoDb {
-    $names = @(Q "SHOW DATABASES LIKE 'myvideos%'" | ForEach-Object { $_[0] })
+    $names = @(foreach ($r in (Q "SHOW DATABASES LIKE 'myvideos%'")) { $r[0] })
     if (-not $names) { return $null }
     return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
 }

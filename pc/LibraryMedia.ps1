@@ -244,7 +244,7 @@ function Set-MainRatings([string]$Pref = (Get-MainRatingPref)) {
     $db = Get-VideoDb
     if (-not $db -or $script:RatingSchemas -notcontains $db.ToLower()) { return 0 }
     $n = 0
-    foreach ($st in (Get-MainRatingSql $db $Pref)) { $r = @(Q "$st; SELECT ROW_COUNT();"); if ($r) { $n += [int]$r[-1][0] } }
+    foreach ($st in (Get-MainRatingSql $db $Pref)) { $r = Q "$st; SELECT ROW_COUNT();"; if ($r) { $n += [int]$r[-1][0] } }
     return $n
 }
 
@@ -278,7 +278,7 @@ function Update-Ratings([string]$By = 'PC dashboard') {
     $db = Get-VideoDb
     if (-not $db) { throw 'No library database yet' }
     if ($script:RatingSchemas -notcontains $db.ToLower()) { throw "Ratings refresh is not ready for this Kodi version ($db): nothing was changed." }
-    $cols = @(Q "SHOW COLUMNS FROM $db.rating" | ForEach-Object { $_[0] })
+    $cols = @(foreach ($r in (Q "SHOW COLUMNS FROM $db.rating")) { $r[0] })
     foreach ($c in 'rating_id', 'media_id', 'media_type', 'rating_type', 'rating', 'votes') {
         if ($cols -notcontains $c) { throw "Unexpected Kodi rating table in $db (no $c): nothing was changed." }
     }

@@ -156,6 +156,19 @@ try {
     $sql = $p.sql -join ' | '
     if ($p.changed -ne 1 -or $sql -notmatch "'tvshow', 'tmdb', 8\.0, 50" -or $sql -notmatch 'UPDATE myvideos131\.tvshow SET c04 = LAST_INSERT_ID\(\) WHERE idShow = 9') { Write-Host "FAIL tv ratings SQL: $sql"; $fail++ }
 } finally { [Threading.Thread]::CurrentThread.CurrentCulture = $prev }
+# Real query results: Q hands back the whole list of rows as one object (several databases, several columns).
+& {
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos119'), ,@('myvideos131')) }
+        if ($Sql -match '^SHOW COLUMNS') { return ,@(@('rating_id', 'int(11)'), @('media_id', 'int(11)'), @('media_type', 'text'), @('rating_type', 'text'), @('rating', 'float'), @('votes', 'int(11)')) }
+        if ($Sql -match 'ROW_COUNT') { return ,@(,@('3')) }
+        return ,@()
+    }
+    if ((Get-VideoDb) -ne 'myvideos131') { Write-Host "FAIL Get-VideoDb with two databases: $(Get-VideoDb)"; $script:fail++ }
+    try { Update-Ratings 'test' | Out-Null } catch {
+        if ($_.Exception.Message -notmatch 'Connect Radarr') { Write-Host "FAIL Update-Ratings column check: $($_.Exception.Message)"; $script:fail++ } }
+    if ((Set-MainRatings 'imdb') -ne 6) { Write-Host 'FAIL Set-MainRatings count'; $script:fail++ }
+}
 # Main rating: IMDb first by default, TMDB first on request, nothing for "scraper"; only titles that change.
 $ms = Get-MainRatingSql 'myvideos131' 'imdb'
 if ($ms.Count -ne 2 -or $ms[0] -notmatch "COALESCE\(MIN\(CASE WHEN rating_type = 'imdb'" -or $ms[0] -notmatch 'SET x\.c05 = p\.rid' -or
