@@ -1,0 +1,171 @@
+# CLAUDE.md — Kodi Shared Library
+
+Guia para quem continua este projeto. O `README.md` é a documentação para o utilizador final; o histórico das
+sessões e o porquê das decisões estão em `docs/HISTORIA.md`.
+
+- **Língua:** a interface (add-on, dashboard, mensagens, README) é em **inglês**; com o utilizador fala-se em
+  **português**.
+- **Segredos:** nunca escrever chaves, palavras-passe, tokens, IPs ou dados de contas em ficheiros do repositório,
+  commits ou documentação.
+
+## O que a app faz
+
+Uma só biblioteca de vídeo para todos os Kodi da casa (o alvo real são 3 Google TV com Kodi 21.2). O Kodi guarda a
+biblioteca numa base MariaDB num PC Windows, que também serve os ficheiros por NFS. Por cima disso, o projeto
+acrescenta:
+
+- **Configuração automática** de cada TV, a partir de um ficheiro que o instalador deixa na partilha NFS.
+- **Salvaguardas contra apagamentos em massa.** Triggers `BEFORE DELETE` no MariaDB bloqueiam um clean feito com a
+  partilha offline, e funcionam mesmo sem o add-on. A lista de fontes é igual em todas as TVs e as versões do Kodi
+  são verificadas.
+- **Update e clean da biblioteca coordenados entre TVs.** Não há TV "mestre": quem está ligada pede a tarefa através
+  de uma tabela com lease.
+- **Backups.** Uma cópia diária no PC, geridas também a partir das TVs. O restauro faz-se só no PC.
+- **Histórico** do que foi adicionado, removido, visto, etc., guardado durante um ano.
+- **Dashboards:**
+  - na TV, dentro do add-on;
+  - no PC, no browser em `localhost:8790`, com uma versão só de leitura para o telemóvel na rede de casa,
+    protegida por PIN.
+- **Media e Radarr/Sonarr no PC:**
+  - posters, detalhe dos títulos, refresh de ratings, escolha do trailer (também na TV), estatísticas,
+    limpeza sugerida e saúde dos ficheiros;
+  - integração com Radarr/Sonarr.
+- **Recurso à biblioteca local** da TV quando o servidor não está acessível.
+
+## Arquitetura
+
+```
+addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependências externas)
+  service.py                          ponto de entrada do serviço → sharedlib/service_main.py
+  default.py                          menu do add-on (Program add-ons) → sharedlib/actions.py
+  context_trailer.py / context_watch_trailer.py   menu de contexto dos filmes (Choose / Watch trailer)
+  resources/lib/sharedlib/
+    service_main.py   ciclo do serviço: heartbeat, tarefas coordenadas, salvaguardas, arranque sem rede, offline
+    actions.py        ecrãs e diálogos (dashboard, Library, History, backups, trailers, marca NEW)
+    server.py         tudo o que fala com o MariaDB (sem imports do Kodi; testável) e o SQL dos triggers
+    mysql.py          cliente MySQL mínimo em Python puro
+    kodi.py           wrappers da API do Kodi (JSON-RPC, diálogos, now playing)
+    library.py        biblioteca local: watched state, definições de conteúdo, contagem de títulos
+    xmlfiles.py       edição segura de advancedsettings.xml / sources.xml (.bak + escrita atómica)
+    discovery.py      encontra o kodi-shared-library.json na partilha NFS
+    trailers.py       trailers do TMDB, com a mesma ordenação do PC
+addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o add-on)
+pc/                                   lado Windows (PowerShell 5.1)
+  Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
+                                      copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
+  schema.sql                          base de controlo kodi_shared (schema_version 6) e permissões da conta das TVs
+  common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
+  Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
+  dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
+  DashboardFeatures.ps1               estatísticas, limpeza, saúde dos ficheiros, Radarr/Sonarr, acesso pelo telemóvel
+  LibraryMedia.ps1                    arte, detalhe, ratings (refresh + rating principal), trailers, reparação do histórico
+  Sync-KodiBackups.ps1                agente do PC (tarefa agendada a cada 15 min e no arranque, como SYSTEM)
+  Backup- / Restore- / Uninstall-KodiSharedServer.ps1
+installer/KodiSharedLibrary.iss       instalador Inno Setup (a versão vem de KSL_VERSION)
+build.py                              zips dos add-ons e site do repositório Kodi em dist/site
+tests/test_core.py                    testes Python (servidor MySQL falso, XML, SQL das salvaguardas, add-on)
+tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows PowerShell 5.1 com MariaDB simulado
+```
+
+**Dados.** A biblioteca é a do próprio Kodi (`myvideos131` no Kodi 21). O projeto guarda o seu estado em
+`kodi_shared`:
+
+| Tabelas | Para quê |
+|---|---|
+| `meta` | valores soltos (`schema_version`, `ratings_at`, `tmdb_key`, ...) |
+| `clients` | heartbeat de cada TV e o que está a passar agora |
+| `sources` | lista de fontes partilhada por todas as TVs |
+| `tasks` | leases do update/clean coordenado |
+| `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
+| `trailer_choice` | trailers escolhidos, por id TMDB |
+| `activity` | histórico |
+| `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
+
+- **Permissões:** a conta das TVs só tem as permissões listadas no fim de `schema.sql`.
+- **Configuração do dashboard** (endereços e chaves do Radarr/Sonarr/TMDB, PIN, opções de ratings): fica em
+  `dashboard.json` na pasta só de administradores, nunca no repositório.
+
+## Compilar, testar e instalar
+
+Antes de publicar, correr sempre os dois conjuntos de testes. O CI corre ambos e falha se algum falhar.
+
+```powershell
+py -m unittest discover -s tests
+```
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
+```
+
+- **Zips dos add-ons e site do repositório:** `py build.py`, que gera `dist/site`. O instalador `.exe` é compilado
+  pelo CI (Inno Setup).
+- **Ver o dashboard sem MariaDB:**
+  `powershell -File pc\Start-KodiDashboard.ps1 -Demo -Port 8795`, depois abrir `http://localhost:8795`.
+
+**Releases** (`.github/workflows/build.yml`):
+
+- **Nova versão do add-on:** subir `version` e acrescentar uma linha em `<news>` em
+  `addon/service.sharedlibrary/addon.xml`, e fazer push para `main`. O CI cria a release `vX.Y.Z` com o instalador,
+  o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages.
+- **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
+  vem da tag.
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.11; o add-on está na 1.5.8.
+- **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
+- **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
+
+**Instalar:**
+
+- **No PC:** correr `KodiSharedLibrary-Setup-x.y.z.exe`. Correr de novo atualiza sem perder nada.
+- **Em cada TV:** instalar o repositório (pelo zip na partilha ou pelo site do GitHub Pages), depois o add-on
+  **Shared Video Library**, depois **Set up this TV**. As atualizações chegam pelo repositório.
+
+## Decisões que não se devem desfazer
+
+1. **Gatilhos do histórico no UPDATE, não no INSERT** (`server.py`, `LOG_VERSION 'ksl-log-v2'`). O Kodi insere uma
+   linha vazia e só depois preenche o título; registar no INSERT perde os filmes e séries e escreve episódios como
+   "S0?E0?".
+2. **Salvaguardas no MariaDB, não no add-on.** Os triggers `BEFORE DELETE` protegem mesmo com o add-on desinstalado
+   ou com Radarr/Janitor a apagar. O clean automático do Kodi (`cleanonupdate`) fica desligado; o clean só corre
+   coordenado, com todas as fontes acessíveis.
+3. **Nunca apagar dados do Kodi a partir do PC.** O refresh de ratings só atualiza ou acrescenta linhas em `rating`,
+   e recusa versões da base que não estão em `$script:RatingSchemas`. A desinstalação não apaga o MariaDB, as bases
+   nem os backups.
+4. **O agente do PC carrega `DashboardFeatures.ps1` e `LibraryMedia.ps1` só se existirem**, e cada passo extra corre
+   num `try`. Os backups não podem parar por causa de uma funcionalidade secundária.
+   - Todo o script que o agente carrega tem de estar na lista de cópia do `Install-KodiSharedServer.ps1`. Há um teste
+     que o verifica; foi isto que partiu a 1.5.1.
+5. **Resultados de `Q` / `Invoke-MariaQuery`.** A função devolve todas as linhas como **um único objeto**. Usar
+   `foreach ($r in (Q ...))` ou `$x = Q ...`; nunca `Q ... | ForEach-Object` nem `@(Q ...)`, que só veem a primeira
+   linha. Foi a causa do erro do Refresh ratings na 1.5.9.
+6. **PowerShell 5.1** (é o que corre no PC do utilizador):
+   - números em SQL com cultura invariante (`Format-Num`), porque o Windows em português usa vírgula;
+   - caminhos comparados na forma completa dos dois lados (nomes 8.3);
+   - ficheiros `.ps1` só com ASCII, porque UTF-8 sem BOM é lido mal;
+   - listas de um só elemento devolvidas com `,` para continuarem a ser listas em JSON.
+7. **Trailers:** escolhas guardadas em `kodi_shared.trailer_choice`, por id TMDB. O agente repõe-nas depois de um
+   novo scraping e atualiza o `.nfo` (só `.nfo` XML `<movie>`). O formato do caminho do YouTube já usado no filme
+   mantém-se. A chave TMDB chega às TVs por `kodi_shared.meta`, legível só pela conta das TVs.
+8. **Rating principal:** o Kodi mostra um só rating (`movie.c05` / `tvshow.c04` apontam para uma linha de `rating`).
+   A opção do PC (IMDb por omissão, TMDB quando não há IMDb) só muda esse ponteiro. Não fazer média de ratings: o
+   Kodi mostrá-la-ia como se fosse um dos dois.
+9. **Arranque sem rede:** o Kodi só abre a base partilhada quando arranca e, no Android, não se reinicia sozinho.
+   - O add-on espera até 2 minutos pelo servidor e, se o Kodi ficou sem biblioteca, propõe fechá-lo.
+   - Com "Later", **não** correm as tarefas automáticas (`library_missing`).
+10. **"Playing" na biblioteca do PC** vem do que as TVs enviam por minuto ("Title (Year)" ou
+    "Show S01E02 - Title"). Se o formato mudar em `kodi.now_playing()`, mudar também `playingNow()` em
+    `dashboard.html`.
+11. **O dashboard do PC só escuta em loopback**, e a versão para o telemóvel é só de leitura e protegida por PIN.
+    Os segredos ficam na pasta só de administradores.
+
+## Pendentes
+
+- **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
+  modo demo. Em especial:
+  - o arranque do Kodi sem rede (add-on 1.5.8);
+  - o Refresh ratings e o rating IMDb no Kodi (setup 1.5.10);
+  - a marca "Playing" na biblioteca do PC (setup 1.5.11).
+- **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a
+  `$script:RatingSchemas` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
+- **Partilha com a comunidade:** discutida e adiada por decisão do utilizador.
+- **Pedidos recusados** pelo utilizador, que não se devem reabrir sem ele pedir: notificações no telemóvel,
+  Wake-on-LAN e integração com Trakt.
