@@ -459,6 +459,22 @@ class NewMarkTests(unittest.TestCase):
         self.assertEqual(actions._new('No date', '', True), 'No date')
 
 
+class FirstUnwatchedTests(unittest.TestCase):
+    def test_same_choice_as_kodi(self):
+        from sharedlib import diagnose
+        seasons = [{'season': -1, 'playcount': 0}, {'season': 0, 'playcount': 0},
+                   {'season': 1, 'playcount': 1}, {'season': 2, 'playcount': 0}, {'season': 3, 'playcount': 0}]
+        self.assertEqual(diagnose.first_unwatched(seasons), 3)
+        self.assertEqual(diagnose.first_unwatched(seasons, *diagnose.include_flags(2)), 1)   # specials included
+        self.assertEqual(diagnose.first_unwatched(seasons, *diagnose.include_flags(3)), 0)   # both
+        eps = [{'season': 2, 'episode': 1, 'playcount': 1}, {'season': 2, 'episode': 3, 'playcount': 0},
+               {'season': 2, 'episode': 2, 'playcount': 0, 'resume': {'position': 300, 'total': 3000}}]
+        self.assertEqual(diagnose.first_unwatched(eps), 2)
+        self.assertIsNone(diagnose.first_unwatched([{'season': 1, 'episode': 1, 'playcount': 2}]))
+        self.assertIn('S02E02', diagnose.describe(dict(eps[2], label='Two')))
+        self.assertIn('10%', diagnose.describe(dict(eps[2], label='Two')))
+
+
 class StartupNetworkTests(unittest.TestCase):
     def setUp(self):
         from sharedlib import kodi, library, service_main

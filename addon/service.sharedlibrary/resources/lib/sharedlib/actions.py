@@ -6,7 +6,7 @@ import sys
 import xbmc
 import xbmcgui
 
-from . import discovery, kodi, library, server, trailers, xmlfiles
+from . import diagnose, discovery, kodi, library, server, trailers, xmlfiles
 from .mysql import MySQLError
 
 ADV_XML = 'special://profile/advancedsettings.xml'
@@ -948,6 +948,77 @@ def safeguards_screen():
         action()
 
 
+def _setting(key, default=None):
+    try:
+        return (kodi.rpc('Settings.GetSettingValue', {'setting': key}) or {}).get('value', default)
+    except kodi.RpcError:
+        return default
+
+
+def _list_dir(path):
+    res = kodi.rpc('Files.GetDirectory', {'directory': path, 'media': 'video',
+                                          'properties': ['playcount', 'season', 'episode', 'resume']}) or {}
+    return res.get('files') or []
+
+
+def _open_and_read(path):
+    """Opens the path in Kodi's Videos window, as when browsing, and returns what Kodi selected there."""
+    xbmc.executebuiltin('ActivateWindow(Videos,%s,return)' % path)
+    mon = xbmc.Monitor()
+    for _ in range(30):
+        if mon.waitForAbort(0.5):
+            return None
+        if (xbmc.getCondVisibility('Window.IsActive(videos)') and not xbmc.getCondVisibility('Container.IsUpdating')
+                and xbmc.getInfoLabel('Container.FolderPath').rstrip('/') == path.rstrip('/')):
+            break
+    mon.waitForAbort(1.5)
+    return {'position': xbmc.getInfoLabel('Container.CurrentItem'), 'label': xbmc.getInfoLabel('ListItem.Label'),
+            'folder': xbmc.getInfoLabel('Container.FolderPath')}
+
+
+def check_first_unwatched():
+    """This TV > Check 'Select first unwatched': settings, what Kodi should select and what it really selects."""
+    mode = _setting('videolibrary.tvshowsselectfirstunwatcheditem', 0)
+    all_seasons, specials = diagnose.include_flags(_setting('videolibrary.tvshowsincludeallseasonsandspecials', 0))
+    parent = bool(_setting('filelists.showparentdiritems', False))
+    shows = (kodi.rpc('VideoLibrary.GetTVShows', {'properties': ['watchedepisodes', 'episode'],
+                                                  'sort': {'method': 'lastplayed', 'order': 'descending'}}) or {}).get('tvshows') or []
+    shows = [s for s in shows if 0 < int(s.get('watchedepisodes') or 0) < int(s.get('episode') or 0)]
+    if not shows:
+        kodi.ok('No TV show is part-way watched, so there is nothing to check.')
+        return
+    i = xbmcgui.Dialog().select('Check with which TV show?', ['%s  (%s of %s watched)' % (s['label'], s['watchedepisodes'], s['episode'])
+                                                             for s in shows])
+    if i < 0:
+        return
+    show = shows[i]
+    lines = ['Skin: %s   Kodi %s' % (xbmc.getSkinDir(), kodi.kodi_version()[0]),
+             'Select first unwatched: %s' % diagnose.SELECT_NAMES.get(int(mode or 0), mode),
+             'Include all seasons / specials: %s / %s' % ('yes' if all_seasons else 'no', 'yes' if specials else 'no'),
+             'Parent folder item (..) shown: %s' % ('yes' if parent else 'no'), '',
+             'TV show: %s (%s of %s episodes watched)' % (show['label'], show['watchedepisodes'], show['episode'])]
+    offset = 1 if parent else 0
+    path = 'videodb://tvshows/titles/%d/' % show['tvshowid']
+    for level in ('seasons', 'episodes'):
+        items = _list_dir(path)
+        idx = diagnose.first_unwatched(items, all_seasons, specials)
+        lines += ['', '%s (%s):' % (level.capitalize(), path)] + ['  %d. %s' % (n + 1 + offset, diagnose.describe(it))
+                                                                  for n, it in enumerate(items[:40])]
+        expected = '%d (%s)' % (idx + 1 + offset, items[idx].get('label')) if idx is not None else 'the top (nothing unwatched)'
+        seen = _open_and_read(path) or {}
+        lines.append('  Kodi should select: %s' % expected)
+        lines.append('  Kodi selected: %s (%s)%s' % (seen.get('position') or '?', seen.get('label') or '?',
+                                                     '' if (seen.get('folder') or '').rstrip('/') == path.rstrip('/')
+                                                     else '  [the window showed %s]' % (seen.get('folder') or '?')))
+        episodes_here = any(int(it.get('episode') or 0) > 0 for it in items)
+        if episodes_here or idx is None:
+            break
+        path = items[idx]['file']
+    report = '\n'.join(lines)
+    kodi.log('First unwatched check:\n' + report)
+    xbmcgui.Dialog().textviewer('Select first unwatched - check', report)
+
+
 def this_tv_screen():
     st = kodi.state()
     configured = current_cfg() is not None
@@ -958,6 +1029,8 @@ def this_tv_screen():
     rows.append(('Set up again' if configured else 'Set up this TV', 'Find the server and connect this TV',
                  'DefaultAddonService.png', setup))
     rows.append(('Settings', 'Automatic updates, name of this TV', 'DefaultAddonProgram.png', kodi.ADDON.openSettings))
+    rows.append(('Check "Select first unwatched"', 'Opens a TV show and shows what Kodi selects, and why',
+                 'DefaultTVShows.png', check_first_unwatched))
     if configured:
         rows.append(('Restore saved watched state', 'Merge the watched state saved at setup', 'DefaultTVShows.png',
                      restore_watched))
