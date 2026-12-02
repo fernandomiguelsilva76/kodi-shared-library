@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages.
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.11; o add-on está na 1.5.8.
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.18 (add-on e setup na 1.5.18).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -161,6 +161,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     instalou, elevada, `-AlwaysOn`, e de 5 em 5 min com `IgnoreNew`); não corre como SYSTEM porque a Reciclagem e o
     browser são do utilizador. Uma cópia aberta à mão só pára 1 h depois de a última página fechar. A versão do telemóvel tem um gatilho de 5 em 5 min
     (`IgnoreNew`) que a repõe se parar. Arranques, paragens e motivo ficam em `dashboard.log`.
+13. **Foco da lista ao abrir uma série** (`firstunwatched.py`, thread do serviço, 3 verificações por segundo). Com a
+    biblioteca no MariaDB, o Kodi abria a série com o episódio certo escolhido mas o foco num controlo escondido
+    (nenhuma linha destacada). O helper devolve o foco à vista visível do Estuary (`VIEW_IDS`) depois de fechar o
+    diálogo "Loading", e move o cursor para o primeiro por ver se o Kodi o deixou no topo. Desliga-se em
+    Settings > General. A verificação em This TV > Check "Select first unwatched" mostra o que aconteceu.
 
 ## Pendentes
 
