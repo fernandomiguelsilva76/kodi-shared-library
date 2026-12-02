@@ -976,6 +976,33 @@ def _open_and_read(path):
             'folder': xbmc.getInfoLabel('Container.FolderPath'), 'count': xbmc.getInfoLabel('Container.NumItems')}
 
 
+def _press_ok_on_show(show):
+    """Opens the TV shows list, puts the cursor on the show and presses OK, as you do with the remote."""
+    mon = xbmc.Monitor()
+    _open_and_read('videodb://tvshows/titles/')
+    control = xbmc.getInfoLabel('System.CurrentControlId')
+    total = int(xbmc.getInfoLabel('Container.NumItems') or 0) + 1
+    pos = None
+    for i in range(min(total, 3000)):
+        if xbmc.getInfoLabel('Container.ListItemAbsolute(%d).Label' % i) == show['label']:
+            pos = i
+            break
+    if pos is None or not control:
+        return {'label': 'show not found in the TV shows list (a filter?)'}
+    xbmc.executebuiltin('SetFocus(%s,%d,absolute)' % (control, pos))
+    mon.waitForAbort(0.8)
+    before = xbmc.getInfoLabel('Container.FolderPath')
+    xbmc.executebuiltin('Action(Select)')
+    for _ in range(20):
+        if mon.waitForAbort(0.5):
+            return {}
+        if xbmc.getInfoLabel('Container.FolderPath') != before and not xbmc.getCondVisibility('Container.IsUpdating'):
+            break
+    mon.waitForAbort(2.0)
+    return {'label': xbmc.getInfoLabel('ListItem.Label'), 'position': xbmc.getInfoLabel('Container.CurrentItem'),
+            'count': xbmc.getInfoLabel('Container.NumItems'), 'folder': xbmc.getInfoLabel('Container.FolderPath')}
+
+
 def check_first_unwatched():
     """This TV > Check 'Select first unwatched': settings, what Kodi should select and what it really selects."""
     mode = _setting('videolibrary.tvshowsselectfirstunwatcheditem', 0)
@@ -999,26 +1026,25 @@ def check_first_unwatched():
              'TV show: %s (%s of %s episodes watched)' % (show['label'], show['watchedepisodes'], show['episode'])]
     offset = 1 if parent else 0
     path = 'videodb://tvshows/titles/%d/' % show['tvshowid']
-    # The way you browse: the TV shows list first, then the show opened inside the same window (the helper that
-    # fixes the selection is paused, to see what Kodi alone does).
+    # The way you browse: the TV shows list, the cursor on the show, OK. First with the add-on's helper paused
+    # (what Kodi alone does), then with it.
     home = xbmcgui.Window(10000)
-    home.setProperty('sharedlibrary.firstunwatched.pause', '1')
-    try:
-        _open_and_read('videodb://tvshows/titles/')
-        xbmc.executebuiltin('Container.Update(videodb://tvshows/titles/%d/)' % show['tvshowid'])
-        browsed = {}
-        mon = xbmc.Monitor()
-        for _ in range(20):
-            if mon.waitForAbort(0.5):
-                return
-            if xbmc.getInfoLabel('Container.FolderPath').startswith('videodb://tvshows/titles/%d/' % show['tvshowid']) and \
-                    not xbmc.getCondVisibility('Container.IsUpdating'):
-                break
-        mon.waitForAbort(1.5)
-        browsed = {'label': xbmc.getInfoLabel('ListItem.Label'), 'folder': xbmc.getInfoLabel('Container.FolderPath')}
-        lines += ['', 'Opened from the TV shows list (Kodi alone): selected %s  in %s' % (browsed['label'] or '?', browsed['folder'] or '?')]
-    finally:
-        home.clearProperty('sharedlibrary.firstunwatched.pause')
+    lines += ['', 'Add-on helper: %s (last check %s)' % (
+        'on' if kodi.setting_bool('fix_first_unwatched', True) else 'OFF in the add-on settings',
+        home.getProperty('sharedlibrary.firstunwatched.alive') or 'never: it is not running, restart Kodi')]
+    for paused in (True, False):
+        if paused:
+            home.setProperty('sharedlibrary.firstunwatched.pause', '1')
+        home.clearProperty('sharedlibrary.firstunwatched.last')
+        try:
+            res = _press_ok_on_show(show)
+        finally:
+            home.clearProperty('sharedlibrary.firstunwatched.pause')
+        lines.append('Pressing OK on the show in the TV shows list, %s: cursor on "%s" (item %s of %s) in %s' % (
+            'Kodi alone' if paused else 'with the helper', res.get('label') or '?', res.get('position') or '?',
+            res.get('count') or '?', res.get('folder') or '?'))
+        if not paused:
+            lines.append('  Helper: %s' % (home.getProperty('sharedlibrary.firstunwatched.last') or 'did nothing'))
     lines += ['', 'Opened directly:']
     for _ in range(2):
         seen = _open_and_read(path) or {}

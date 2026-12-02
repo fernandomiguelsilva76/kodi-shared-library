@@ -502,9 +502,11 @@ class FirstUnwatchedHelperTests(unittest.TestCase):
             helper = firstunwatched.Helper.__new__(firstunwatched.Helper)
             helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1')
             self.assertEqual(done, ['SetFocus(50,2,absolute)'])
+            self.assertIn('moved from ".." to "1x07. B"', helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1'))
+            done[:] = []
             done[:] = []
             labels['ListItem.Label'] = '1x08. C'          # Kodi (or the user) already moved: leave it
-            helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1')
+            self.assertIn('left alone', helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1'))
             self.assertEqual(done, [])
         finally:
             xbmc.getInfoLabel, xbmc.executebuiltin, kodi.rpc, kodi.log = old
