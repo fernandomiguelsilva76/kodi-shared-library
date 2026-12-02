@@ -157,7 +157,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 11. **O dashboard do PC só escuta em loopback**, e a versão para o telemóvel é só de leitura e protegida por PIN.
     Os segredos ficam na pasta só de administradores.
 12. **Dashboard sempre disponível.** A página faz ping a cada 5 min mesmo em segundo plano (`/api/ping`); o
-    dashboard do PC só pára 1 h depois de a última página fechar. A versão do telemóvel tem um gatilho de 5 em 5 min
+    dashboard do PC arranca com o Windows (tarefa "Kodi Shared Library PC Dashboard", no logon do utilizador que
+    instalou, elevada, `-AlwaysOn`, e de 5 em 5 min com `IgnoreNew`); não corre como SYSTEM porque a Reciclagem e o
+    browser são do utilizador. Uma cópia aberta à mão só pára 1 h depois de a última página fechar. A versão do telemóvel tem um gatilho de 5 em 5 min
     (`IgnoreNew`) que a repõe se parar. Arranques, paragens e motivo ficam em `dashboard.log`.
 
 ## Pendentes

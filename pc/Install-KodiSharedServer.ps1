@@ -261,6 +261,26 @@ try {
     if ($dash.phone.enabled) { Start-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard'; Write-Ok 'Phone dashboard restarted with this version' }
     else { Write-Ok 'Phone dashboard ready (turn it on in the dashboard, Settings)' }
 
+    # Full PC dashboard: always running, started when the user who ran this setup signs in to Windows (it needs
+    # administrator rights, so it runs elevated as that user, never as SYSTEM: the Recycle Bin and the browser are
+    # theirs). Every 5 minutes too, so it comes back if it ever stopped. The Start menu shortcut just opens it.
+    $pcUser = "$((Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue).UserName)"
+    if (-not $pcUser) { $pcUser = "$env:USERDOMAIN\$env:USERNAME" }
+    $pcAction = New-ScheduledTaskAction -Execute 'powershell.exe' `
+        -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\Start-KodiDashboard.ps1`" -AlwaysOn"
+    $pcEvery = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+    $pcSettings = New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    try {
+        Register-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -Action $pcAction -Trigger @((New-ScheduledTaskTrigger -AtLogOn -User $pcUser), $pcEvery) `
+            -Principal (New-ScheduledTaskPrincipal -UserId $pcUser -LogonType Interactive -RunLevel Highest) -Settings $pcSettings -Force | Out-Null
+        # Restart it with the code this setup just installed (a dashboard opened from the Start menu too).
+        Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
+            Where-Object { $_.CommandLine -like '*Start-KodiDashboard.ps1*' -and $_.CommandLine -notlike '*-ReadOnlyServer*' } |
+            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        Start-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -ErrorAction SilentlyContinue
+        Write-Ok "PC dashboard starts with Windows (when $pcUser signs in)"
+    } catch { Write-Warn2 "The PC dashboard could not be set to start with Windows: $($_.Exception.Message)" }
+
     Write-Host "`n=== Server ready ===" -ForegroundColor Green
     Write-Host @"
 On each TV (once):

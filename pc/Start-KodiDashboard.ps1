@@ -9,12 +9,15 @@
   so other web pages cannot trigger anything. Stops after an hour without use, or with the Stop button.
   -ReadOnlyServer is the always-on phone version (scheduled task, port 8790): the home network can open
   it with a PIN, and it only shows information (no actions). It exits when phone access is off.
+  -AlwaysOn is the copy started with Windows (scheduled task at logon): it never stops when idle and opens no
+  browser; the Start menu shortcut then just opens the page.
   -Demo serves made-up data (for development; needs no MariaDB and no admin rights).
 #>
 [CmdletBinding()]
 param(
     [int]$Port = 0,
     [switch]$ReadOnlyServer,
+    [switch]$AlwaysOn,
     [switch]$Demo,
     [switch]$NoBrowser
 )
@@ -36,7 +39,7 @@ function Write-DashLog([string]$Message) {
     try {
         $f = Join-Path $script:KslRoot 'dashboard.log'
         if ((Test-Path $f) -and (Get-Item $f).Length -gt 1MB) { Move-Item $f "$f.old" -Force }
-        Add-Content $f ("{0}  {1}  {2}" -f (Get-Date -Format 's'), $(if ($ReadOnlyServer) { 'phone' } else { 'PC' }), $Message)
+        Add-Content $f ("{0}  {1}  {2}" -f (Get-Date -Format 's'), $(if ($ReadOnlyServer) { 'phone' } elseif ($AlwaysOn) { 'PC (always on)' } else { 'PC' }), $Message)
     } catch { }
 }
 
@@ -44,7 +47,7 @@ function Write-DashLog([string]$Message) {
 function Stop-WithError([string]$Message) {
     Write-Host $Message -ForegroundColor Red
     Write-DashLog $Message
-    if (-not $ReadOnlyServer) {
+    if (-not $ReadOnlyServer -and -not $AlwaysOn) {
         try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show($Message, 'Kodi Shared Library', 'OK', 'Error') | Out-Null } catch { }
     }
     exit 1
@@ -431,7 +434,7 @@ button{margin-top:14px;width:100%;height:44px;border:0;border-radius:10px;backgr
 if ($ReadOnlyServer -and -not $Demo -and -not (Get-DashConfig).phone.enabled) { Write-Host 'Phone access is off.'; exit 0 }
 
 $html = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8)
-$page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' }))
+$page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' })).Replace('__ALWAYSON__', $(if ($AlwaysOn) { 'true' } else { 'false' }))
 $logoPath = Join-Path $PSScriptRoot 'logo.png'
 $logo = $null   # assigned directly: an if-expression would unroll the byte[] into object[]
 if (Test-Path $logoPath) { $logo = [IO.File]::ReadAllBytes($logoPath) }
@@ -442,14 +445,14 @@ $listener.Prefixes.Add($(if ($ReadOnlyServer -and -not $Demo) { "http://+:$Port/
 try { $listener.Start() }
 catch {
     # Already running (the Start menu shortcut was used again): just open it.
-    if (-not $ReadOnlyServer -and -not $NoBrowser) {
+    if (-not $ReadOnlyServer -and -not $NoBrowser -and -not $AlwaysOn) {
         try { Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 3 | Out-Null; Start-Process "http://localhost:$Port/"; exit 0 } catch { }
     }
     Stop-WithError "The dashboard could not start on port ${Port}: $($_.Exception.Message)"
 }
 $url = "http://localhost:$Port/"
 Write-Host "Kodi Shared Library dashboard: $url  $(if ($ReadOnlyServer) { '(read-only, phone)' } else { '(press Stop on the page to end)' })"
-if (-not $NoBrowser -and -not $ReadOnlyServer) { Start-Process $url }
+if (-not $NoBrowser -and -not $ReadOnlyServer -and -not $AlwaysOn) { Start-Process $url }
 
 function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {
     if ($Cookie) { $Ctx.Response.Headers.Add('Set-Cookie', $Cookie) }
@@ -524,7 +527,7 @@ try {
         $pending = $listener.GetContextAsync()
         while (-not $pending.AsyncWaitHandle.WaitOne(1000)) {
             # The page pings while it is open (also in a background tab), so this only happens after it was closed.
-            if (-not $ReadOnlyServer -and ((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) {
+            if (-not $ReadOnlyServer -and -not $AlwaysOn -and ((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) {
                 $stopReason = "no page open for $IdleMinutes minutes"; Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break
             }
         }

@@ -511,6 +511,8 @@
 <script>
 const TOKEN = '__TOKEN__';
 const READONLY = __READONLY__;
+const ALWAYS_ON = __ALWAYSON__;   // started with Windows: no Stop button (it would come back within 5 minutes)
+if (ALWAYS_ON) document.getElementById('stop').hidden = true;
 if (READONLY) document.body.classList.add('readonly');
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -1226,7 +1228,7 @@ async function alive() {
   try { await fetch('/api/ping', {cache: 'no-store'}); }
   catch (e) {
     if (READONLY) toast('Cannot reach the PC. It may be off or asleep.');
-    else stoppedPage('It is no longer running (it stops an hour after its page was closed, and when the PC restarts). Open it again from the Start menu: Kodi Shared Library Dashboard.');
+    else stoppedPage('It is not running right now (for example while Windows restarts; it starts again when you sign in). Open it from the Start menu: Kodi Shared Library Dashboard.');
   }
 }
 setInterval(() => { if (document.hidden) alive(); }, 5 * 60000);
