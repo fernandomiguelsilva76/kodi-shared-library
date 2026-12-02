@@ -249,7 +249,9 @@ try {
         -Argument "-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSScriptRoot\Start-KodiDashboard.ps1`" -ReadOnlyServer"
     $phSettings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 3 `
         -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
-    Register-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -Action $phAction -Trigger (New-ScheduledTaskTrigger -AtStartup) `
+    # Also every 5 minutes: if it ever stopped, it is back within 5 minutes (IgnoreNew: never two at once).
+    $phEvery = New-ScheduledTaskTrigger -Once -At (Get-Date).Date -RepetitionInterval (New-TimeSpan -Minutes 5)
+    Register-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -Action $phAction -Trigger @((New-ScheduledTaskTrigger -AtStartup), $phEvery) `
         -Principal $principal -Settings $phSettings -Force | Out-Null
     # Restart it so it runs the code this setup just installed (a running copy keeps the old code in memory).
     Stop-ScheduledTask -TaskName 'Kodi Shared Library Phone Dashboard' -ErrorAction SilentlyContinue

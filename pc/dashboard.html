@@ -1216,6 +1216,21 @@ const spy = new IntersectionObserver(es => es.forEach(en => {
 load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig()]))
   .catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
 setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().catch(() => {}); loadHistory().catch(() => {}); } }, 60000);
+
+// Keep the PC dashboard running while this page is open, also in a background tab (it stops an hour after the
+// last page was closed). If it is gone anyway, say so plainly instead of showing errors.
+function stoppedPage(why) {
+  document.body.innerHTML = `<main style="max-width:560px;margin:80px auto;padding:24px"><h1 style="font-size:20px">Dashboard stopped</h1><p class="muted">${why}</p></main>`;
+}
+async function alive() {
+  try { await fetch('/api/ping', {cache: 'no-store'}); }
+  catch (e) {
+    if (READONLY) toast('Cannot reach the PC. It may be off or asleep.');
+    else stoppedPage('It is no longer running (it stops an hour after its page was closed, and when the PC restarts). Open it again from the Start menu: Kodi Shared Library Dashboard.');
+  }
+}
+setInterval(() => { if (document.hidden) alive(); }, 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) alive(); });
 </script>
 </body>
 </html>

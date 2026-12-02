@@ -30,10 +30,20 @@ $versionFile = Join-Path $PSScriptRoot 'version.txt'
 if (Test-Path $versionFile) { $AppVersion = (Get-Content $versionFile -Raw).Trim() }
 if (-not $Port) { $Port = if ($ReadOnlyServer) { 8790 } else { 8791 } }
 
+# dashboard.log (in the admin-only folder): start, stop and why, unexpected errors. Kept under about 1 MB.
+function Write-DashLog([string]$Message) {
+    if ($Demo) { return }
+    try {
+        $f = Join-Path $script:KslRoot 'dashboard.log'
+        if ((Test-Path $f) -and (Get-Item $f).Length -gt 1MB) { Move-Item $f "$f.old" -Force }
+        Add-Content $f ("{0}  {1}  {2}" -f (Get-Date -Format 's'), $(if ($ReadOnlyServer) { 'phone' } else { 'PC' }), $Message)
+    } catch { }
+}
+
 # The dashboard runs without a window: show start-up problems in a message box (the phone server only logs).
 function Stop-WithError([string]$Message) {
     Write-Host $Message -ForegroundColor Red
-    try { Add-Content (Join-Path $script:KslRoot 'dashboard.log') ("{0}  {1}" -f (Get-Date -Format 's'), $Message) } catch { }
+    Write-DashLog $Message
     if (-not $ReadOnlyServer) {
         try { Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show($Message, 'Kodi Shared Library', 'OK', 'Error') | Out-Null } catch { }
     }
@@ -454,6 +464,7 @@ $NotFound = '__ksl_not_found__'
 function Get-Data([string]$Path, $Req) {
     $q = $Req.QueryString
     switch ($Path) {
+        '/api/ping' { return @{ ok = $true } }
         '/api/overview' { return $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
         '/api/movies'   { return ,@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' })) }
         '/api/tvshows'  { return ,@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' })) }
@@ -506,14 +517,25 @@ function Send-Data($Ctx, $Data) {
 }
 
 $lastUse = Get-Date
+$stopReason = 'listener closed'; $failsInRow = 0
+Write-DashLog "started (version $AppVersion, port $Port)"
 try {
     while ($listener.IsListening) {
         $pending = $listener.GetContextAsync()
         while (-not $pending.AsyncWaitHandle.WaitOne(1000)) {
-            if (-not $ReadOnlyServer -and ((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) { Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break }
+            # The page pings while it is open (also in a background tab), so this only happens after it was closed.
+            if (-not $ReadOnlyServer -and ((Get-Date) - $lastUse).TotalMinutes -gt $IdleMinutes) {
+                $stopReason = "no page open for $IdleMinutes minutes"; Write-Host 'Idle for an hour: stopping.'; $listener.Stop(); break
+            }
         }
         if (-not $listener.IsListening) { break }
-        $ctx = $pending.Result
+        # A request that failed before it arrived (connection dropped, network change) must not end the server.
+        try { $ctx = $pending.Result; $failsInRow = 0 }
+        catch {
+            Write-DashLog "request failed: $($_.Exception.GetBaseException().Message)"
+            if (++$failsInRow -ge 20) { $stopReason = 'too many failed requests in a row'; break }
+            Start-Sleep -Milliseconds 500; continue
+        }
         $lastUse = Get-Date
         $req = $ctx.Request
         $path = $req.Url.AbsolutePath
@@ -522,7 +544,7 @@ try {
 
             if ($ReadOnlyServer) {
                 # ---- phone: PIN login, then read-only
-                if (-not $Demo -and -not (Get-DashConfig).phone.enabled) { Send $ctx 503 'Phone access is off.' 'text/plain'; $listener.Stop(); break }
+                if (-not $Demo -and -not (Get-DashConfig).phone.enabled) { $stopReason = 'phone access turned off'; Send $ctx 503 'Phone access is off.' 'text/plain'; $listener.Stop(); break }
                 $ip = $req.RemoteEndPoint.Address.ToString()
                 if ($path -eq '/login' -and $req.HttpMethod -eq 'POST') {
                     $form = (New-Object IO.StreamReader($req.InputStream)).ReadToEnd()
@@ -553,7 +575,7 @@ try {
                 Send-Data $ctx (Get-Data $path $req)
             } elseif ($req.HttpMethod -eq 'POST') {
                 if ($req.Headers['X-Token'] -ne $Token) { Send $ctx 403 @{ error = 'Forbidden' }; continue }
-                if ($path -eq '/api/stop') { Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }
+                if ($path -eq '/api/stop') { $stopReason = 'Stop button'; Send $ctx 200 @{ ok = $true; message = 'Dashboard stopped.' }; $listener.Stop(); break }
                 Send $ctx 200 (Invoke-Action $path (Read-Json $ctx))
             } else {
                 Send $ctx 405 @{ error = 'Method not allowed' }
@@ -562,7 +584,11 @@ try {
             try { Send $ctx 200 @{ ok = $false; message = $_.Exception.Message } } catch { }
         }
     }
+} catch {
+    $stopReason = "crashed: $($_.Exception.GetBaseException().Message) (line $($_.InvocationInfo.ScriptLineNumber))"
+    throw
 } finally {
+    Write-DashLog "stopped: $stopReason"
     if ($listener.IsListening) { $listener.Stop() }
     $listener.Close()
 }

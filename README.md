@@ -113,7 +113,9 @@ them through the shared database.
 **Dashboard on the PC**: Start menu > Kodi Shared Library > **Kodi Shared Library Dashboard** opens a page in
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no
-internet, and stops after an hour without use or with its Stop button. Restore puts back the library only; the
+internet, and stops with its Stop button or an hour after its page was closed (an open page, even in a background
+tab, keeps it running). The phone version is restarted within 5 minutes if it ever stops. Both write when they
+start and stop, and why, to `dashboard.log` in `C:\ProgramData\KodiSharedLibrary`. Restore puts back the library only; the
 TVs, safeguards and schedules stay as they are.
 
 **Dashboard**: open the add-on (Add-ons > Program add-ons > Shared Video Library) to see the TVs (on/off, Kodi

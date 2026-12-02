@@ -179,6 +179,11 @@ try { Save-MainRating 'average' | Out-Null; Write-Host 'FAIL Save-MainRating acc
 # The refresh refuses a rating table it does not recognise (the fake database answers 'x' to SHOW COLUMNS).
 try { Update-Ratings 'test' | Out-Null; Write-Host 'FAIL Update-Ratings ran on an unknown rating table'; $fail++ }
 catch { if ($_.Exception.Message -notmatch 'Unexpected Kodi rating table') { Write-Host "FAIL Update-Ratings: $($_.Exception.Message)"; $fail++ } }
+if (-not (Get-Data '/api/ping' $Req).ok) { Write-Host 'FAIL /api/ping'; $fail++ }
+$keepRoot = $script:KslRoot; $script:KslRoot = $tmp
+Write-DashLog 'stopped: test'
+if (-not (Select-String -Path (Join-Path $tmp 'dashboard.log') -Pattern 'PC  stopped: test' -Quiet)) { Write-Host 'FAIL Write-DashLog'; $fail++ }
+$script:KslRoot = $keepRoot
 Write-Host 'checked library media'
 # ---------------------------------------------------------------- trailers
 foreach ($t in @(@('plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI', 'm08TxIsFTRI'), @('plugin://plugin.video.youtube/?action=play_video&videoid=KzZf7EJ3W9s', 'KzZf7EJ3W9s'),
