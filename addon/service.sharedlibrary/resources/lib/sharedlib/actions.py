@@ -973,7 +973,7 @@ def _open_and_read(path):
             break
     mon.waitForAbort(1.5)
     return {'position': xbmc.getInfoLabel('Container.CurrentItem'), 'label': xbmc.getInfoLabel('ListItem.Label'),
-            'folder': xbmc.getInfoLabel('Container.FolderPath')}
+            'folder': xbmc.getInfoLabel('Container.FolderPath'), 'count': xbmc.getInfoLabel('Container.NumItems')}
 
 
 def check_first_unwatched():
@@ -999,18 +999,25 @@ def check_first_unwatched():
              'TV show: %s (%s of %s episodes watched)' % (show['label'], show['watchedepisodes'], show['episode'])]
     offset = 1 if parent else 0
     path = 'videodb://tvshows/titles/%d/' % show['tvshowid']
-    for level in ('seasons', 'episodes'):
+    for _ in range(2):
+        seen = _open_and_read(path) or {}
+        # A show with one season opens straight on its episodes (Kodi's "Flatten TV show seasons"): use what Kodi shows.
+        if (seen.get('folder') or '').startswith('videodb://'):
+            path = seen['folder']
         items = _list_dir(path)
         idx = diagnose.first_unwatched(items, all_seasons, specials)
-        lines += ['', '%s (%s):' % (level.capitalize(), path)] + ['  %d. %s' % (n + 1 + offset, diagnose.describe(it))
-                                                                  for n, it in enumerate(items[:40])]
-        expected = '%d (%s)' % (idx + 1 + offset, items[idx].get('label')) if idx is not None else 'the top (nothing unwatched)'
-        seen = _open_and_read(path) or {}
-        lines.append('  Kodi should select: %s' % expected)
-        lines.append('  Kodi selected: %s (%s)%s' % (seen.get('position') or '?', seen.get('label') or '?',
-                                                     '' if (seen.get('folder') or '').rstrip('/') == path.rstrip('/')
-                                                     else '  [the window showed %s]' % (seen.get('folder') or '?')))
-        episodes_here = any(int(it.get('episode') or 0) > 0 for it in items)
+        episodes_here = any(diagnose.is_episode(it) for it in items)
+        lines += ['', '%s (%s):' % ('Episodes' if episodes_here else 'Seasons', path)] + \
+                 ['  %d. %s' % (n + 1 + offset, diagnose.describe(it)) for n, it in enumerate(items[:40])]
+        lines.append('  Kodi should select: %s' % (items[idx].get('label') if idx is not None else 'the top (nothing unwatched)'))
+        lines.append('  Kodi selected: %s (item %s of %s shown)' % (seen.get('label') or '?', seen.get('position') or '?',
+                                                                  seen.get('count') or '?'))
+        try:
+            if int(seen.get('count') or 0) and int(seen['count']) < len(items):
+                lines.append('  Kodi shows only %s of the %d items: a filter is on (e.g. Unwatched), so the watched ones are '
+                             'hidden and the first item shown is already the first unwatched.' % (seen['count'], len(items)))
+        except ValueError:
+            pass
         if episodes_here or idx is None:
             break
         path = items[idx]['file']

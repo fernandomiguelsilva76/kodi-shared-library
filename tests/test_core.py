@@ -471,6 +471,9 @@ class FirstUnwatchedTests(unittest.TestCase):
                {'season': 2, 'episode': 2, 'playcount': 0, 'resume': {'position': 300, 'total': 3000}}]
         self.assertEqual(diagnose.first_unwatched(eps), 2)
         self.assertIsNone(diagnose.first_unwatched([{'season': 1, 'episode': 1, 'playcount': 2}]))
+        season_dir = {'season': 1, 'episode': 3, 'playcount': 0, 'filetype': 'directory', 'label': 'Miniseries'}
+        self.assertFalse(diagnose.is_episode(season_dir))
+        self.assertTrue(diagnose.describe(season_dir).startswith('Season 1  Miniseries'))
         self.assertIn('S02E02', diagnose.describe(dict(eps[2], label='Two')))
         self.assertIn('10%', diagnose.describe(dict(eps[2], label='Two')))
 

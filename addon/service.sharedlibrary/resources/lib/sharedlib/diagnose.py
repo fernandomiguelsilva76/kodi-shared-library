@@ -21,6 +21,11 @@ def include_flags(value):
     return v in (1, 3), v in (2, 3)
 
 
+def is_episode(it):
+    """A season folder also has an 'episode' value (its number of episodes): only files are episodes."""
+    return it.get('filetype') != 'directory' and int(it.get('episode') or 0) > 0
+
+
 def first_unwatched(items, include_all_seasons=False, include_specials=False):
     """Position (in `items`) Kodi would select, or None when nothing is unwatched (Kodi then goes to the top).
 
@@ -32,7 +37,7 @@ def first_unwatched(items, include_all_seasons=False, include_specials=False):
             continue
         if int(it.get('playcount') or 0) != 0:
             continue
-        key = (season, int(it.get('episode') or 0))
+        key = (season, int(it.get('episode') or 0) if is_episode(it) else 0)
         if best_key is None or key < best_key:
             best, best_key = i, key
     return best
@@ -40,7 +45,7 @@ def first_unwatched(items, include_all_seasons=False, include_specials=False):
 
 def describe(it):
     season = it.get('season')
-    if it.get('episode') is not None and int(it.get('episode') or 0) > 0:
+    if is_episode(it):
         what = 'S%02dE%02d' % (int(season or 0), int(it['episode']))
     else:
         what = 'Season %s' % season if season is not None and int(season) >= 0 else 'All seasons'
