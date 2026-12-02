@@ -17,6 +17,10 @@ from . import diagnose, kodi
 PAUSE_PROPERTY = 'sharedlibrary.firstunwatched.pause'   # set on the Home window by the check screen
 ALIVE_PROPERTY = 'sharedlibrary.firstunwatched.alive'   # time of the last poll (the check shows whether it runs)
 LAST_PROPERTY = 'sharedlibrary.firstunwatched.last'     # what it did last time, and why
+FOCUS_PROPERTY = 'sharedlibrary.firstunwatched.focus'   # what it saw (and did) about the list's focus
+# Estuary's views (list, poster, icon wall, shift, info wall, wide list, wall, banner, fanart): the list to focus.
+VIEW_IDS = (50, 51, 52, 53, 54, 55, 500, 501, 502)
+FOCUS_WINDOW = 5.0    # seconds after entering a folder in which a lost focus is given back to the list
 POLL = 0.3
 SETTLE = 0.4          # seconds after the list is shown, so Kodi's own selection comes first
 GIVE_UP = 3.0         # seconds after entering a folder: later, the cursor is the user's
@@ -68,7 +72,7 @@ class Helper(object):
         self.home = xbmcgui.Window(10000)
 
     def run(self):
-        last, entered, done = None, 0.0, True
+        last, entered, done, focus_done = None, 0.0, True, True
         while not self.monitor.waitForAbort(POLL):
             try:
                 self.home.setProperty(ALIVE_PROPERTY, time.strftime('%H:%M:%S'))
@@ -80,21 +84,52 @@ class Helper(object):
                     continue
                 path = _label('Container.FolderPath')
                 if path != last:
-                    last, entered, done = path, time.time(), False
-                if done:
+                    last, entered, done, focus_done = path, time.time(), False, False
+                if done and focus_done:
                     continue
                 waited = time.time() - entered
-                if waited > GIVE_UP:
-                    done = True
+                if waited > FOCUS_WINDOW:
+                    if not focus_done and _label('Container.Content') in ('seasons', 'episodes'):
+                        self.home.setProperty(FOCUS_PROPERTY, '%s: stayed on the list (control %s)' % (
+                            time.strftime('%H:%M:%S'), _label('System.CurrentControlId') or '?'))
+                    done = focus_done = True
                     continue
                 if waited < SETTLE or xbmc.getCondVisibility('Container.IsUpdating'):
                     continue
-                done = True
-                result = self.fix(path)
-                if result:
-                    self.home.setProperty(LAST_PROPERTY, '%s: %s' % (time.strftime('%H:%M:%S'), result))
+                if not done:
+                    done = True
+                    result = self.fix(path) if waited <= GIVE_UP else None
+                    if result:
+                        self.home.setProperty(LAST_PROPERTY, '%s: %s' % (time.strftime('%H:%M:%S'), result))
+                if not focus_done:
+                    result = self.fix_focus(path)
+                    if result:
+                        focus_done = True
+                        self.home.setProperty(FOCUS_PROPERTY, '%s: %s' % (time.strftime('%H:%M:%S'), result))
             except Exception as e:   # never let the helper die
                 kodi.log('First unwatched helper: %r' % e, xbmc.LOGWARNING)
+
+    def fix_focus(self, path):
+        """After a library list opens, the cursor must be on the list. On these TVs it sometimes is on a hidden
+        control instead (no item highlighted, the remote seems to do nothing): give the focus back to the list,
+        keeping the selected item. Returns what it found, or None to look again a moment later."""
+        if not path.startswith('videodb://'):
+            return 'not a library list'
+        if xbmc.getCondVisibility('System.HasActiveModalDialog') or \
+                xbmc.getCondVisibility('Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)'):
+            return None     # a dialog (e.g. "Loading") is open: look again when it closes
+        control = _label('System.CurrentControlId')
+        views = [v for v in VIEW_IDS if xbmc.getCondVisibility('Control.IsVisible(%d)' % v)]
+        if control and int(_int(control)) in views:
+            return None     # on the list: fine for now, keep watching a moment (a dialog may still take it)
+        visible = bool(control) and xbmc.getCondVisibility('Control.IsVisible(%s)' % control)
+        if visible:
+            return 'focus on control %s (visible): left alone' % control
+        if not views:
+            return 'focus on control %s (hidden), but no known list is visible' % (control or 'none')
+        xbmc.executebuiltin('SetFocus(%d)' % views[0])
+        kodi.log('First unwatched: focus was on hidden control %s, given back to list %d in %s' % (control, views[0], path))
+        return 'focus was on hidden control %s: given back to list %d' % (control or 'none', views[0])
 
     def fix(self, path):
         """Returns what it did (for the check screen), or None for lists it does not handle."""

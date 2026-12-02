@@ -512,6 +512,43 @@ class FirstUnwatchedHelperTests(unittest.TestCase):
             xbmc.getInfoLabel, xbmc.executebuiltin, kodi.rpc, kodi.log = old
 
 
+class FocusHelperTests(unittest.TestCase):
+    def test_gives_the_focus_back_to_the_visible_list(self):
+        import xbmc
+        from sharedlib import firstunwatched, kodi
+        state = {'control': '9999', 'visible': {50}, 'dialog': False}
+        done = []
+        old = (getattr(xbmc, 'getInfoLabel', None), getattr(xbmc, 'getCondVisibility', None),
+               getattr(xbmc, 'executebuiltin', None), kodi.log)
+
+        def cond(c):
+            if c.startswith('System.HasActiveModalDialog') or c.startswith('Window.IsActive(busy'):
+                return state['dialog']
+            if c.startswith('Control.IsVisible('):
+                return int(c[len('Control.IsVisible('):-1]) in state['visible']
+            return False
+        xbmc.getInfoLabel = lambda k: state['control'] if k == 'System.CurrentControlId' else ''
+        xbmc.getCondVisibility = cond
+        xbmc.executebuiltin = done.append
+        kodi.log = lambda *a, **k: None
+        try:
+            helper = firstunwatched.Helper.__new__(firstunwatched.Helper)
+            path = 'videodb://tvshows/titles/1/-2/?tvshowid=1'
+            state['dialog'] = True
+            self.assertIsNone(helper.fix_focus(path))          # wait for the "Loading" dialog
+            state['dialog'] = False
+            self.assertIn('given back to list 50', helper.fix_focus(path))
+            self.assertEqual(done, ['SetFocus(50)'])
+            done[:] = []
+            state['control'] = '50'
+            self.assertIsNone(helper.fix_focus(path))          # on the list: nothing to do
+            state['control'], state['visible'] = '9000', {50, 9000}
+            self.assertIn('left alone', helper.fix_focus(path))  # e.g. the side menu the user opened
+            self.assertEqual(done, [])
+        finally:
+            xbmc.getInfoLabel, xbmc.getCondVisibility, xbmc.executebuiltin, kodi.log = old
+
+
 class StartupNetworkTests(unittest.TestCase):
     def setUp(self):
         from sharedlib import kodi, library, service_main
