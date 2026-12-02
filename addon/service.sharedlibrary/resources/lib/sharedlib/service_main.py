@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Background service: keeps every TV in step, watches the safeguards, handles offline mode."""
+import threading
 import time
 
 import xbmc
@@ -76,6 +77,14 @@ class Service(xbmc.Monitor):
     # -- main loop ----------------------------------------------------------
     def run(self):
         kodi.log('Service started (version %s)' % kodi.ADDON_VERSION)
+        # Kodi's "Select first unwatched" when browsing (see firstunwatched.py); its own thread, it polls 3x a second.
+        try:
+            from . import firstunwatched
+            t = threading.Thread(target=firstunwatched.Helper().run, name='ksl-first-unwatched')
+            t.daemon = True
+            t.start()
+        except Exception as e:
+            kodi.log('First unwatched helper not started: %r' % e, xbmc.LOGWARNING)
         if self.waitForAbort(2):   # just enough for Kodi to finish starting
             return
         loops = 0

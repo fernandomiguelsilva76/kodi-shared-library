@@ -12,5 +12,6 @@
     <category label="General">
         <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs)" default=""/>
         <setting id="notify_new" type="bool" label="Show a notification when something new arrives in the library" default="true"/>
+        <setting id="fix_first_unwatched" type="bool" label="Select the first unwatched season/episode when opening a TV show (Kodi's setting, made to work when browsing)" default="true"/>
     </category>
 </settings>

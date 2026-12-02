@@ -478,6 +478,38 @@ class FirstUnwatchedTests(unittest.TestCase):
         self.assertIn('10%', diagnose.describe(dict(eps[2], label='Two')))
 
 
+class FirstUnwatchedHelperTests(unittest.TestCase):
+    def test_reads_the_list_and_moves_from_the_top(self):
+        import xbmc
+        from sharedlib import firstunwatched, kodi
+        labels = {'Container.NumItems': '3', 'Container.Content': 'episodes', 'ListItem.Label': '..',
+                  'System.CurrentControlId': '50'}
+        rows = [('..', '', '', ''), ('1x06. A', '1', '6', '1'), ('1x07. B', '1', '7', '0'), ('1x08. C', '1', '8', '0')]
+        for i, (lab, season, ep, pc) in enumerate(rows):
+            labels['Container.ListItemAbsolute(%d).Label' % i] = lab
+            labels['Container.ListItemAbsolute(%d).Season' % i] = season
+            labels['Container.ListItemAbsolute(%d).Episode' % i] = ep
+            labels['Container.ListItemAbsolute(%d).PlayCount' % i] = pc
+        done = []
+        old = (getattr(xbmc, 'getInfoLabel', None), getattr(xbmc, 'executebuiltin', None), kodi.rpc, kodi.log)
+        xbmc.getInfoLabel = lambda k: labels.get(k, '')
+        xbmc.executebuiltin = done.append
+        kodi.rpc = lambda m, p=None: {'value': 2 if p['setting'].endswith('selectfirstunwatcheditem') else 0}
+        kodi.log = lambda *a, **k: None
+        try:
+            items = firstunwatched.visible_items('episodes')
+            self.assertEqual([it['label'] for it in items], ['..', '1x06. A', '1x07. B', '1x08. C'])
+            helper = firstunwatched.Helper.__new__(firstunwatched.Helper)
+            helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1')
+            self.assertEqual(done, ['SetFocus(50,2,absolute)'])
+            done[:] = []
+            labels['ListItem.Label'] = '1x08. C'          # Kodi (or the user) already moved: leave it
+            helper.fix('videodb://tvshows/titles/1/-2/?tvshowid=1')
+            self.assertEqual(done, [])
+        finally:
+            xbmc.getInfoLabel, xbmc.executebuiltin, kodi.rpc, kodi.log = old
+
+
 class StartupNetworkTests(unittest.TestCase):
     def setUp(self):
         from sharedlib import kodi, library, service_main

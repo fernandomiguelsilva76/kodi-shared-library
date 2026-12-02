@@ -999,6 +999,27 @@ def check_first_unwatched():
              'TV show: %s (%s of %s episodes watched)' % (show['label'], show['watchedepisodes'], show['episode'])]
     offset = 1 if parent else 0
     path = 'videodb://tvshows/titles/%d/' % show['tvshowid']
+    # The way you browse: the TV shows list first, then the show opened inside the same window (the helper that
+    # fixes the selection is paused, to see what Kodi alone does).
+    home = xbmcgui.Window(10000)
+    home.setProperty('sharedlibrary.firstunwatched.pause', '1')
+    try:
+        _open_and_read('videodb://tvshows/titles/')
+        xbmc.executebuiltin('Container.Update(videodb://tvshows/titles/%d/)' % show['tvshowid'])
+        browsed = {}
+        mon = xbmc.Monitor()
+        for _ in range(20):
+            if mon.waitForAbort(0.5):
+                return
+            if xbmc.getInfoLabel('Container.FolderPath').startswith('videodb://tvshows/titles/%d/' % show['tvshowid']) and \
+                    not xbmc.getCondVisibility('Container.IsUpdating'):
+                break
+        mon.waitForAbort(1.5)
+        browsed = {'label': xbmc.getInfoLabel('ListItem.Label'), 'folder': xbmc.getInfoLabel('Container.FolderPath')}
+        lines += ['', 'Opened from the TV shows list (Kodi alone): selected %s  in %s' % (browsed['label'] or '?', browsed['folder'] or '?')]
+    finally:
+        home.clearProperty('sharedlibrary.firstunwatched.pause')
+    lines += ['', 'Opened directly:']
     for _ in range(2):
         seen = _open_and_read(path) or {}
         # A show with one season opens straight on its episodes (Kodi's "Flatten TV show seasons"): use what Kodi shows.
@@ -1014,8 +1035,7 @@ def check_first_unwatched():
                                                                   seen.get('count') or '?'))
         try:
             if int(seen.get('count') or 0) and int(seen['count']) < len(items):
-                lines.append('  Kodi shows only %s of the %d items: a filter is on (e.g. Unwatched), so the watched ones are '
-                             'hidden and the first item shown is already the first unwatched.' % (seen['count'], len(items)))
+                lines.append('  Kodi shows %s of the %d items (a filter such as Unwatched is on).' % (seen['count'], len(items)))
         except ValueError:
             pass
         if episodes_here or idx is None:
