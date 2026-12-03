@@ -259,6 +259,8 @@ class FakeConn(object):
             return [{'TRIGGER_NAME': k, 'ACTION_STATEMENT': v} for k, v in self.triggers.items()]
         if 'information_schema.ROUTINES' in sql and 'log_activity' in sql:
             return [{'n': '1' if self.history else '0'}]
+        if 'information_schema.ROUTINES' in sql and 'log_watched' in sql:
+            return [{'n': '1' if self.history == 'details' else '0'}]
         if sql.startswith('SHOW DATABASES'):
             return [{'d': d} for d in self.dbs]
         return []
@@ -311,6 +313,33 @@ class LogicTests(unittest.TestCase):
         self.assertTrue(any(q.startswith('DROP TRIGGER') and 'ksl_log_movie_add' in q for q in c.sql))
         self.assertIn("ksl-guard-v2", creates['ksl_guard_episode'])
         self.assertIn("(SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = OLD.idShow)", creates['ksl_guard_episode'])
+
+    def test_watched_trigger_records_genre_and_runtime(self):
+        # PC setup without log_watched: the old trigger (log_activity), unchanged.
+        c = FakeConn(history=True)
+        server.ensure_guard(c, 'myvideos131')
+        creates = {s.split('`.`')[1].split('`')[0]: s for s in c.sql if s.startswith('CREATE TRIGGER')}
+        self.assertNotIn('kodi_shared.log_watched', creates['ksl_log_watched'])
+        # With it: genre and running time of the movie or of the episode's show, recorded when watched.
+        c = FakeConn(history='details')
+        server.ensure_guard(c, 'myvideos131')
+        creates = {s.split('`.`')[1].split('`')[0]: s for s in c.sql if s.startswith('CREATE TRIGGER')}
+        t = creates['ksl_log_watched']
+        self.assertIn("CALL kodi_shared.log_watched(IF(IFNULL(NEW.playCount, 0) > 0, 'watched', 'unwatched')", t)
+        self.assertIn("(SELECT m.c14 FROM movie m WHERE m.idFile = NEW.idFile LIMIT 1), (SELECT m.c11 FROM movie m", t)
+        self.assertIn("(SELECT s.c08 FROM episode e JOIN tvshow s ON s.idShow = e.idShow WHERE e.idFile = NEW.idFile LIMIT 1)", t)
+        self.assertTrue(t.rstrip().endswith('END IF; END IF; END'))
+        self.assertEqual(t.count('BEGIN'), 1)
+        # Its marker keeps TVs on an older add-on (which look for ksl-log-v2) from replacing it, and the new
+        # add-on replaces the old trigger once the PC has log_watched.
+        self.assertIn("'ksl-log-v2 ksl-log-v3'", t)
+        old = "BEGIN SET @ksl_version = 'ksl-log-v2'; IF ... log_activity ... END"
+        c = FakeConn({'ksl_log_watched': old}, history='details')
+        server.ensure_guard(c, 'myvideos131')
+        self.assertTrue(any(q.startswith('DROP TRIGGER') and 'ksl_log_watched' in q for q in c.sql))
+        c = FakeConn({'ksl_log_watched': t.split(' FOR EACH ROW ', 1)[1]}, history='details')
+        server.ensure_guard(c, 'myvideos131')
+        self.assertFalse(any('ksl_log_watched' in q for q in c.sql if q.startswith(('DROP', 'CREATE'))))
 
     def test_history_query(self):
         c = FakeConn()

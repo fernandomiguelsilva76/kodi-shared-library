@@ -86,30 +86,56 @@ function Get-MovieTargets([string]$LocalFile, [string[]]$Shares) {
 function Get-Stats {
     $db = Get-VideoDb
     if (-not $db) { return @{ available = $false } }
+    # What was watched comes from the history (kodi_shared.activity): titles are often deleted once watched, and
+    # their watched state goes with them. The library only counts for plays from before the history began.
+    $act = [bool](Q "SHOW TABLES FROM kodi_shared LIKE 'activity'")
+    $details = $act -and [bool](Q "SHOW COLUMNS FROM kodi_shared.activity LIKE 'genre'")
+    $first = '9999-12-31'
+    if ($act) {
+        $r = Q "SELECT IFNULL(MIN(ts), '9999-12-31') FROM kodi_shared.activity WHERE kind = 'watched'"
+        if ($r -and "$($r[0][0])" -match '^\d{4}-\d{2}-\d{2}[ \d:.]*$') { $first = "$($r[0][0])" }
+    }
+    $w = "kind = 'watched' AND detail IN ('movie', 'episode') AND item NOT LIKE 'plugin://%'"
     $h = (Q ("SELECT IFNULL(SUM(CAST(IFNULL(NULLIF(c11, ''), '0') AS UNSIGNED)), 0), " +
-             "(SELECT IFNULL(SUM(CAST(IFNULL(NULLIF(c09, ''), '0') AS UNSIGNED)), 0) FROM $db.episode_view WHERE playCount > 0) " +
-             "FROM $db.movie_view WHERE playCount > 0"))[0]
+             "(SELECT IFNULL(SUM(CAST(IFNULL(NULLIF(c09, ''), '0') AS UNSIGNED)), 0) FROM $db.episode_view WHERE playCount > 0 AND lastPlayed < '$first'), " +
+             $(if ($details) { "(SELECT IFNULL(SUM(runtime), 0) FROM kodi_shared.activity WHERE $w AND detail = 'movie'), " +
+                               "(SELECT IFNULL(SUM(runtime), 0) FROM kodi_shared.activity WHERE $w AND detail = 'episode') " } else { "0, 0 " }) +
+             "FROM $db.movie_view WHERE playCount > 0 AND lastPlayed < '$first'"))[0]
+    if (-not $h) { $h = @(0, 0, 0, 0) }
     $since = "DATE_FORMAT(NOW() - INTERVAL 11 MONTH, '%Y-%m')"
     $added = Rows ("SELECT m, SUM(mv), SUM(ep) FROM (SELECT LEFT(dateAdded, 7) AS m, 1 AS mv, 0 AS ep FROM $db.movie_view " +
                    "UNION ALL SELECT LEFT(dateAdded, 7), 0, 1 FROM $db.episode_view) x WHERE m >= $since GROUP BY m ORDER BY m") @('month', 'movies', 'episodes')
-    $watched = Rows ("SELECT m, SUM(mv), SUM(ep) FROM (SELECT LEFT(lastPlayed, 7) AS m, 1 AS mv, 0 AS ep FROM $db.movie_view WHERE playCount > 0 " +
-                     "UNION ALL SELECT LEFT(lastPlayed, 7), 0, 1 FROM $db.episode_view WHERE playCount > 0) x " +
+    $parts = @("SELECT LEFT(lastPlayed, 7) AS m, 1 AS mv, 0 AS ep FROM $db.movie_view WHERE playCount > 0 AND lastPlayed < '$first'",
+               "SELECT LEFT(lastPlayed, 7), 0, 1 FROM $db.episode_view WHERE playCount > 0 AND lastPlayed < '$first'")
+    if ($act) { $parts += "SELECT LEFT(ts, 7), detail = 'movie', detail = 'episode' FROM kodi_shared.activity WHERE $w" }
+    $watched = Rows ("SELECT m, SUM(mv), SUM(ep) FROM (" + ($parts -join ' UNION ALL ') + ") x " +
                      "WHERE m >= $since GROUP BY m ORDER BY m") @('month', 'movies', 'episodes')
     $byTv = @()
     if (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'") {
         $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
                       "WHERE kind = 'watched' AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
     }
-    # Watched titles per genre: movies watched plus TV shows with an episode watched, from Kodi's own genre
-    # links (the genre text columns can be empty, and counting movies only left this empty when you watch shows).
-    $topGenres = Rows ("SELECT g.name, COUNT(*) FROM $db.genre_link gl JOIN $db.genre g ON g.genre_id = gl.genre_id " +
-                       "LEFT JOIN $db.movie_view m ON gl.media_type = 'movie' AND m.idMovie = gl.media_id " +
-                       "LEFT JOIN $db.tvshow_view s ON gl.media_type = 'tvshow' AND s.idShow = gl.media_id " +
-                       "WHERE IFNULL(m.playCount, 0) > 0 OR IFNULL(s.watchedcount, 0) > 0 " +
-                       "GROUP BY g.name ORDER BY COUNT(*) DESC, g.name LIMIT 8") @('genre', 'count')
+    # Genres of what was watched (each movie or episode watched counts once): from the history, which keeps them
+    # for titles deleted since (setup 1.5.21 / add-on 1.5.21), plus the library's genres for older plays.
+    $genres = @{}
+    foreach ($r in (Q ("SELECT g.name, COUNT(*) FROM (" +
+                       "SELECT gl.genre_id FROM $db.movie_view m JOIN $db.genre_link gl ON gl.media_type = 'movie' AND gl.media_id = m.idMovie " +
+                       "WHERE m.playCount > 0 AND m.lastPlayed < '$first' UNION ALL " +
+                       "SELECT gl.genre_id FROM $db.episode_view e JOIN $db.genre_link gl ON gl.media_type = 'tvshow' AND gl.media_id = e.idShow " +
+                       "WHERE e.playCount > 0 AND e.lastPlayed < '$first') x JOIN $db.genre g ON g.genre_id = x.genre_id GROUP BY g.name"))) {
+        if ($r[0]) { $genres[$r[0]] = [int]$r[1] + [int]$genres[$r[0]] }
+    }
+    if ($details) {
+        foreach ($r in (Q "SELECT genre, COUNT(*) FROM kodi_shared.activity WHERE $w AND IFNULL(genre, '') <> '' AND ts > NOW() - INTERVAL 365 DAY GROUP BY genre")) {
+            foreach ($g in ($r[0] -split '\s*/\s*')) { if ($g) { $genres[$g] = [int]$r[1] + [int]$genres[$g] } }
+        }
+    }
+    $topGenres = @($genres.GetEnumerator() | Sort-Object @{ Expression = { $_.Value }; Descending = $true }, @{ Expression = { $_.Key } } |
+                   Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value } })
     $waiting = Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), LEFT(dateAdded, 10), DATEDIFF(NOW(), dateAdded) FROM $db.movie_view " +
                      "WHERE IFNULL(playCount, 0) = 0 AND IFNULL(resumeTimeInSeconds, 0) = 0 ORDER BY dateAdded LIMIT 10") @('title', 'year', 'added', 'days')
-    return [ordered]@{ available = $true; movie_hours = [math]::Round([double]$h[0] / 3600, 1); episode_hours = [math]::Round([double]$h[1] / 3600, 1)
+    return [ordered]@{ available = $true; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
+                       episode_hours = [math]::Round(([double]$h[1] + [double]$h[3]) / 3600, 1)
                        added = $added; watched = $watched; by_tv = $byTv; genres = $topGenres; waiting = $waiting }
 }
 

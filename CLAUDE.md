@@ -53,7 +53,7 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 6) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 7) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
@@ -110,7 +110,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
   alteração por linha): o aviso de versão nova do dashboard mostra-as.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.20 (add-on 1.5.18, setup 1.5.20).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.21 (add-on e setup na 1.5.21).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -173,6 +173,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     descarregado sempre do URL fixo das releases deste repositório, nunca de um URL vindo da resposta, e só pelo
     dashboard local (não pelo do telemóvel).
 
+15. **Estatísticas do que foi visto vêm do histórico, não da biblioteca.** Em casa, o que é visto é apagado de
+    propósito pouco depois (o Kodi remove o título e o visto vai com ele). Por isso o trigger `ksl_log_watched` (v3,
+    add-on 1.5.21) chama `kodi_shared.log_watched`, que guarda em `activity` o género (`movie.c14` ou o `tvshow.c08`
+    da série) e a duração em segundos (`c11` / `c09`). `Get-Stats` lê vistos por mês, horas e géneros daí, e só usa a
+    biblioteca para o que foi visto antes do primeiro registo do histórico. O marcador do trigger v3 contém também
+    `ksl-log-v2`, para as TVs com add-on antigo não o substituírem.
+
 ## Pendentes
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
@@ -180,6 +187,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   - o arranque do Kodi sem rede (add-on 1.5.8);
   - o Refresh ratings e o rating IMDb no Kodi (setup 1.5.10);
   - a marca "Playing" na biblioteca do PC (setup 1.5.11).
+- **Confirmar o trigger v3 numa base real** (só testado com o MySQL simulado): depois de ver algo numa TV com o
+  add-on 1.5.21, `kodi_shared.activity` deve ter `genre` e `runtime` preenchidos nessa linha.
 - **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a
   `$script:RatingSchemas` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
 - **Partilha com a comunidade:** discutida e adiada por decisão do utilizador.

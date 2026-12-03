@@ -131,6 +131,9 @@ def compare_sources(mine, canonical):
 
 # -- mass delete guard ------------------------------------------------------
 LOG_VERSION = 'ksl-log-v2'   # bumping it makes every TV re-create the history triggers
+# The watched trigger that also records genres and running time (needs kodi_shared.log_watched, PC setup 1.5.21).
+# Its marker also contains LOG_VERSION, so TVs still on an older add-on leave it in place instead of replacing it.
+WATCHED_VERSION = 'ksl-log-v3'
 
 # "Show S01E08 - Title" for an episode row available as alias {r}
 _EPISODE_NAME = ("CONCAT(COALESCE((SELECT NULLIF(s.c00, '') FROM tvshow s WHERE s.idShow = {r}.idShow), 'unknown show'), "
@@ -174,6 +177,28 @@ LOG_TRIGGERS = {
 }
 
 
+# Titles are often deleted once watched: genres and running time are recorded at that moment (movie: c14 genre,
+# c11 seconds; episode: the show's c08 genre, c09 seconds). Plays outside the library (trailers) are not logged.
+_WATCHED_KIND = "IF(IFNULL(NEW.playCount, 0) > 0, 'watched', 'unwatched')"
+WATCHED_DETAILS_TRIGGER = (
+    "IF IFNULL(NEW.playCount, 0) <> IFNULL(OLD.playCount, 0) THEN "
+    "IF EXISTS (SELECT 1 FROM movie m WHERE m.idFile = NEW.idFile) THEN "
+    "CALL kodi_shared.log_watched(%(kind)s, (SELECT %(movie)s FROM movie m WHERE m.idFile = NEW.idFile LIMIT 1), 'movie', "
+    "(SELECT m.c14 FROM movie m WHERE m.idFile = NEW.idFile LIMIT 1), (SELECT m.c11 FROM movie m WHERE m.idFile = NEW.idFile LIMIT 1)); "
+    "ELSEIF EXISTS (SELECT 1 FROM episode e WHERE e.idFile = NEW.idFile) THEN "
+    "CALL kodi_shared.log_watched(%(kind)s, (SELECT %(episode)s FROM episode e WHERE e.idFile = NEW.idFile LIMIT 1), 'episode', "
+    "(SELECT s.c08 FROM episode e JOIN tvshow s ON s.idShow = e.idShow WHERE e.idFile = NEW.idFile LIMIT 1), "
+    "(SELECT e.c09 FROM episode e WHERE e.idFile = NEW.idFile LIMIT 1)); "
+    "END IF; END IF;"
+    % {'kind': _WATCHED_KIND, 'movie': _MOVIE_NAME.format(r='m'), 'episode': _EPISODE_NAME.format(r='e')})
+
+
+def watched_details_available(conn):
+    v = conn.scalar("SELECT COUNT(*) FROM information_schema.ROUTINES "
+                    "WHERE ROUTINE_SCHEMA = 'kodi_shared' AND ROUTINE_NAME = 'log_watched'")
+    return bool(v and int(v))
+
+
 def history_available(conn):
     v = conn.scalar("SELECT COUNT(*) FROM information_schema.ROUTINES "
                     "WHERE ROUTINE_SCHEMA = 'kodi_shared' AND ROUTINE_NAME = 'log_activity'")
@@ -197,8 +222,12 @@ def ensure_guard(conn, db_name):
                 % (db_name, tbl, pk, GUARD_VERSION, info))
         wanted['ksl_guard_%s' % tbl] = ('BEFORE DELETE', tbl, body, GUARD_VERSION)
     if history_available(conn):
+        details = watched_details_available(conn)
         for name, (timing, tbl, stmts) in LOG_TRIGGERS.items():
-            wanted[name] = (timing, tbl, "BEGIN SET @ksl_version = '%s'; %s END" % (LOG_VERSION, stmts), LOG_VERSION)
+            version, marker = LOG_VERSION, LOG_VERSION
+            if name == 'ksl_log_watched' and details:
+                stmts, version, marker = WATCHED_DETAILS_TRIGGER, '%s %s' % (LOG_VERSION, WATCHED_VERSION), WATCHED_VERSION
+            wanted[name] = (timing, tbl, "BEGIN SET @ksl_version = '%s'; %s END" % (version, stmts), marker)
 
     guarded = []
     for name in sorted(wanted):

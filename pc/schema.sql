@@ -101,6 +101,11 @@ CREATE TABLE IF NOT EXISTS activity (
   KEY k_ts (ts),
   KEY k_kind (kind, ts)
 ) ENGINE=InnoDB;
+-- Genres and running time of what was watched (log_watched): titles are often deleted once watched, and the
+-- statistics still need them.
+ALTER TABLE activity
+  ADD COLUMN IF NOT EXISTS genre   VARCHAR(255) NULL,
+  ADD COLUMN IF NOT EXISTS runtime INT NULL;
 
 -- Mass-delete guard limits (per library table, within a window of minutes).
 -- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
@@ -199,9 +204,24 @@ BEGIN
   END IF;
 END $$
 
+-- A movie or episode watched (or marked unwatched), with its genres and running time in seconds. Called by the
+-- TVs' watched trigger (add-on 1.5.21 or newer); never raises an error, like log_activity.
+DROP PROCEDURE IF EXISTS log_watched $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE log_watched(IN p_kind VARCHAR(32), IN p_item VARCHAR(512), IN p_detail VARCHAR(255),
+                                                        IN p_genre VARCHAR(1024), IN p_runtime VARCHAR(64))
+SQL SECURITY DEFINER
+BEGIN
+  DECLARE CONTINUE HANDLER FOR SQLEXCEPTION BEGIN END;
+  IF p_item IS NOT NULL AND TRIM(p_item) <> '' THEN
+    INSERT INTO kodi_shared.activity (ts, kind, item, detail, client, genre, runtime)
+      VALUES (NOW(3), LEFT(p_kind, 32), LEFT(p_item, 512), LEFT(p_detail, 255), USER(), NULLIF(LEFT(TRIM(p_genre), 255), ''),
+              IF(TRIM(p_runtime) REGEXP '^[0-9]{1,7}$', CAST(TRIM(p_runtime) AS UNSIGNED), NULL));
+  END IF;
+END $$
+
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '6') ON DUPLICATE KEY UPDATE v = '6';
+INSERT INTO meta (k, v) VALUES ('schema_version', '7') ON DUPLICATE KEY UPDATE v = '7';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

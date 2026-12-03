@@ -39,7 +39,7 @@ function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
     if ($Sql -match "^SHOW (TABLES|COLUMNS)") { return ,@(,@('x')) }
     $rows = @()
     # Aggregates (COUNT, SUM) and the single guard_override row always answer exactly one row.
-    if ($Sql -match '^SELECT (\(SELECT COUNT|COUNT\(|IFNULL\(SUM|IFNULL\(MAX)') { return ,@(,@('1', '1', '1', '1', '1')) }
+    if ($Sql -match '^SELECT (\(SELECT COUNT|COUNT\(|IFNULL\(SUM|IFNULL\(MAX|IFNULL\(MIN)') { return ,@(,@('1', '1', '1', '1', '1')) }
     if ($Sql -match 'guard_override') { return ,@(,@('', '0', '')) }
     # The right columns for the queries whose values are converted or mapped to files.
     $row = if ($Sql -match '^SELECT idMovie') { @('5', 'One', '2020', '2026-01-01', '300', 'nfs://pc/x/MEDIA/MOVIES/One (2020)/', 'One (2020).mkv') }
