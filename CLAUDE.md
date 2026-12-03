@@ -109,7 +109,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages.
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.18 (add-on e setup na 1.5.18).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.19 (add-on 1.5.18, setup 1.5.19).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

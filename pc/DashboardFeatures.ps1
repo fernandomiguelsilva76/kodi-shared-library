@@ -100,12 +100,13 @@ function Get-Stats {
         $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
                       "WHERE kind = 'watched' AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
     }
-    $genres = @{}
-    foreach ($r in (Q "SELECT IFNULL(c14, '') FROM $db.movie_view WHERE playCount > 0")) {
-        foreach ($g in ($r[0] -split '\s*/\s*')) { if ($g) { $genres[$g] = 1 + [int]$genres[$g] } }
-    }
-    $topGenres = @($genres.GetEnumerator() | Sort-Object Value -Descending | Select-Object -First 8 |
-                   ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value } })
+    # Watched titles per genre: movies watched plus TV shows with an episode watched, from Kodi's own genre
+    # links (the genre text columns can be empty, and counting movies only left this empty when you watch shows).
+    $topGenres = Rows ("SELECT g.name, COUNT(*) FROM $db.genre_link gl JOIN $db.genre g ON g.genre_id = gl.genre_id " +
+                       "LEFT JOIN $db.movie_view m ON gl.media_type = 'movie' AND m.idMovie = gl.media_id " +
+                       "LEFT JOIN $db.tvshow_view s ON gl.media_type = 'tvshow' AND s.idShow = gl.media_id " +
+                       "WHERE IFNULL(m.playCount, 0) > 0 OR IFNULL(s.watchedcount, 0) > 0 " +
+                       "GROUP BY g.name ORDER BY COUNT(*) DESC, g.name LIMIT 8") @('genre', 'count')
     $waiting = Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), LEFT(dateAdded, 10), DATEDIFF(NOW(), dateAdded) FROM $db.movie_view " +
                      "WHERE IFNULL(playCount, 0) = 0 AND IFNULL(resumeTimeInSeconds, 0) = 0 ORDER BY dateAdded LIMIT 10") @('title', 'year', 'added', 'days')
     return [ordered]@{ available = $true; movie_hours = [math]::Round([double]$h[0] / 3600, 1); episode_hours = [math]::Round([double]$h[1] / 3600, 1)
