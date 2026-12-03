@@ -113,7 +113,7 @@ function Get-Stats {
     $byTv = @()
     if (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'") {
         $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
-                      "WHERE kind = 'watched' AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
+                      "WHERE $w AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
     }
     # Genres of what was watched (each movie or episode watched counts once): from the history, which keeps them
     # for titles deleted since (setup 1.5.21 / add-on 1.5.21), plus the library's genres for older plays.

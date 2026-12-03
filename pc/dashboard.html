@@ -845,7 +845,10 @@ async function loadStats() {
     + kpi('Waiting to be watched', (st.waiting || []).length ? ((st.waiting[0].days || 0) + ' days') : '–', 'the oldest unwatched movie');
   chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
   $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvName(r.client), r => (+r.movies) + (+r.episodes));
-  $('#statGenres').innerHTML = hbars(st.genres || [], r => r.genre, r => +r.count);
+  $('#statGenres').innerHTML = (st.genres || []).length ? hbars(st.genres, r => r.genre, r => +r.count)
+    : '<p class="muted">Nothing yet. Genres are recorded as things are watched on TVs with the add-on 1.5.21 or newer (titles deleted before that have no genre).</p>';
+  if (wm + we > 0 && !(st.movie_hours + st.episode_hours))
+    $('#statKpis .kpi .hint').textContent = 'recorded as things are watched (add-on 1.5.21 or newer)';
   $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="hbar" style="grid-template-columns:1fr auto"><span class="strong">${esc(w.title)} <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';
 }
 
