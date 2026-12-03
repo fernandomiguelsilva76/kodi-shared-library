@@ -5,6 +5,10 @@ sessões e o porquê das decisões estão em `docs/HISTORIA.md`.
 
 - **Língua:** a interface (add-on, dashboard, mensagens, README) é em **inglês**; com o utilizador fala-se em
   **português**.
+- **`docs/HISTORIA.md` sempre atualizada:** em cada alteração publicada (ou decisão tomada com o utilizador),
+  acrescentar na secção da sessão em curso o pedido, o que foi feito, a decisão e o porquê, o que foi abandonado e
+  os pendentes, no mesmo commit ou logo a seguir. Uma sessão nova começa uma secção nova com a data; nunca apagar
+  o que lá está.
 - **Segredos:** nunca escrever chaves, palavras-passe, tokens, IPs ou dados de contas em ficheiros do repositório,
   commits ou documentação.
 

@@ -100,7 +100,7 @@
 4. "Select first unwatched" nas séries não funcionava em nenhuma TV, com a opção em "Always" e o skin Estuary.
 5. "Most watched genres" vazio nas estatísticas do PC.
 6. Um aviso de versão nova no dashboard, com forma de atualizar, como no Inbox Focus.
-7. Saber se os `.md` estavam a ser atualizados com as conversas e decisões.
+7. Saber se os `.md` estavam a ser atualizados com as conversas e decisões. Decisão: a `HISTORIA.md` passa a ser atualizada sempre, a cada alteração ou decisão, sem ser preciso pedir (regra escrita no topo do `CLAUDE.md`).
 
 ### O que foi feito, por versão
 
