@@ -153,6 +153,7 @@
 - **Porque não esperou.** A espera de 2 minutos é pela rede. A pergunta "Close Kodi" só aparece quando o servidor já responde; neste caso a rede voltou segundos depois de o Kodi arrancar, tarde demais para ele.
 - **Não há retry possível dentro do Kodi.** Confirmado no código do Kodi 21: quando a base falha no arranque, o `CDatabaseManager` marca-a como falhada e não volta a tentar até o Kodi ser aberto de novo. Recarregar o mesmo perfil não reabre as bases (`LoadProfile` sai logo quando o perfil já está ativo).
 - **A solução é evitar o problema.** A opção "Wait for network" do Kodi (`powermanagement.waitfornetwork`, 0 a 30 segundos, 0 por omissão) faz o Kodi esperar por uma ligação de rede **antes** de abrir as bases de dados. O add-on põe-na a 30 segundos.
+  - **Sem atraso com rede.** O Kodi verifica logo à primeira e depois de 200 em 200 ms, e avança assim que há ligação: os 30 segundos são só o máximo (pergunta do utilizador).
   - **Limite:** só espera até haver uma ligação de rede, não até o servidor responder. Se a rede demorar mais de 30 segundos, o aviso "Close Kodi" continua lá como recurso.
   - **Na primeira vez** a opção só vale a partir do arranque seguinte, porque o Kodi já arrancou quando o add-on a liga.
 - **"Web server failed to start"** é uma mensagem do próprio Kodi (o servidor web interno, usado por comandos no telemóvel) quando arranca sem rede. O add-on não depende dele.
