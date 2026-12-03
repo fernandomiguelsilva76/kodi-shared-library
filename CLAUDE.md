@@ -108,8 +108,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `addon/service.sharedlibrary/addon.xml`, e fazer push para `main`. O CI cria a release `vX.Y.Z` com o instalador,
   o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages.
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
-  vem da tag.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.19 (add-on 1.5.18, setup 1.5.19).
+  vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
+  alteração por linha): o aviso de versão nova do dashboard mostra-as.
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.20 (add-on 1.5.18, setup 1.5.20).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -166,6 +167,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     (nenhuma linha destacada). O helper devolve o foco à vista visível do Estuary (`VIEW_IDS`) depois de fechar o
     diálogo "Loading", e move o cursor para o primeiro por ver se o Kodi o deixou no topo. Desliga-se em
     Settings > General. A verificação em This TV > Check "Select first unwatched" mostra o que aconteceu.
+
+14. **Aviso de versão nova no dashboard do PC** (`Get-UpdateInfo` / `Install-Update` em `Start-KodiDashboard.ps1`).
+    Lê `releases/latest` do repositório público (um GET, nada é enviado; cache de 30 min). O instalador é
+    descarregado sempre do URL fixo das releases deste repositório, nunca de um URL vindo da resposta, e só pelo
+    dashboard local (não pelo do telemóvel).
 
 ## Pendentes
 

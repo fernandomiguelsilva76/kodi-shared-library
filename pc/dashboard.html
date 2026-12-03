@@ -289,6 +289,7 @@
   <div class="spacer"></div>
   <span class="badge brand ro-badge">Read-only</span>
   <span class="updated" id="updated"></span>
+  <button class="btn primary" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span>New version</span></button>
   <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="hide-sm">Refresh</span></button>
   <a class="btn ro-badge" href="/logout">Sign out</a>
   <button class="btn act" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg><span class="hide-sm">Stop</span></button>
@@ -504,6 +505,16 @@
       <input type="text" id="rsConfirm" autocomplete="off" spellcheck="false"></div>
   </div>
   <div class="d-f"><button class="btn" id="rsCancel">Cancel</button><button class="btn primary" id="rsGo" disabled>Restore</button></div>
+</dialog>
+<dialog id="updDlg" aria-labelledby="upTitle">
+  <div class="d-b">
+    <h3 id="upTitle" style="color:var(--ink)">Kodi Shared Library <span id="upVer"></span></h3>
+    <p class="muted" id="upSub" style="margin-top:0"></p>
+    <p class="section-title">What changes</p>
+    <ul id="upNotes" style="margin:0 0 14px;padding-left:20px"></ul>
+    <p class="muted" style="margin:0">Install downloads the installer from the project's GitHub page and opens it on this PC. Settings, library and backups are kept. This page stops while it installs and comes back by itself.</p>
+  </div>
+  <div class="d-f"><a class="btn" id="upPage" target="_blank" rel="noopener">Release page</a><span style="flex:1"></span><button class="btn" id="upClose">Later</button><button class="btn primary" id="upGo">Install now</button></div>
 </dialog>
 <dialog id="detailDlg" class="detail" aria-labelledby="dtTitle"><div id="detailBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
@@ -1215,7 +1226,40 @@ const spy = new IntersectionObserver(es => es.forEach(en => {
 }), {rootMargin: '-30% 0px -60% 0px'});
 ['overview', 'tvs', 'updates', 'safeguards', 'backups', 'stats', 'downloads', 'cleanup', 'filehealth', 'history', 'library', 'settings'].forEach(id => spy.observe(document.getElementById(id)));
 
-load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig()]))
+/* ---------- new version ---------- */
+let upd = null;
+async function checkUpdate(force) {
+  if (READONLY) return;
+  try { upd = await api('/api/update' + (force ? '?force=1' : '')); }
+  catch (e) { if (force) toast('Could not check for a new version: ' + e.message); return; }
+  $('#newVersion').hidden = !upd.available;
+  if (upd.available) $('#newVersion span').textContent = 'New version ' + upd.latest;
+  if (!force) return;
+  if (!upd.ok) toast('Could not check for a new version (no internet?). Try again later.');
+  else if (upd.available) showUpdate();
+  else toast(`v${upd.current} is the latest version.`);
+}
+function showUpdate() {
+  if (!upd) return;
+  $('#upVer').textContent = upd.latest;
+  $('#upSub').textContent = `You have v${upd.current}` + (upd.published ? ` · released on ${upd.published}` : '');
+  $('#upNotes').innerHTML = (upd.notes || []).length ? upd.notes.map(n => `<li>${esc(n)}</li>`).join('') : '<li class="muted">See the release page.</li>';
+  $('#upPage').href = upd.page;
+  $('#upGo').disabled = !upd.file;
+  $('#upGo').title = upd.file ? '' : 'The installer is still being built: try again in a few minutes.';
+  $('#updDlg').showModal();
+}
+$('#newVersion').onclick = showUpdate;
+$('#upClose').onclick = () => $('#updDlg').close();
+$('#upGo').onclick = e => act(e.currentTarget, '/api/update/install', {}, r => { if (r.ok) $('#updDlg').close(); });
+if (!READONLY) {
+  const foot = $('#foot');
+  foot.style.cursor = 'pointer'; foot.title = 'Click to check for a new version';
+  foot.onclick = () => checkUpdate(true);
+  setInterval(() => checkUpdate(false), 30 * 60000);
+}
+
+load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig(), checkUpdate(false)]))
   .catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
 setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().catch(() => {}); loadHistory().catch(() => {}); } }, 60000);
 

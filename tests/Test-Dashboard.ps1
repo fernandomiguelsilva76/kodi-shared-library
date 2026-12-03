@@ -74,6 +74,16 @@ function Assert-List($json, [string]$path, [string]$label) {
     if ($raw -notmatch '^\[') { Write-Host "FAIL $label $path is not a list: $($raw.Substring(0, [math]::Min(80, $raw.Length)))"; $script:fail++ }
 }
 
+# New version check: version comparison, and a failed check (no GitHub here) answers without throwing.
+foreach ($t in @(@('1.5.20', '1.5.19', $true), @('v1.6.0', '1.5.19', $true), @('1.5.19', '1.5.19', $false), @('1.5.9', '1.5.19', $false), @('1.6.0', 'dev', $false))) {
+    if ((Test-NewerVersion $t[0] $t[1]) -ne $t[2]) { Write-Host "FAIL Test-NewerVersion $($t[0]) vs $($t[1])"; $fail++ }
+}
+$up = Get-Data '/api/update' $Req
+if (-not $up -or $up.current -ne 'test' -or $up.available) { Write-Host "FAIL /api/update without GitHub: $(ConvertTo-Json $up -Compress)"; $fail++ }
+$ReadOnlyServer = $true
+if ((Get-Data '/api/update' $Req) -ne $NotFound) { Write-Host 'FAIL /api/update must not exist on the phone'; $fail++ }
+$ReadOnlyServer = $false
+
 foreach ($n in 0, 1, 2) {
     $script:Rows = $n
     $label = "[$n rows]"

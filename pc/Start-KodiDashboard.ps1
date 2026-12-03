@@ -368,6 +368,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
         '/api/ratings/main' { return @{ ok = $true; message = (Save-MainRating ([string]$Body.main)) } }
+        '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
@@ -461,6 +462,65 @@ function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {
     $Ctx.Response.Close()
 }
 
+# ---------------------------------------------------------------- new version of the app
+# Reads the latest release of the public GitHub repository (a plain GET, nothing is sent), at most every 30 min.
+function Test-NewerVersion([string]$Latest, [string]$Current) {
+    $a = $Latest.TrimStart('v') -as [version]; $b = $Current.TrimStart('v') -as [version]
+    return [bool]($a -and $b -and $a -gt $b)
+}
+
+function Get-UpdateInfo([switch]$Force) {
+    $repo = 'fernandomiguelsilva76/kodi-shared-library'
+    if (-not $script:UpdateCache) { $script:UpdateCache = @{ at = [datetime]::MinValue; ttl = 0; data = $null; ok = $false; checked = '' } }
+    $c = $script:UpdateCache
+    if ($Force -or ((Get-Date) - $c.at).TotalSeconds -ge $c.ttl) {
+        try {
+            [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+            $r = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -TimeoutSec 6 `
+                     -Headers @{ 'User-Agent' = 'KodiSharedLibrary'; Accept = 'application/vnd.github+json' }
+            $ver = "$($r.tag_name)".TrimStart('v')
+            if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "unexpected release tag '$($r.tag_name)'" }
+            $file = "KodiSharedLibrary-Setup-$ver.exe"
+            $asset = @($r.assets) | Where-Object { $_.name -eq $file } | Select-Object -First 1
+            $notes = @("$($r.body)" -split "`r?`n" | ForEach-Object { $_.Trim() -replace '^[-*]\s+', '' } | Where-Object { $_ } | Select-Object -First 12)
+            $pub = $r.published_at
+            $pub = if ($pub -is [datetime]) { $pub.ToString('yyyy-MM-dd') } elseif ("$pub".Length -ge 10) { "$pub".Substring(0, 10) } else { '' }
+            $c.data = @{ latest = $ver; notes = $notes; published = $pub; page = "https://github.com/$repo/releases/tag/v$ver"
+                         file = $(if ($asset) { $file } else { '' }) }
+            $c.ok = $true; $c.ttl = 1800
+        } catch {
+            $c.ok = $false; $c.ttl = 600
+            try { Write-DashLog "new version check failed: $($_.Exception.GetBaseException().Message)" } catch { }
+        }
+        $c.at = Get-Date; $c.checked = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    }
+    $d = $c.data
+    $available = [bool]($d -and (Test-NewerVersion $d.latest $AppVersion))
+    return [ordered]@{ current = $AppVersion; ok = $c.ok; checked = $c.checked; available = $available
+                       latest = $(if ($d) { $d.latest } else { '' }); published = $(if ($d) { $d.published } else { '' })
+                       notes = @($(if ($d) { $d.notes })); page = $(if ($d) { $d.page } else { "https://github.com/$repo/releases" })
+                       file = $(if ($available) { $d.file } else { '' }) }
+}
+
+# Downloads the installer of the new version from the project's GitHub releases and opens it on this PC.
+function Install-Update {
+    $u = Get-UpdateInfo -Force
+    if (-not $u.ok) { throw 'Could not reach GitHub to check for a new version. Try again later.' }
+    if (-not $u.available) { throw "There is no new version: v$AppVersion is the latest." }
+    if (-not $u.file) { throw "Version $($u.latest) has no installer yet (it is still being built). Try again in a few minutes." }
+    $dir = Join-Path $env:TEMP 'KodiSharedLibrary-update'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $dest = Join-Path $dir $u.file
+    $url = "https://github.com/fernandomiguelsilva76/kodi-shared-library/releases/download/v$($u.latest)/$($u.file)"
+    $old = $ProgressPreference; $ProgressPreference = 'SilentlyContinue'   # the progress bar makes 5.1 downloads very slow
+    try { Invoke-WebRequest $url -OutFile $dest -UseBasicParsing -TimeoutSec 300 -Headers @{ 'User-Agent' = 'KodiSharedLibrary' } }
+    finally { $ProgressPreference = $old }
+    if ((Get-Item $dest).Length -lt 500KB) { Remove-Item $dest -Force; throw 'The download is incomplete. Try again.' }
+    Write-DashLog "installing version $($u.latest)"
+    Start-Process $dest
+    return "Version $($u.latest) downloaded. The installer is open on this PC: follow it. Settings, library and backups are kept; this page stops while it installs and comes back by itself."
+}
+
 # Lists are returned with the comma operator: PowerShell unrolls a function's output, so without it an
 # empty list became "nothing" (answered 404) and a one-item list became a plain object (the page broke).
 $NotFound = '__ksl_not_found__'
@@ -468,6 +528,15 @@ function Get-Data([string]$Path, $Req) {
     $q = $Req.QueryString
     switch ($Path) {
         '/api/ping' { return @{ ok = $true } }
+        '/api/update' {
+            if ($ReadOnlyServer) { return $NotFound }
+            if ($Demo) {
+                return [ordered]@{ current = $AppVersion; ok = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); available = $true; latest = '9.9.9'
+                                   published = (Get-Date -Format 'yyyy-MM-dd'); notes = @('Demo: what changes in the new version shows here.')
+                                   page = 'https://github.com/fernandomiguelsilva76/kodi-shared-library/releases'; file = 'KodiSharedLibrary-Setup-9.9.9.exe' }
+            }
+            return Get-UpdateInfo -Force:($q['force'] -eq '1')
+        }
         '/api/overview' { return $(if ($Demo) { Get-DemoOverview } else { Get-Overview }) }
         '/api/movies'   { return ,@($(if ($Demo) { Get-DemoTitles 'movies' } else { Get-Titles 'movies' })) }
         '/api/tvshows'  { return ,@($(if ($Demo) { Get-DemoTitles 'tvshows' } else { Get-Titles 'tvshows' })) }
