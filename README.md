@@ -154,8 +154,10 @@ library for now**. When the server is back it offers to switch back, carrying ov
 Kodi opens the shared library only once, when it starts. If the network was not ready then, its library stays empty
 even after the network is back; the add-on notices (the server has titles, Kodi shows none) and offers to close Kodi
 so it opens with the library (on Android TV Kodi cannot restart itself: open it again).
-To avoid this, the add-on turns on Kodi's own **Wait for network** (Settings > System > Power saving, 30 seconds):
-Kodi then waits for the network before it opens the library. It can be turned off in the add-on settings (General).
+The add-on turns on Kodi's own **Wait for network** (Settings > System > Power saving, 30 seconds), which helps when
+the network is known but not connected yet. On Android TV it does not help when the TV has no network at all when
+Kodi starts (Kodi then skips the wait). To avoid it: open Kodi once the TV shows it is connected, keep the TV's
+network on in standby, or use a network cable.
 
 ## Going back to the local library
 

@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.24)
+## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.25)
 
 ### O que foi pedido
 
@@ -104,6 +104,7 @@
 8. Depois da 1.5.21: as estatísticas mostravam vistos, mas horas a 0, géneros vazios e 10 vistos por TV contra 7 nos totais.
 9. Um botão para verificar à mão se há versão nova (até aí, só clicando na versão no fundo da página, que ninguém descobre).
 10. O Kodi arrancou sem rede (add-on 1.5.18), mostrou "Web server failed to start" e o add-on propôs fechar o Kodi quase logo, sem esperar os 2 minutos. Pedido: um mecanismo de retry, ou algo melhor.
+11. Com a 1.5.24 "não funcionou": "Web server failed to start" mal o Kodi arranca, add-on 1.5.24, "Wait for network" a 30, três arranques.
 
 ### O que foi feito, por versão
 
@@ -120,6 +121,7 @@
 | Setup 1.5.22 | Depois de instalar a 1.5.21, o utilizador viu 2 filmes e 5 episódios vistos, mas 10 em "Watched per TV": essa contagem incluía trailers do YouTube. Passou a usar o mesmo filtro. Géneros e horas vazios passam a explicar que são gravados a partir do add-on 1.5.21. |
 | Setup 1.5.23 | Botão "Check for updates" no topo, ao lado de Refresh (primeiro foi posto em Settings, mas o utilizador preferiu no topo, junto ao botão "New version"). A dica do botão mostra a versão instalada e a última verificação. |
 | Add-on 1.5.24 | O add-on liga a opção do próprio Kodi "Wait for network" (30 segundos) em cada TV que usa a biblioteca partilhada, e a mensagem "Close Kodi" passa a explicar que a rede chegou depois do Kodi. Pode ser desligado nas definições do add-on (General). |
+| Add-on 1.5.25 | A mensagem "Close Kodi" deixa de prometer que não volta a acontecer e diz como evitar: abrir o Kodi depois de a TV mostrar que tem rede, ou manter a rede ligada em standby (ou usar cabo). |
 
 ### Decisões técnicas e porquê
 
@@ -156,6 +158,8 @@
   - **Sem atraso com rede.** O Kodi verifica logo à primeira e depois de 200 em 200 ms, e avança assim que há ligação: os 30 segundos são só o máximo (pergunta do utilizador).
   - **Limite:** só espera até haver uma ligação de rede, não até o servidor responder. Se a rede demorar mais de 30 segundos, o aviso "Close Kodi" continua lá como recurso.
   - **Na primeira vez** a opção só vale a partir do arranque seguinte, porque o Kodi já arrancou quando o add-on a liga.
+- **Não funcionou nas TVs (confirmado no código do Kodi para Android).** O Kodi lê a lista de redes do Android uma única vez, ao arrancar. Se a TV ainda não tem nenhuma rede nesse instante, a lista fica vazia e o "Wait for network" é saltado logo (`if (!IsAvailable()) return;`); a rede que chega depois nunca entra nessa lista. Só ajuda quando a rede já é conhecida mas ainda não está ligada. Ficou ligado porque não faz mal, mas a mensagem da 1.5.24 prometia demais e foi corrigida na 1.5.25.
+- **O que resta.** O add-on só arranca depois de o Kodi abrir as bases, por isso não pode evitar isto. As soluções são do lado da TV: abrir o Kodi depois de a rede estar ligada, manter a rede ligada em standby, ou usar cabo. O aviso "Close Kodi" fica como recurso.
 - **"Web server failed to start"** é uma mensagem do próprio Kodi (o servidor web interno, usado por comandos no telemóvel) quando arranca sem rede. O add-on não depende dele.
 
 ### O que foi tentado e abandonado
@@ -172,7 +176,7 @@
   - o trigger v3 numa base real (só testado com o MySQL simulado): depois de ver algo com o add-on e o setup 1.5.21, a linha nova do histórico deve ter género e duração, e os géneros devem aparecer no dashboard;
   - "Select first unwatched" nas outras duas TVs, depois de atualizarem para a 1.5.18 ou mais recente;
   - o botão "Install now" (a verificação foi testada contra o GitHub real, a instalação não);
-  - o "Wait for network" a 30 segundos (1.5.24): ligar a TV com o Kodi a abrir logo, e confirmar que a biblioteca aparece;
+  - o "Wait for network" a 30 segundos (1.5.24) foi testado pelo utilizador e não resolve quando a TV arranca sem nenhuma rede (ver acima);
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.
 - **Kodi 22:** como na sessão anterior.

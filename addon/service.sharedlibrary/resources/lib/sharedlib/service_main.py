@@ -16,8 +16,9 @@ START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a sc
 STARTUP_WAIT_SECONDS = 120            # at Kodi start, wait this long for the network before offering the local library
 STARTUP_RETRY_SECONDS = 5
 # Kodi's own "Wait for network" (Settings > System > Power saving, 0-30 s): Kodi waits for a network connection
-# before it opens its databases. Without it, a TV whose Wi-Fi comes up a moment after Kodi leaves the shared
-# library empty until Kodi is opened again (Kodi never retries a database that failed at start).
+# before it opens its databases (Kodi never retries a database that failed at start). Limit on Android: Kodi lists
+# the networks once, when it starts; if Android has none yet, the list is empty and Kodi skips the wait. It only
+# helps when the network is known but not connected yet.
 WAIT_FOR_NETWORK_SECONDS = 30
 
 
@@ -374,12 +375,10 @@ class Service(xbmc.Monitor):
         return True
 
     def missed_library_message(self):
-        text = ('The network came up a moment after Kodi started, so Kodi could not open the shared library and it '
-                'looks empty. Kodi only opens it when it starts.\n\nClose Kodi now and open it again to load the library?')
-        if self.wait_for_network_set:
-            text += ('\n\nKodi now waits up to %d seconds for the network when it starts (Settings > System > '
-                     'Power saving), so this should not happen again.' % WAIT_FOR_NETWORK_SECONDS)
-        return text
+        return ('The network came up a moment after Kodi started, so Kodi could not open the shared library and it '
+                'looks empty. Kodi only opens it when it starts.\n\nClose Kodi now and open it again to load the library?'
+                '\n\nTo avoid it: open Kodi once the TV shows it is connected, or keep the TV\'s network on in standby '
+                '(or use a network cable).')
 
     def kodi_missed_library(self, conn, db):
         """True when the server has titles but Kodi shows none: Kodi could not open the shared library when it

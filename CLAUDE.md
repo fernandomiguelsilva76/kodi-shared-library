@@ -114,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
   alteração por linha): o aviso de versão nova do dashboard mostra-as.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.24 (add-on 1.5.24, setup 1.5.24).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.25 (add-on 1.5.25, setup 1.5.25).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -157,6 +157,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
    - O Kodi nunca volta a tentar uma base que falhou no arranque (`CDatabaseManager` marca-a como falhada), e
      recarregar o mesmo perfil não a reabre. Por isso o add-on liga o "Wait for network" do próprio Kodi
      (`powermanagement.waitfornetwork` = 30 s, add-on 1.5.24), que corre antes de o Kodi abrir as bases.
+     **No Android não resolve quando a TV ainda não tem rede nenhuma:** o Kodi lê a lista de redes uma vez ao
+     arrancar e, vazia, salta a espera (testado pelo utilizador). A solução é do lado da TV (rede ligada em
+     standby, cabo, ou abrir o Kodi depois da rede); não prometer o contrário nas mensagens.
    - O add-on espera até 2 minutos pelo servidor e, se o Kodi ficou sem biblioteca, propõe fechá-lo.
    - Com "Later", **não** correm as tarefas automáticas (`library_missing`).
 10. **"Playing" na biblioteca do PC** vem do que as TVs enviam por minuto ("Title (Year)" ou

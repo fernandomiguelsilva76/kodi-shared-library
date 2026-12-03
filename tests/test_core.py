@@ -561,13 +561,12 @@ class WaitForNetworkTests(unittest.TestCase):
             svc.wait_for_network_set = False
             self.assertTrue(svc.ensure_wait_for_network())
             self.assertEqual(value['v'], 30)
-            self.assertIn('should not happen again', svc.missed_library_message())
+            self.assertIn('Close Kodi now', svc.missed_library_message())
             calls[:] = []
             svc2 = service_main.Service.__new__(service_main.Service)
             svc2.wait_for_network_set = False
             self.assertFalse(svc2.ensure_wait_for_network())       # already 30: left alone
             self.assertEqual([c[0] for c in calls], ['Settings.GetSettingValue'])
-            self.assertNotIn('should not happen again', svc2.missed_library_message())
             actions.current_cfg = lambda: None                     # local library: not touched
             value['v'] = 0
             self.assertFalse(svc2.ensure_wait_for_network())
