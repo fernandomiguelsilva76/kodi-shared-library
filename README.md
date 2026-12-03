@@ -77,7 +77,7 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 
 **PC dashboard extras** (setup 1.4.0):
 - *Statistics*: hours watched, watched and added per month, watched per TV, most watched genres, movies waiting longest. What was watched is counted from the history, so it stays in the statistics after the file is deleted (genres and hours need add-on and setup 1.5.21 or newer).
-- *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). Click the version at the bottom of the page to check now.
+- *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). To check now, use **Check for updates** at the top of the page.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
   files), asks the TVs for a library clean and, optionally, stops monitoring them in Radarr/Sonarr.

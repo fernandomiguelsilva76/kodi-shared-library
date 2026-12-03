@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.22)
+## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.23)
 
 ### O que foi pedido
 
@@ -102,6 +102,7 @@
 6. Um aviso de versão nova no dashboard, com forma de atualizar, como no Inbox Focus.
 7. Saber se os `.md` estavam a ser atualizados com as conversas e decisões. Decisão: a `HISTORIA.md` passa a ser atualizada sempre, a cada alteração ou decisão, sem ser preciso pedir (regra escrita no topo do `CLAUDE.md`).
 8. Depois da 1.5.21: as estatísticas mostravam vistos, mas horas a 0, géneros vazios e 10 vistos por TV contra 7 nos totais.
+9. Um botão para verificar à mão se há versão nova (até aí, só clicando na versão no fundo da página, que ninguém descobre).
 
 ### O que foi feito, por versão
 
@@ -116,6 +117,7 @@
 | Setup 1.5.20 | Aviso de versão nova no dashboard do PC: botão "New version" com o que muda e "Install now", que descarrega o instalador das releases do projeto e o abre. Clicar na versão no fundo da página verifica na hora. |
 | 1.5.21 (add-on e setup) | As estatísticas do que foi visto (vistos por mês, horas, géneros) passam a vir do histórico. O trigger de "visto" guarda também o género e a duração no momento em que se vê. |
 | Setup 1.5.22 | Depois de instalar a 1.5.21, o utilizador viu 2 filmes e 5 episódios vistos, mas 10 em "Watched per TV": essa contagem incluía trailers do YouTube. Passou a usar o mesmo filtro. Géneros e horas vazios passam a explicar que são gravados a partir do add-on 1.5.21. |
+| Setup 1.5.23 | Botão "Check for updates" no topo, ao lado de Refresh (primeiro foi posto em Settings, mas o utilizador preferiu no topo, junto ao botão "New version"). A dica do botão mostra a versão instalada e a última verificação. |
 
 ### Decisões técnicas e porquê
 

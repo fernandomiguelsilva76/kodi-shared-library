@@ -290,6 +290,7 @@
   <span class="badge brand ro-badge">Read-only</span>
   <span class="updated" id="updated"></span>
   <button class="btn primary" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span>New version</span></button>
+  <button class="btn ghost" id="checkUpd" title="Check for a new version of Kodi Shared Library"><svg class="i"><use href="#i-down"/></svg><span class="hide-sm">Check for updates</span></button>
   <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="hide-sm">Refresh</span></button>
   <a class="btn ro-badge" href="/logout">Sign out</a>
   <button class="btn act" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg><span class="hide-sm">Stop</span></button>
@@ -1237,6 +1238,9 @@ async function checkUpdate(force) {
   catch (e) { if (force) toast('Could not check for a new version: ' + e.message); return; }
   $('#newVersion').hidden = !upd.available;
   if (upd.available) $('#newVersion span').textContent = 'New version ' + upd.latest;
+  $('#checkUpd').title = `Installed: ${upd.current && upd.current !== 'dev' ? 'v' + upd.current : 'development'}. ` +
+    (!upd.ok ? 'Could not check (no internet?).' : upd.available ? `Version ${upd.latest} is available.` : 'This is the latest version.') +
+    (upd.checked ? ` Last checked ${upd.checked}. ` : ' ') + 'Click to check now.';
   if (!force) return;
   if (!upd.ok) toast('Could not check for a new version (no internet?). Try again later.');
   else if (upd.available) showUpdate();
@@ -1253,6 +1257,12 @@ function showUpdate() {
   $('#updDlg').showModal();
 }
 $('#newVersion').onclick = showUpdate;
+if (READONLY) $('#checkUpd').hidden = true;
+$('#checkUpd').onclick = async e => {
+  const b = e.currentTarget, label = b.innerHTML;
+  b.disabled = true; b.textContent = 'Checking…';
+  try { await checkUpdate(true); } finally { b.innerHTML = label; b.disabled = false; }
+};
 $('#upClose').onclick = () => $('#updDlg').close();
 $('#upGo').onclick = e => act(e.currentTarget, '/api/update/install', {}, r => { if (r.ok) $('#updDlg').close(); });
 if (!READONLY) {
