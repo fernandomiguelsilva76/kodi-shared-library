@@ -541,6 +541,41 @@ class FirstUnwatchedHelperTests(unittest.TestCase):
             xbmc.getInfoLabel, xbmc.executebuiltin, kodi.rpc, kodi.log = old
 
 
+class WaitForNetworkTests(unittest.TestCase):
+    def test_turns_on_kodis_wait_for_network(self):
+        from sharedlib import service_main, kodi, actions
+        calls, value = [], {'v': 0}
+
+        def rpc(method, params=None):
+            calls.append((method, params))
+            if method == 'Settings.GetSettingValue':
+                return {'value': value['v']}
+            value['v'] = params['value']
+            return True
+        old = (kodi.rpc, kodi.log, kodi.setting_bool, actions.current_cfg)
+        kodi.rpc, kodi.log = rpc, (lambda *a, **k: None)
+        kodi.setting_bool = lambda key, default=False: default
+        actions.current_cfg = lambda: {'host': 'server'}
+        try:
+            svc = service_main.Service.__new__(service_main.Service)
+            svc.wait_for_network_set = False
+            self.assertTrue(svc.ensure_wait_for_network())
+            self.assertEqual(value['v'], 30)
+            self.assertIn('should not happen again', svc.missed_library_message())
+            calls[:] = []
+            svc2 = service_main.Service.__new__(service_main.Service)
+            svc2.wait_for_network_set = False
+            self.assertFalse(svc2.ensure_wait_for_network())       # already 30: left alone
+            self.assertEqual([c[0] for c in calls], ['Settings.GetSettingValue'])
+            self.assertNotIn('should not happen again', svc2.missed_library_message())
+            actions.current_cfg = lambda: None                     # local library: not touched
+            value['v'] = 0
+            self.assertFalse(svc2.ensure_wait_for_network())
+            self.assertEqual(value['v'], 0)
+        finally:
+            kodi.rpc, kodi.log, kodi.setting_bool, actions.current_cfg = old
+
+
 class FocusHelperTests(unittest.TestCase):
     def test_gives_the_focus_back_to_the_visible_list(self):
         import xbmc

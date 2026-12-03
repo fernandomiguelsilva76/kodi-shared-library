@@ -15,6 +15,10 @@ GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
 STARTUP_WAIT_SECONDS = 120            # at Kodi start, wait this long for the network before offering the local library
 STARTUP_RETRY_SECONDS = 5
+# Kodi's own "Wait for network" (Settings > System > Power saving, 0-30 s): Kodi waits for a network connection
+# before it opens its databases. Without it, a TV whose Wi-Fi comes up a moment after Kodi leaves the shared
+# library empty until Kodi is opened again (Kodi never retries a database that failed at start).
+WAIT_FOR_NETWORK_SECONDS = 30
 
 
 class Service(xbmc.Monitor):
@@ -32,6 +36,7 @@ class Service(xbmc.Monitor):
         self.np_supported = None      # server has the now-playing columns (PC setup 1.3.6+)
         self.waited_for_network = False
         self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
+        self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
 
     # -- Kodi callbacks ---------------------------------------------------
     def onScanFinished(self, library_name):
@@ -87,6 +92,10 @@ class Service(xbmc.Monitor):
             kodi.log('First unwatched helper not started: %r' % e, xbmc.LOGWARNING)
         if self.waitForAbort(2):   # just enough for Kodi to finish starting
             return
+        try:
+            self.ensure_wait_for_network()
+        except Exception as e:
+            kodi.log('Could not check Kodi\'s "Wait for network": %r' % e, xbmc.LOGWARNING)
         loops = 0
         every = max(1, TICK_SECONDS // LOOP_SECONDS)
         while not self.abortRequested():
@@ -206,9 +215,7 @@ class Service(xbmc.Monitor):
                     # empty until Kodi is opened again. Nothing else (startup scan, checks) can work meanwhile.
                     kodi.log('Kodi started before the server was reachable: its library is empty', xbmc.LOGWARNING)
                     self.library_missing = True
-                    if kodi.yesno('Kodi started before the network was ready, so it could not open the shared library '
-                                  '(it looks empty).\n\nClose Kodi now and open it again to load the library?',
-                                  yes='Close Kodi', no='Later'):
+                    if kodi.yesno(self.missed_library_message(), yes='Close Kodi', no='Later'):
                         kodi.quit_kodi()
                     return
                 # Right after the checks (a few seconds after Kodi starts): the startup scan.
@@ -348,6 +355,31 @@ class Service(xbmc.Monitor):
                 continue
         kodi.log('Server still unreachable after %d s' % waited, xbmc.LOGWARNING)
         return None
+
+    def ensure_wait_for_network(self):
+        """Turns on Kodi's "Wait for network" (30 s) on TVs that use the shared library, so Kodi opens it only once
+        the network is up. Returns True when it changed the setting."""
+        if not actions.current_cfg() or not kodi.setting_bool('wait_for_network', True):
+            return False
+        current = (kodi.rpc('Settings.GetSettingValue', {'setting': 'powermanagement.waitfornetwork'}) or {}).get('value')
+        try:
+            current = int(current)
+        except (TypeError, ValueError):
+            return False    # setting not there (other Kodi version): nothing to do
+        if current >= WAIT_FOR_NETWORK_SECONDS:
+            return False
+        kodi.rpc('Settings.SetSettingValue', {'setting': 'powermanagement.waitfornetwork', 'value': WAIT_FOR_NETWORK_SECONDS})
+        kodi.log('Kodi\'s "Wait for network" set from %d to %d s' % (current, WAIT_FOR_NETWORK_SECONDS))
+        self.wait_for_network_set = True
+        return True
+
+    def missed_library_message(self):
+        text = ('The network came up a moment after Kodi started, so Kodi could not open the shared library and it '
+                'looks empty. Kodi only opens it when it starts.\n\nClose Kodi now and open it again to load the library?')
+        if self.wait_for_network_set:
+            text += ('\n\nKodi now waits up to %d seconds for the network when it starts (Settings > System > '
+                     'Power saving), so this should not happen again.' % WAIT_FOR_NETWORK_SECONDS)
+        return text
 
     def kodi_missed_library(self, conn, db):
         """True when the server has titles but Kodi shows none: Kodi could not open the shared library when it

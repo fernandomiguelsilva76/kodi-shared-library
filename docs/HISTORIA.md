@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.23)
+## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.24)
 
 ### O que foi pedido
 
@@ -103,6 +103,7 @@
 7. Saber se os `.md` estavam a ser atualizados com as conversas e decisões. Decisão: a `HISTORIA.md` passa a ser atualizada sempre, a cada alteração ou decisão, sem ser preciso pedir (regra escrita no topo do `CLAUDE.md`).
 8. Depois da 1.5.21: as estatísticas mostravam vistos, mas horas a 0, géneros vazios e 10 vistos por TV contra 7 nos totais.
 9. Um botão para verificar à mão se há versão nova (até aí, só clicando na versão no fundo da página, que ninguém descobre).
+10. O Kodi arrancou sem rede (add-on 1.5.18), mostrou "Web server failed to start" e o add-on propôs fechar o Kodi quase logo, sem esperar os 2 minutos. Pedido: um mecanismo de retry, ou algo melhor.
 
 ### O que foi feito, por versão
 
@@ -118,6 +119,7 @@
 | 1.5.21 (add-on e setup) | As estatísticas do que foi visto (vistos por mês, horas, géneros) passam a vir do histórico. O trigger de "visto" guarda também o género e a duração no momento em que se vê. |
 | Setup 1.5.22 | Depois de instalar a 1.5.21, o utilizador viu 2 filmes e 5 episódios vistos, mas 10 em "Watched per TV": essa contagem incluía trailers do YouTube. Passou a usar o mesmo filtro. Géneros e horas vazios passam a explicar que são gravados a partir do add-on 1.5.21. |
 | Setup 1.5.23 | Botão "Check for updates" no topo, ao lado de Refresh (primeiro foi posto em Settings, mas o utilizador preferiu no topo, junto ao botão "New version"). A dica do botão mostra a versão instalada e a última verificação. |
+| Add-on 1.5.24 | O add-on liga a opção do próprio Kodi "Wait for network" (30 segundos) em cada TV que usa a biblioteca partilhada, e a mensagem "Close Kodi" passa a explicar que a rede chegou depois do Kodi. Pode ser desligado nas definições do add-on (General). |
 
 ### Decisões técnicas e porquê
 
@@ -147,6 +149,14 @@
 - **Instalador sempre do mesmo sítio.** O ficheiro é descarregado do endereço fixo das releases do projeto, nunca de um endereço vindo da resposta. Só o dashboard do PC pode instalar; a versão do telemóvel nem mostra o aviso.
 - **Notas.** Nas releases só do PC (tag criada à mão), as notas passam a ser escritas depois da compilação, porque é o que o aviso mostra.
 
+**Kodi sem rede no arranque (1.5.24)**
+- **Porque não esperou.** A espera de 2 minutos é pela rede. A pergunta "Close Kodi" só aparece quando o servidor já responde; neste caso a rede voltou segundos depois de o Kodi arrancar, tarde demais para ele.
+- **Não há retry possível dentro do Kodi.** Confirmado no código do Kodi 21: quando a base falha no arranque, o `CDatabaseManager` marca-a como falhada e não volta a tentar até o Kodi ser aberto de novo. Recarregar o mesmo perfil não reabre as bases (`LoadProfile` sai logo quando o perfil já está ativo).
+- **A solução é evitar o problema.** A opção "Wait for network" do Kodi (`powermanagement.waitfornetwork`, 0 a 30 segundos, 0 por omissão) faz o Kodi esperar por uma ligação de rede **antes** de abrir as bases de dados. O add-on põe-na a 30 segundos.
+  - **Limite:** só espera até haver uma ligação de rede, não até o servidor responder. Se a rede demorar mais de 30 segundos, o aviso "Close Kodi" continua lá como recurso.
+  - **Na primeira vez** a opção só vale a partir do arranque seguinte, porque o Kodi já arrancou quando o add-on a liga.
+- **"Web server failed to start"** é uma mensagem do próprio Kodi (o servidor web interno, usado por comandos no telemóvel) quando arranca sem rede. O add-on não depende dele.
+
 ### O que foi tentado e abandonado
 
 - **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
@@ -161,6 +171,7 @@
   - o trigger v3 numa base real (só testado com o MySQL simulado): depois de ver algo com o add-on e o setup 1.5.21, a linha nova do histórico deve ter género e duração, e os géneros devem aparecer no dashboard;
   - "Select first unwatched" nas outras duas TVs, depois de atualizarem para a 1.5.18 ou mais recente;
   - o botão "Install now" (a verificação foi testada contra o GitHub real, a instalação não);
+  - o "Wait for network" a 30 segundos (1.5.24): ligar a TV com o Kodi a abrir logo, e confirmar que a biblioteca aparece;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.
 - **Kodi 22:** como na sessão anterior.
