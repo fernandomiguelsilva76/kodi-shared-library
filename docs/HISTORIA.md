@@ -89,3 +89,74 @@
   - o Refresh ratings com o rating IMDb no Kodi (1.5.10);
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
+
+## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.21)
+
+### O que foi pedido
+
+1. Escrever esta história (`docs/HISTORIA.md`) e o `CLAUDE.md` para quem continuar o projeto.
+2. O dashboard do PC estava às vezes em baixo quando o utilizador se ligava ao PC: perceber se crashava. Depois, pô-lo a arrancar com o Windows.
+3. A 1.5.12 não aparecia na página de releases do GitHub.
+4. "Select first unwatched" nas séries não funcionava em nenhuma TV, com a opção em "Always" e o skin Estuary.
+5. "Most watched genres" vazio nas estatísticas do PC.
+6. Um aviso de versão nova no dashboard, com forma de atualizar, como no Inbox Focus.
+7. Saber se os `.md` estavam a ser atualizados com as conversas e decisões.
+
+### O que foi feito, por versão
+
+| Versão | O quê |
+|---|---|
+| Setup 1.5.12 | Os dashboards já não param quando um pedido falha (falha de rede, ligação cortada): só param depois de 20 falhas seguidas. A página faz ping de 5 em 5 minutos, mesmo num separador em segundo plano. Arranques, paragens e o motivo ficam em `dashboard.log`. A versão do telemóvel é reposta de 5 em 5 minutos se parar. |
+| Setup 1.5.13 | O dashboard do PC arranca com o Windows (tarefa agendada no logon do utilizador, elevada, modo "sempre ligado", sem botão Stop) e é reposto de 5 em 5 minutos se parar. |
+| Add-on 1.5.14 / 1.5.15 | Verificação "Check "Select first unwatched"" em This TV: mostra a opção do Kodi, o que devia ser escolhido e o que foi escolhido. Na 1.5.15 corrige a leitura das temporadas e segue as séries com uma só temporada. |
+| Add-on 1.5.16 / 1.5.17 | Um helper no serviço do add-on move o cursor para o primeiro episódio por ver quando o Kodi o deixa no topo; pode ser desligado nas definições. A verificação passa a carregar em OK na série, como o utilizador faz com o comando. |
+| Add-on 1.5.18 | Correção real: o Kodi escolhia o episódio certo mas deixava o foco num controlo escondido, sem nenhuma linha destacada. O helper devolve o foco à lista. Confirmado na TV pelo utilizador. |
+| Setup 1.5.19 | "Most watched genres" passa a usar a tabela de géneros do Kodi e a contar também as séries. Não resolveu: a causa era outra (ver abaixo). |
+| Setup 1.5.20 | Aviso de versão nova no dashboard do PC: botão "New version" com o que muda e "Install now", que descarrega o instalador das releases do projeto e o abre. Clicar na versão no fundo da página verifica na hora. |
+| 1.5.21 (add-on e setup) | As estatísticas do que foi visto (vistos por mês, horas, géneros) passam a vir do histórico. O trigger de "visto" guarda também o género e a duração no momento em que se vê. |
+
+### Decisões técnicas e porquê
+
+**Dashboard sempre disponível**
+- **A causa das paragens.** Não havia crash. Uma cópia aberta à mão parava 1 hora depois de a última página fechar, e um único pedido falhado podia terminar o servidor. Os registos em `dashboard.log` servem para confirmar o motivo da próxima vez.
+- **Tarefa no logon, não como SYSTEM.** O dashboard do PC precisa do browser e da Reciclagem do utilizador, por isso corre como o utilizador que instalou, com privilégios elevados. O gatilho de 5 em 5 minutos com "IgnoreNew" repõe-no se parar, sem abrir duas cópias.
+
+**Releases que não apareciam no GitHub**
+- Era um incidente do próprio GitHub: as ligações diretas para a release funcionavam. Não houve alteração.
+
+**"Select first unwatched"**
+- **A regra do Kodi foi replicada** (`diagnose.first_unwatched`), para a verificação e o helper decidirem como o Kodi decidiria: só a contagem de vezes visto, sem especiais nem "All seasons" a menos que a opção do Kodi os inclua.
+- **O helper só mexe quando o cursor ficou no topo**, para nunca desfazer uma escolha do Kodi ou do utilizador.
+- **A correção que resolveu foi o foco, não a seleção.** O helper espera que o diálogo "Loading" feche e, se o foco estiver num controlo escondido, devolve-o à vista visível do Estuary (ids 50 a 55 e 500 a 502).
+
+**Estatísticas**
+- **Porquê estava tudo a zero.** Três consultas à base de dados do PC mostraram:
+  - a biblioteca não tinha nenhum filme nem episódio marcado como visto, apesar de o histórico registar vários;
+  - cada título visto é removido entre 1 e 60 minutos depois (tabela de remoções), e o visto vai com ele.
+  - O utilizador confirmou que apagar o que já foi visto é intencional.
+- **O histórico passa a ser a fonte.** Vistos por mês, horas e géneros vêm de `kodi_shared.activity`. A biblioteca só conta para o que foi visto antes do primeiro registo do histórico, para não contar duas vezes.
+- **Género e duração gravados no momento.** Depois de apagado o título já não há como os saber. O trigger novo (v3) chama o procedimento `log_watched`, que guarda o género do filme (ou da série, nos episódios) e a duração. Os trailers tocados pelo YouTube deixaram de ser registados como episódios vistos.
+- **Convivência com TVs desatualizadas.** O marcador do trigger v3 inclui também o da versão anterior, para que uma TV com o add-on antigo não o substitua; e o add-on só cria o v3 se o PC já tiver o procedimento novo.
+
+**Aviso de versão nova**
+- **Leitura pública, sem dados enviados.** O dashboard lê a última release do repositório público no GitHub, no máximo de 30 em 30 minutos.
+- **Instalador sempre do mesmo sítio.** O ficheiro é descarregado do endereço fixo das releases do projeto, nunca de um endereço vindo da resposta. Só o dashboard do PC pode instalar; a versão do telemóvel nem mostra o aviso.
+- **Notas.** Nas releases só do PC (tag criada à mão), as notas passam a ser escritas depois da compilação, porque é o que o aviso mostra.
+
+### O que foi tentado e abandonado
+
+- **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
+- **Mover o cursor (1.5.16).** Ficou, mas não era o problema principal; o essencial foi devolver o foco (1.5.18).
+- **Géneros a partir da biblioteca (1.5.19).** Contar filmes e séries vistos pela tabela de géneros do Kodi não resolveu, porque na biblioteca não sobra nada visto.
+- **Comandos de diagnóstico.** O primeiro falhou porque a execução de scripts está bloqueada no PC (resolvido só para essa janela). O segundo usava `| ForEach-Object` sobre o resultado das queries, exatamente o defeito descrito na sessão anterior.
+
+### O que ficou por fazer
+
+- **Validar no hardware real:**
+  - o dashboard do PC sempre ligado (1.5.12 e 1.5.13);
+  - o trigger v3 numa base real (só testado com o MySQL simulado): depois de ver algo com o add-on e o setup 1.5.21, a linha nova do histórico deve ter género e duração, e os géneros devem aparecer no dashboard;
+  - "Select first unwatched" nas outras duas TVs, depois de atualizarem para a 1.5.18 ou mais recente;
+  - o botão "Install now" (a verificação foi testada contra o GitHub real, a instalação não);
+  - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
+- **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.
+- **Kodi 22:** como na sessão anterior.
