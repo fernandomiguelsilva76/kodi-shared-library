@@ -57,7 +57,7 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 7) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 8) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
@@ -82,6 +82,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `tasks` | leases do update/clean coordenado |
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
 | `trailer_choice` | trailers escolhidos, por id TMDB |
+| `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
 | `activity` | histórico |
 | `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
 
@@ -114,7 +115,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
   alteração por linha): o aviso de versão nova do dashboard mostra-as.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.31 (add-on 1.5.25, setup 1.5.31).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.32 (add-on 1.5.25, setup 1.5.32).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

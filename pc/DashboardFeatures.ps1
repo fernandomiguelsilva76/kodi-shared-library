@@ -239,6 +239,32 @@ function Get-Health {
                        shares = @($shares); missing = $missing; duplicates = $dups; no_subtitles = $noSubs; not_in_library = $notIn }
 }
 
+# ---------------------------------------------------------------- posters of removed titles
+# Copies the posters of the library's movies and TV shows into kodi_shared.art_cache, by the title the history and
+# the removals record, so a title still has its poster after it is deleted (Kodi drops the art with it).
+function Update-ArtCache {
+    $db = Get-VideoDb
+    if (-not $db -or -not (Q "SHOW TABLES FROM kodi_shared LIKE 'art_cache'")) { return }
+    $art = { param($id, $type, $kind) "(SELECT a.url FROM $db.art a WHERE a.media_id = $id AND a.media_type = '$kind' AND a.type = '$type' LIMIT 1)" }
+    $upd = " ON DUPLICATE KEY UPDATE poster = IFNULL(VALUES(poster), poster), fanart = IFNULL(VALUES(fanart), fanart), seen = NOW()"
+    Q ("INSERT INTO kodi_shared.art_cache (title, kind, poster, fanart, seen) " +
+       "SELECT LEFT(CONCAT_WS(' ', m.c00, CONCAT('(', NULLIF(LEFT(m.premiered, 4), ''), ')')), 255), 'movie', " +
+       "$(& $art 'm.idMovie' 'poster' 'movie'), $(& $art 'm.idMovie' 'fanart' 'movie'), NOW() " +
+       "FROM $db.movie m WHERE IFNULL(m.c00, '') <> ''" + $upd) | Out-Null
+    Q ("INSERT INTO kodi_shared.art_cache (title, kind, poster, fanart, seen) " +
+       "SELECT LEFT(t.c00, 255), 'tvshow', $(& $art 't.idShow' 'poster' 'tvshow'), $(& $art 't.idShow' 'fanart' 'tvshow'), NOW() " +
+       "FROM $db.tvshow t WHERE IFNULL(t.c00, '') <> ''" + $upd) | Out-Null
+    Q "DELETE FROM kodi_shared.art_cache WHERE seen < NOW() - INTERVAL 400 DAY" | Out-Null
+}
+
+# SQL for the cached poster of a title as the history records it: the movie or show itself, or for an episode
+# ("Show S01E02 - Title") its show. NULL when there is no cache yet.
+function Get-ArtCacheSql([string]$TitleExpr, [string]$KindExpr) {
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'art_cache'")) { return 'NULL' }
+    return "(SELECT c.poster FROM kodi_shared.art_cache c WHERE c.title = LEFT($TitleExpr, 255) OR ($KindExpr = 'episode' AND c.kind = 'tvshow' " +
+           "AND $TitleExpr LIKE CONCAT(REPLACE(REPLACE(c.title, '%', '\\%'), '_', '\\_'), ' S%')) ORDER BY c.kind = 'tvshow' LIMIT 1)"
+}
+
 # ---------------------------------------------------------------- Radarr / Sonarr
 function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
     $c = (Get-DashConfig).$Service

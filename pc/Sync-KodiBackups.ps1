@@ -128,6 +128,10 @@ try {
     try { Publish-TmdbKey; $n = Restore-ChosenTrailers; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
     catch { Log "trailer check failed: $($_.Exception.Message)" }
 
+    # Posters of the library's titles, kept so removed titles still show theirs in the dashboard.
+    try { if (Get-Command Update-ArtCache -ErrorAction SilentlyContinue) { Update-ArtCache } }
+    catch { Log "poster copy failed: $($_.Exception.Message)" }
+
     # The rating Kodi shows (IMDb by default, chosen in the PC dashboard), also on titles added since the last run.
     try { $n = Set-MainRatings; if ($n) { Log "main rating set on $n title(s)" } }
     catch { Log "main rating failed: $($_.Exception.Message)" }

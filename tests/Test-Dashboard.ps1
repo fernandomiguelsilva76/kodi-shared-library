@@ -259,6 +259,28 @@ Write-Host 'checked trailers'
     }
 }
 Write-Host 'checked history repair'
+# ---------------------------------------------------------------- posters of removed titles (art_cache)
+& {
+    $script:artSql = @()
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:artSql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match '^SHOW TABLES') { return ,@(,@('art_cache')) }
+        return ,@()
+    }
+    Update-ArtCache
+    $ins = @($script:artSql | Where-Object { $_ -like 'INSERT INTO kodi_shared.art_cache*' })
+    if ($ins.Count -ne 2 -or $ins[0] -notmatch "CONCAT_WS\(' ', m\.c00, CONCAT\('\(', NULLIF\(LEFT\(m\.premiered, 4\), ''\), '\)'\)\)" -or
+        $ins[0] -notmatch "media_type = 'movie' AND a\.type = 'poster'" -or $ins[1] -notmatch "FROM myvideos131\.tvshow t" -or
+        -not ($script:artSql | Where-Object { $_ -like 'DELETE FROM kodi_shared.art_cache WHERE seen <*' })) {
+        Write-Host "FAIL Update-ArtCache: $($script:artSql -join ' / ')"; $script:fail++
+    }
+    $q = Get-ArtCacheSql 'x.item' 'x.kind'
+    if ($q -notmatch "c\.title = LEFT\(x\.item, 255\)" -or $q -notmatch "x\.kind = 'episode' AND c\.kind = 'tvshow'" -or $q -notlike "*'\\%'*") {
+        Write-Host "FAIL Get-ArtCacheSql: $q"; $script:fail++
+    }
+}
+Write-Host 'checked removal posters'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

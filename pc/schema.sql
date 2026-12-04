@@ -80,6 +80,18 @@ CREATE TABLE IF NOT EXISTS backup_requests (
 ) ENGINE=InnoDB;
 
 -- History of what happens to the library: added, watched, updates, cleans, backups, restores...
+-- Posters of the library's movies and TV shows, by the title the history and the removals record
+-- ("Title (2025)" for a movie, the show's name for a TV show). Watched titles are deleted on purpose and Kodi
+-- removes their art with them, so the PC keeps this copy (agent every 15 minutes, and the dashboard) to show
+-- the poster next to removed titles. Only addresses, no images.
+CREATE TABLE IF NOT EXISTS art_cache (
+  title  VARCHAR(255) NOT NULL PRIMARY KEY,
+  kind   VARCHAR(16)  NOT NULL,
+  poster VARCHAR(1024) NULL,
+  fanart VARCHAR(1024) NULL,
+  seen   DATETIME NOT NULL
+) ENGINE=InnoDB;
+
 -- Trailers chosen on a TV or on the PC dashboard, by TMDB id (survives the movie being removed and added
 -- again). The PC agent puts them back if a library refresh replaces them, and writes them to the .nfo.
 CREATE TABLE IF NOT EXISTS trailer_choice (
@@ -221,7 +233,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '7') ON DUPLICATE KEY UPDATE v = '7';
+INSERT INTO meta (k, v) VALUES ('schema_version', '8') ON DUPLICATE KEY UPDATE v = '8';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

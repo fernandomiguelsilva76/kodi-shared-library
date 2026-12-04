@@ -761,8 +761,9 @@ function render() {
   const kind = {movie: 'Movie', tvshow: 'TV show', episode: 'Episode', musicvideo: 'Music video'};
   const what = s => { const t = String(s || '').replace(/^ksl-guard-v\d+\s*(\|\s*)?/, '').trim();
     return t ? `<div class="strong">${esc(t)}</div>` : '<div class="muted">No title recorded (logged by an older version)</div>'; };
+  const clean = s => String(s || '').replace(/^ksl-guard-v\d+\s*(\|\s*)?/, '').trim() || '?';
   $('#removals').innerHTML = `<thead><tr><th>Latest removals</th><th>Type</th><th class="hide-sm">TV</th><th></th></tr></thead><tbody>` +
-    (g.recent.length ? g.recent.map(r => `<tr><td>${what(r.info)}<div class="muted nowrap" style="font-size:12px">${esc(r.ts)}</div></td>
+    (g.recent.length ? g.recent.map(r => `<tr><td><div class="t-cell">${thumb(r.poster, clean(r.info))}<div style="min-width:0">${what(r.info)}<div class="muted nowrap" style="font-size:12px">${esc(r.ts)}</div></div></div></td>
       <td class="nowrap">${kind[r.tbl] || esc(r.tbl)}</td><td class="hide-sm muted nowrap">${tvLabel(tvName(r.client))}</td>
       <td class="num">${+r.blocked ? '<span class="badge bad">Blocked</span>' : ''}</td></tr>`).join('')
       : '<tr><td colspan="4" class="empty">No removals yet.</td></tr>') + '</tbody>';
@@ -933,7 +934,8 @@ function renderHistory() {
   $('#histTable').innerHTML = `<thead><tr><th>When</th><th>Event</th><th>What</th><th class="hide-sm">Where</th><th class="hide-sm">Details</th></tr></thead><tbody>` +
     (rows.length ? rows.map(r => { const k = KINDS[r.kind] || [r.kind, ''];
       return `<tr><td class="nowrap"><span title="${esc(r.ts)}">${esc(ago(r.mins))}</span><div class="muted" style="font-size:12px">${esc(r.ts)}</div></td>
-        <td><span class="ev ${k[1]}"><svg class="i"><use href="#${KIND_ICON[r.kind] || 'i-clock'}"/></svg>${esc(k[0])}</span></td><td>${item(r)}<div>${media(r)}</div></td>
+        <td><span class="ev ${k[1]}"><svg class="i"><use href="#${KIND_ICON[r.kind] || 'i-clock'}"/></svg>${esc(k[0])}</span></td>
+        <td>${LIB_KINDS.includes(r.kind) ? `<div class="t-cell">${thumb(r.poster, String(r.item || '').replace(/^ksl-guard-v\d+\s*(\|\s*)?/, '').trim() || '?')}<div style="min-width:0">${item(r)}<div>${media(r)}</div></div></div>` : `${item(r)}<div>${media(r)}</div>`}</td>
         <td class="hide-sm muted nowrap">${tvLabel(histWhere(r))}</td>
         <td class="hide-sm muted">${esc(detail(r) || '')}</td></tr>`; }).join('')
       : `<tr><td colspan="5" class="empty">${histRows.length ? 'Nothing matches these filters.' : 'Nothing yet. Events appear here as they happen.'}</td></tr>`) + '</tbody>';

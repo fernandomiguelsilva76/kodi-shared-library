@@ -147,9 +147,7 @@ function Get-Overview {
             allow_until = if ($ov) { $ov[0][0] } else { '' }
             allowed = if ($ov) { $ov[0][1] -eq '1' } else { $false }
             blocked_30d = [int](Q "SELECT COUNT(*) FROM kodi_shared.delete_log WHERE blocked = 1 AND ts > NOW() - INTERVAL 30 DAY")[0][0]
-            recent  = Rows ("SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i'), tbl, IFNULL(info, ''), IFNULL(client_host, ''), blocked " +
-                            "FROM kodi_shared.delete_log WHERE tbl IN ('movie', 'tvshow', 'episode', 'musicvideo') " +
-                            "ORDER BY id DESC LIMIT 20") @('ts', 'tbl', 'info', 'client', 'blocked')
+            recent  = Get-RecentRemovals
         }
         backups  = [ordered]@{
             settings = [ordered]@{ enabled = ($settings['enabled'] -ne '0'); time = $settings['time']; keep = [int]$settings['keep'] }
@@ -158,6 +156,21 @@ function Get-Overview {
             copies = Get-BackupFiles
         }
     }
+}
+
+# The latest removals, with the poster the title had (from the PC's copy, see Update-ArtCache).
+function Get-RecentRemovals {
+    $poster = 'NULL'
+    try {
+        # The copy is refreshed at most every 10 minutes here (the agent also does it every 15).
+        if (-not $script:ArtCacheAt -or ((Get-Date) - $script:ArtCacheAt).TotalMinutes -ge 10) { $script:ArtCacheAt = Get-Date; Update-ArtCache }
+        $poster = Get-ArtCacheSql "TRIM(SUBSTRING_INDEX(d.info, ' | ', -1))" 'd.tbl'
+    } catch { }
+    $rows = Rows ("SELECT DATE_FORMAT(d.ts, '%Y-%m-%d %H:%i'), d.tbl, IFNULL(d.info, ''), IFNULL(d.client_host, ''), d.blocked, IFNULL($poster, '') " +
+                  "FROM kodi_shared.delete_log d WHERE d.tbl IN ('movie', 'tvshow', 'episode', 'musicvideo') " +
+                  "ORDER BY d.id DESC LIMIT 20") @('ts', 'tbl', 'info', 'client', 'blocked', 'poster')
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    return ,$rows
 }
 
 function Get-Titles([string]$Kind) {
@@ -194,12 +207,18 @@ function Get-History([string]$Group, [string]$Search) {
     $union = "SELECT ts, IF(blocked = 1, 'blocked', 'removed') AS kind, info AS item, tbl AS detail, client_host AS client " +
              "FROM kodi_shared.delete_log WHERE tbl IN ('movie', 'tvshow', 'episode', 'musicvideo')"
     if ($hasActivity) { $union += " UNION ALL SELECT ts, kind, item, detail, client FROM kodi_shared.activity" }
+    # Posters only for library events (added, removed, watched...): the title as the PC's copy knows it.
+    $poster = 'NULL'
+    try { $poster = Get-ArtCacheSql "TRIM(SUBSTRING_INDEX(h.item, ' | ', -1))" 'h.detail' } catch { }
     $sql = "SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i'), kind, IFNULL(item, ''), IFNULL(detail, ''), IFNULL(client, ''), " +
-           "TIMESTAMPDIFF(MINUTE, ts, NOW()) FROM ($union) h WHERE 1 = 1"
+           "TIMESTAMPDIFF(MINUTE, ts, NOW()), IF(h.kind IN ('added', 'removed', 'blocked', 'watched', 'unwatched'), IFNULL($poster, ''), '') " +
+           "FROM ($union) h WHERE 1 = 1"
     if ($HistoryKinds.ContainsKey($Group)) { $sql += " AND kind IN ($($HistoryKinds[$Group]))" }
     if ($Search) { $sql += " AND item LIKE '%$((ConvertTo-SqlText $Search 80) -replace '[%_]', '')%'" }
     $sql += " ORDER BY h.ts DESC LIMIT 500"
-    return Rows $sql @('ts', 'kind', 'item', 'detail', 'client', 'mins')
+    $rows = Rows $sql @('ts', 'kind', 'item', 'detail', 'client', 'mins', 'poster')
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    return ,$rows
 }
 
 function Get-DemoHistory {
