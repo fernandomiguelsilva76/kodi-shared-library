@@ -132,8 +132,14 @@ function Get-Stats {
     }
     $topGenres = @($genres.GetEnumerator() | Sort-Object @{ Expression = { $_.Value }; Descending = $true }, @{ Expression = { $_.Key } } |
                    Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value } })
-    $waiting = Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), LEFT(dateAdded, 10), DATEDIFF(NOW(), dateAdded) FROM $db.movie_view " +
-                     "WHERE IFNULL(playCount, 0) = 0 AND IFNULL(resumeTimeInSeconds, 0) = 0 ORDER BY dateAdded LIMIT 10") @('title', 'year', 'added', 'days')
+    # With the poster and fanart, for the banner and the list on the Statistics page (Kodi's own art addresses).
+    $waiting = Rows ("SELECT v.c00, IFNULL(LEFT(v.premiered, 4), ''), LEFT(v.dateAdded, 10), DATEDIFF(NOW(), v.dateAdded), v.idMovie, " +
+                     "IFNULL((SELECT a.url FROM $db.art a WHERE a.media_id = v.idMovie AND a.media_type = 'movie' AND a.type = 'poster' LIMIT 1), ''), " +
+                     "IFNULL((SELECT a.url FROM $db.art a WHERE a.media_id = v.idMovie AND a.media_type = 'movie' AND a.type = 'fanart' LIMIT 1), '') " +
+                     "FROM $db.movie_view v WHERE IFNULL(v.playCount, 0) = 0 AND IFNULL(v.resumeTimeInSeconds, 0) = 0 ORDER BY v.dateAdded LIMIT 10") @('title', 'year', 'added', 'days', 'id', 'poster', 'fanart')
+    if (Get-Command Convert-ArtUrl -ErrorAction SilentlyContinue) {
+        foreach ($r in $waiting) { $r.poster = Convert-ArtUrl $r.poster 'w154'; $r.fanart = Convert-ArtUrl $r.fanart 'w1280' }
+    }
     return [ordered]@{ available = $true; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
                        episode_hours = [math]::Round(([double]$h[1] + [double]$h[3]) / 3600, 1)
                        added = $added; watched = $watched; by_tv = $byTv; genres = $topGenres; waiting = $waiting }
@@ -403,8 +409,8 @@ function Get-DemoStats {
         watched = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 2) % 5); episodes = [string](($i * 7) % 13) } })
         by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' })
         genres = @(@('Drama', 9), @('Thriller', 7), @('Science Fiction', 5), @('Comedy', 3), @('Action', 3)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } }
-        waiting = @([pscustomobject]@{ title = 'The Ugly Stepsister'; year = '2025'; added = '2025-05-23'; days = '190' },
-                    [pscustomobject]@{ title = 'The Secret Agent'; year = '2025'; added = '2026-03-27'; days = '247' }) }
+        waiting = @([pscustomobject]@{ title = 'The Ugly Stepsister'; year = '2025'; added = '2025-05-23'; days = '190'; id = '3'; poster = '/logo.png'; fanart = $null },
+                    [pscustomobject]@{ title = 'The Secret Agent'; year = '2025'; added = '2026-03-27'; days = '247'; id = '5'; poster = $null; fanart = $null }) }
 }
 
 function Get-DemoCleanup {

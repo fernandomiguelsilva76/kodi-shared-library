@@ -235,6 +235,86 @@
   .readonly .ro-badge { display: inline-flex; }
   @media (max-width: 1000px) { .grid3 { grid-template-columns: minmax(0, 1fr); } .form-row { grid-template-columns: 1fr; } }
 
+  /* ---------- visual refresh: accents, icon tiles, banners, service panels ---------- */
+  :root { --violet: #6d4bd8; --teal: #0f8f83; --sky: #0277b6; --rose: #d63a5c; --gold: #c88a04;
+          --grad: linear-gradient(135deg, #2f55b4 0%, #6d4bd8 100%); }
+  @media (prefers-color-scheme: dark) {
+    :root { --violet: #a78bfa; --teal: #2dd4bf; --sky: #38bdf8; --rose: #fb7185; --gold: #fbbf24;
+            --grad: linear-gradient(135deg, #5b7ff0 0%, #9b7bf5 100%); }
+  }
+  body { background: radial-gradient(1100px 380px at 15% -120px, color-mix(in srgb, var(--brand) 14%, transparent), transparent 70%) no-repeat, var(--bg); }
+  .appbar { background: color-mix(in srgb, var(--surface) 88%, transparent); backdrop-filter: saturate(1.4) blur(10px); }
+  .appbar img { box-shadow: 0 4px 14px color-mix(in srgb, var(--brand) 35%, transparent); }
+  nav.side a { position: relative; transition: background .15s, color .15s; }
+  nav.side a.on { font-weight: 600; }
+  nav.side a.on::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 3px; background: var(--grad); }
+  .card { transition: border-color .15s; }
+  .card-h { gap: 14px; }
+  .card-h h2 { font-size: 16px; letter-spacing: -.01em; }
+  .ic { width: 38px; height: 38px; border-radius: 11px; display: grid; place-items: center; flex: none; color: var(--brand);
+        background: color-mix(in srgb, currentColor 15%, transparent); }
+  .ic svg.i { width: 20px; height: 20px; }
+  .ic.violet { color: var(--violet); } .ic.teal { color: var(--teal); } .ic.sky { color: var(--sky); } .ic.rose { color: var(--rose); }
+  .ic.gold { color: var(--gold); } .ic.ok { color: var(--ok); } .ic.warn { color: var(--warn); }
+  .ic.solid { color: #fff; background: var(--grad); box-shadow: 0 6px 16px color-mix(in srgb, var(--brand) 30%, transparent); }
+  .kpi { position: relative; overflow: hidden; }
+  .kpi::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 3px; background: var(--grad); opacity: .85; }
+  .kpi .label svg.i { width: 30px; height: 30px; padding: 6px; border-radius: 9px; color: var(--brand); background: var(--brand-soft); }
+  .kpi .value { font-size: 30px; }
+  /* a TV, wherever one is named */
+  .tvn { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+  .tvn svg.i { width: 15px; height: 15px; color: var(--brand); flex: none; }
+  .tvn.pc svg.i { color: var(--teal); }
+  .tv-ic { width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center; flex: none; color: var(--muted);
+           background: var(--surface-2); border: 1px solid var(--line); }
+  .tv-ic.on { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  /* history events */
+  .ev { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px 3px 6px; border-radius: 99px; font-size: 12px; font-weight: 600;
+        white-space: nowrap; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); }
+  .ev svg.i { width: 14px; height: 14px; }
+  .ev.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .ev.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+  .ev.bad { color: var(--bad); background: var(--bad-soft); border-color: transparent; }
+  .ev.brand { color: var(--brand-strong); background: var(--brand-soft); border-color: transparent; }
+  .mt { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .mt svg.i { width: 14px; height: 14px; }
+  /* fanart banner (Statistics) */
+  .banner { position: relative; display: flex; align-items: flex-end; gap: 18px; min-height: 170px; padding: 20px 22px; margin-bottom: 20px;
+            border-radius: var(--radius); overflow: hidden; color: #fff; cursor: pointer;
+            background: linear-gradient(135deg, #1f3c86, #3b2a7a) center / cover no-repeat; }
+  .banner::before { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(8, 12, 22, .92) 0%, rgba(8, 12, 22, .6) 55%, rgba(8, 12, 22, .2) 100%); }
+  .banner > * { position: relative; }
+  .banner .thumb { width: 84px; height: 124px; border-radius: 8px; border: 0; box-shadow: 0 10px 24px rgba(0, 0, 0, .45); font-size: 28px; }
+  .banner small { text-transform: uppercase; letter-spacing: .08em; font-size: 11px; font-weight: 700; opacity: .8; }
+  .banner h3 { margin: 2px 0 4px; font-size: 22px; line-height: 1.2; }
+  .banner .big { font-size: 34px; font-weight: 800; letter-spacing: -.02em; margin-left: auto; text-align: right; line-height: 1; }
+  .banner .big span { display: block; font-size: 12px; font-weight: 600; opacity: .8; letter-spacing: 0; margin-top: 4px; }
+  .wl { display: flex; align-items: center; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  .wl:hover { background: var(--surface-2); }
+  .wl .thumb { width: 28px; height: 40px; font-size: 12px; }
+  .wl .t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Settings: one panel per service */
+  .svc-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; padding: 20px; }
+  .svc { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: var(--radius); border: 1px solid var(--line);
+         background: linear-gradient(180deg, var(--surface-2), var(--surface)); min-width: 0; }
+  .svc.wide { grid-column: 1 / -1; }
+  .svc-h { display: flex; align-items: center; gap: 12px; }
+  .svc-h h3 { margin: 0; font-size: 15px; } .svc-h p { margin: 1px 0 0; color: var(--muted); font-size: 12px; }
+  .svc-h .pill { margin-left: auto; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 600; white-space: nowrap;
+          background: var(--surface-2); color: var(--muted); border: 1px solid var(--line); }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .pill.ok { color: var(--ok); background: var(--ok-soft); border-color: transparent; }
+  .pill.warn { color: var(--warn); background: var(--warn-soft); border-color: transparent; }
+  .svc .form-row { grid-template-columns: 1fr 1fr; } .svc .form-row.three { grid-template-columns: 1fr 1fr auto; }
+  .svc .row-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .svc .note { margin: 0; color: var(--muted); font-size: 13px; }
+  .svc .when { padding: 10px 12px; border-radius: var(--radius-sm); background: var(--surface); border: 1px dashed var(--line-strong); font-size: 13px; color: var(--ink-2); }
+  .kpis.four { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  @media (max-width: 1180px) { .kpis.four { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 1000px) { .svc-grid { grid-template-columns: minmax(0, 1fr); } .svc .form-row, .svc .form-row.three { grid-template-columns: 1fr; } }
+  @media (max-width: 640px) { .card-h > div:not(.actions) { flex: 1 1 0; min-width: 0; } .card-h .actions { flex-basis: 100%; } .appbar .btn { padding: 0 10px; } .svc-grid { padding: 16px; } .banner { flex-wrap: wrap; min-height: 0; } .banner .thumb { width: 56px; height: 84px; font-size: 20px; } .banner h3 { font-size: 18px; } .banner .big { margin-left: 0; text-align: left; } }
+
   /* ---------- responsive ---------- */
   @media (max-width: 1180px) { .kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   @media (max-width: 1000px) {
@@ -278,6 +358,16 @@
   <symbol id="i-heart" viewBox="0 0 24 24"><path d="M3 12h4l2-5 4 10 2-5h6"/></symbol>
   <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
   <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5v7l6-3.5z"/></symbol>
+  <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-2.6 3.2M6.6 6.6C4.4 8.1 3 12 3 12s4 6 9 6c1.4 0 2.7-.4 3.9-1"/></symbol>
+  <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 17l.7 1.8 1.8.7-1.8.7L19 22l-.7-1.8-1.8-.7 1.8-.7z"/></symbol>
 </svg>
 
 <header class="appbar">
@@ -289,7 +379,7 @@
   <div class="spacer"></div>
   <span class="badge brand ro-badge">Read-only</span>
   <span class="updated" id="updated"></span>
-  <button class="btn primary" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span>New version</span></button>
+  <button class="btn primary" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span class="hide-sm">New version</span></button>
   <button class="btn ghost" id="checkUpd" title="Check for a new version of Kodi Shared Library"><svg class="i"><use href="#i-down"/></svg><span class="hide-sm">Check for updates</span></button>
   <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="hide-sm">Refresh</span></button>
   <a class="btn ro-badge" href="/logout">Sign out</a>
@@ -318,23 +408,23 @@
       <div id="health" class="health ok"></div>
       <div class="kpis" id="kpis"></div>
       <div class="card" id="nowCard" hidden>
-        <div class="card-h"><div><h2>Watching now</h2><p>Sent by each TV every minute while something plays.</p></div></div>
+        <div class="card-h"><span class="ic ok"><svg class="i"><use href="#i-play"/></svg></span><div><h2>Watching now</h2><p>Sent by each TV every minute while something plays.</p></div></div>
         <div class="card-b flush" style="overflow-x:auto"><table id="nowTable"></table></div>
       </div>
       <div class="card" id="continueCard" hidden>
-        <div class="card-h"><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
+        <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
         <div class="card-b flush" style="overflow-x:auto"><table id="continueTable"></table></div>
       </div>
     </section>
 
     <section id="tvs" class="card">
-      <div class="card-h"><div><h2>TVs</h2><p>Each TV checks in every 5 minutes while Kodi is open.</p></div></div>
+      <div class="card-h"><span class="ic "><svg class="i"><use href="#i-tv"/></svg></span><div><h2>TVs</h2><p>Each TV checks in every 5 minutes while Kodi is open.</p></div></div>
       <div class="card-b flush scroll"><table id="tvTable"></table></div>
     </section>
 
     <div class="two">
       <section id="updates" class="card">
-        <div class="card-h"><div><h2>Library updates</h2><p>Whichever TV is on runs them, never two at once.</p></div></div>
+        <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-refresh"/></svg></span><div><h2>Library updates</h2><p>Whichever TV is on runs them, never two at once.</p></div></div>
         <div class="card-b">
           <dl class="kv" id="tasks"></dl>
           <p class="muted" style="margin:16px 0 0;font-size:13px">The schedule is set on each TV: add-on settings, <em>Library updates</em>.</p>
@@ -346,7 +436,7 @@
       </section>
 
       <section id="safeguards" class="card">
-        <div class="card-h"><div><h2>Safeguards</h2><p id="guardSub">Blocks accidental mass removals.</p></div>
+        <div class="card-h"><span class="ic ok"><svg class="i"><use href="#i-shield"/></svg></span><div><h2>Safeguards</h2><p id="guardSub">Blocks accidental mass removals.</p></div>
           <div class="actions" id="guardBadge"></div></div>
         <div class="card-b">
           <dl class="kv" id="guardInfo"></dl>
@@ -362,7 +452,7 @@
     </div>
 
     <section id="backups" class="card">
-      <div class="card-h"><div><h2>Backups</h2><p id="bkSub">Copies of the library kept on this PC.</p></div>
+      <div class="card-h"><span class="ic violet"><svg class="i"><use href="#i-db"/></svg></span><div><h2>Backups</h2><p id="bkSub">Copies of the library kept on this PC.</p></div>
         <div class="actions"><span id="agentBadge"></span>
           <button class="btn primary act" id="bkNow"><svg class="i"><use href="#i-db"/></svg>Back up now</button></div></div>
       <div class="split">
@@ -380,9 +470,10 @@
     </section>
 
     <section id="stats" class="card">
-      <div class="card-h"><div><h2>Statistics</h2><p id="statsSub">What the house watches.</p></div></div>
+      <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-chart"/></svg></span><div><h2>Statistics</h2><p id="statsSub">What the house watches.</p></div></div>
       <div class="card-b">
-        <div class="kpis" id="statKpis" style="grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:20px"></div>
+        <div id="statBanner" hidden></div>
+        <div class="kpis four" id="statKpis" style="margin-bottom:20px"></div>
         <div class="two">
           <div><p class="section-title">Watched per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartWatched"></div></div>
           <div><p class="section-title">Added per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartAdded"></div></div>
@@ -396,7 +487,7 @@
     </section>
 
     <section id="downloads" class="card">
-      <div class="card-h"><div><h2>Downloads</h2><p>From Radarr and Sonarr: coming soon and downloading now.</p></div>
+      <div class="card-h"><span class="ic teal"><svg class="i"><use href="#i-down"/></svg></span><div><h2>Downloads</h2><p>From Radarr and Sonarr: coming soon and downloading now.</p></div>
         <div class="actions"><button class="btn ghost" id="arrRefresh"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button></div></div>
       <div class="two" style="gap:0">
         <div style="border-right:1px solid var(--line)"><div class="card-b"><p class="section-title">Movies (Radarr)</p><div id="arrRadarr" class="muted">Loading…</div></div></div>
@@ -405,7 +496,7 @@
     </section>
 
     <section id="cleanup" class="card">
-      <div class="card-h"><div><h2>Suggested cleanup</h2><p>Watched a while ago and taking space. Removing moves the files to the Recycle Bin.</p></div></div>
+      <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-broom"/></svg></span><div><h2>Suggested cleanup</h2><p>Watched a while ago and taking space. Removing moves the files to the Recycle Bin.</p></div></div>
       <div class="toolbar">
         <label>Watched more than <select id="clDays"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">6 months</option><option value="365">1 year</option></select> ago</label>
         <label class="act" style="display:inline-flex;gap:6px;align-items:center"><input type="checkbox" id="clUnmonitor" checked> Stop monitoring in Radarr/Sonarr</label>
@@ -417,7 +508,7 @@
     </section>
 
     <section id="filehealth" class="card">
-      <div class="card-h"><div><h2>File health</h2><p id="hlSub">Missing files, duplicates, subtitles and files the library does not know.</p></div>
+      <div class="card-h"><span class="ic rose"><svg class="i"><use href="#i-heart"/></svg></span><div><h2>File health</h2><p id="hlSub">Missing files, duplicates, subtitles and files the library does not know.</p></div>
         <div class="actions"><button class="btn primary" id="hlRun">Check now</button></div></div>
       <div class="toolbar"><div class="seg" id="hlSeg">
         <button data-hl="missing" class="on">Missing files</button><button data-hl="duplicates">Duplicates</button>
@@ -426,20 +517,22 @@
     </section>
 
     <section id="history" class="card">
-      <div class="card-h"><div><h2>History</h2><p>Everything that happened to the library in the last year.</p></div>
+      <div class="card-h"><span class="ic violet"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>History</h2><p>Everything that happened to the library in the last year.</p></div>
         <div class="actions"><div class="seg" role="tablist" id="histSeg">
           <button data-hist="all" class="on">All</button><button data-hist="added">Added</button><button data-hist="removed">Removed</button>
           <button data-hist="watched">Watched</button><button data-hist="system">System</button></div></div></div>
       <div class="toolbar">
         <svg class="i muted"><use href="#i-search"/></svg>
         <input type="search" id="histFilter" placeholder="Search history" style="flex:1;min-width:160px" aria-label="Search history">
+        <select id="histType" aria-label="Type"><option value="all">All types</option><option value="movie">Movies</option><option value="tv">TV shows and episodes</option><option value="other">Other events</option></select>
+        <select id="histTv" aria-label="Where"><option value="all">Everywhere</option></select>
         <span class="muted nowrap" id="histCount"></span>
       </div>
       <div class="scroll" style="max-height:520px"><table id="histTable"></table></div>
     </section>
 
     <section id="library" class="card">
-      <div class="card-h"><div><h2>Library</h2><p id="libSub"></p></div>
+      <div class="card-h"><span class="ic "><svg class="i"><use href="#i-film"/></svg></span><div><h2>Library</h2><p id="libSub"></p></div>
         <div class="actions"><button class="btn ghost act" id="rtRefresh" title="Update the ratings of every title from Radarr / TMDB"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings</button>
           <div class="seg" role="tablist">
           <button data-tab="movies" class="on" role="tab">Movies</button><button data-tab="tvshows" role="tab">TV shows</button></div></div></div>
@@ -454,44 +547,47 @@
       <div class="scroll" style="max-height:560px"><table id="titles"></table></div>
     </section>
     <section id="settings" class="card">
-      <div class="card-h"><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
-      <div class="card-b">
-        <p class="section-title">Radarr</p>
-        <div class="form-row"><div class="field"><label for="rdUrl">Address</label><input type="text" id="rdUrl" placeholder="empty = http://localhost:7878"></div>
-          <div class="field"><label for="rdKey">API key</label><input type="password" id="rdKey" placeholder="Radarr > Settings > General > API Key" autocomplete="off"></div>
-          <div style="display:flex;gap:8px"><button class="btn" data-arr="radarr">Save and test</button><button class="btn ghost danger" data-disc="radarr" hidden>Disconnect</button></div></div>
-        <p class="muted" id="rdState" style="margin:6px 0 0;font-size:13px"></p>
-        <p class="section-title" style="margin-top:20px">Sonarr</p>
-        <div class="form-row"><div class="field"><label for="snUrl">Address</label><input type="text" id="snUrl" placeholder="empty = http://localhost:8989"></div>
-          <div class="field"><label for="snKey">API key</label><input type="password" id="snKey" placeholder="Sonarr > Settings > General > API Key" autocomplete="off"></div>
-          <div style="display:flex;gap:8px"><button class="btn" data-arr="sonarr">Save and test</button><button class="btn ghost danger" data-disc="sonarr" hidden>Disconnect</button></div></div>
-        <p class="muted" id="snState" style="margin:6px 0 0;font-size:13px"></p>
-      </div>
-      <div class="card-b" style="border-top:1px solid var(--line)">
-        <p class="section-title">TMDB and ratings</p>
-        <p class="muted" style="margin-top:0">Movie ratings come from Radarr (IMDb and TMDB). A free TMDB key adds the TV show ratings
-          (themoviedb.org &gt; Settings &gt; API: the "API Key" or the "API Read Access Token").</p>
-        <div class="form-row"><div class="field"><label for="tmKey">TMDB key</label><input type="password" id="tmKey" autocomplete="off"></div>
-          <div class="field"><label for="rtMain">Rating shown in Kodi</label><select id="rtMain">
-            <option value="imdb">IMDb (TMDB when there is none)</option><option value="tmdb">TMDB (IMDb when there is none)</option>
-            <option value="scraper">As Kodi's scraper chose</option></select></div>
-          <label class="switch" style="align-self:center"><input type="checkbox" id="rtAuto"> Refresh ratings every week</label>
-          <div style="display:flex;gap:8px"><button class="btn" id="tmSave">Save and test</button><button class="btn ghost danger" id="tmRemove" hidden>Remove</button></div></div>
-        <p class="muted" id="tmState" style="margin:6px 0 0;font-size:13px"></p>
-        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">
-          <button class="btn ghost act" id="rtNow" title="Update the ratings of every title from Radarr / TMDB now"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings now</button>
-          <span class="muted" id="rtWhen" style="font-size:13px"></span></div>
-      </div>
-      <div class="card-b" style="border-top:1px solid var(--line)">
-        <p class="section-title">Phone access</p>
-        <p class="muted" style="margin-top:0">A read-only version of this page for phones and tablets on your home network, protected by a PIN. It runs in the background on this PC.</p>
-        <div class="form-row"><label class="switch"><input type="checkbox" id="phEnabled"> Allow phone access</label>
-          <div class="field"><label for="phPin">PIN (4 to 8 digits)</label><input type="password" id="phPin" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="leave empty to keep it"></div>
-          <button class="btn" id="phSave">Save</button></div>
-        <p id="phInfo" class="muted" style="margin-bottom:0"></p>
-      </div>
-      <div class="card-b" style="border-top:1px solid var(--line)">
-        <p class="section-title">Shared folders</p><p id="shareInfo" class="muted" style="margin:0"></p>
+      <div class="card-h"><span class="ic solid"><svg class="i"><use href="#i-gear"/></svg></span><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
+      <div class="svc-grid">
+        <div class="svc">
+          <div class="svc-h"><span class="ic gold"><svg class="i"><use href="#i-film"/></svg></span><div><h3>Radarr</h3><p>Movies: downloads, ratings, cleanup</p></div><span class="pill" id="rdPill">Not connected</span></div>
+          <div class="form-row"><div class="field"><label for="rdUrl">Address</label><input type="text" id="rdUrl" placeholder="empty = http://localhost:7878"></div>
+            <div class="field"><label for="rdKey">API key</label><input type="password" id="rdKey" placeholder="Radarr > Settings > General > API Key" autocomplete="off"></div></div>
+          <div class="row-actions"><button class="btn primary" data-arr="radarr">Save and test</button><button class="btn ghost danger" data-disc="radarr" hidden>Disconnect</button>
+            <span class="muted" id="rdState" style="font-size:13px"></span></div>
+        </div>
+        <div class="svc">
+          <div class="svc-h"><span class="ic sky"><svg class="i"><use href="#i-tv"/></svg></span><div><h3>Sonarr</h3><p>TV shows: downloads, cleanup</p></div><span class="pill" id="snPill">Not connected</span></div>
+          <div class="form-row"><div class="field"><label for="snUrl">Address</label><input type="text" id="snUrl" placeholder="empty = http://localhost:8989"></div>
+            <div class="field"><label for="snKey">API key</label><input type="password" id="snKey" placeholder="Sonarr > Settings > General > API Key" autocomplete="off"></div></div>
+          <div class="row-actions"><button class="btn primary" data-arr="sonarr">Save and test</button><button class="btn ghost danger" data-disc="sonarr" hidden>Disconnect</button>
+            <span class="muted" id="snState" style="font-size:13px"></span></div>
+        </div>
+        <div class="svc wide">
+          <div class="svc-h"><span class="ic teal"><svg class="i"><use href="#i-star"/></svg></span><div><h3>TMDB and ratings</h3><p>Movie ratings come from Radarr (IMDb and TMDB). A free TMDB key adds the TV show ratings
+            (themoviedb.org &gt; Settings &gt; API: the "API Key" or the "API Read Access Token").</p></div><span class="pill" id="tmPill">No key</span></div>
+          <div class="form-row three"><div class="field"><label for="tmKey">TMDB key</label><input type="password" id="tmKey" autocomplete="off"></div>
+            <div class="field"><label for="rtMain">Rating shown in Kodi</label><select id="rtMain">
+              <option value="imdb">IMDb (TMDB when there is none)</option><option value="tmdb">TMDB (IMDb when there is none)</option>
+              <option value="scraper">As Kodi's scraper chose</option></select></div>
+            <label class="switch" style="align-self:center"><input type="checkbox" id="rtAuto"> Refresh every week</label></div>
+          <div class="row-actions"><button class="btn primary" id="tmSave">Save and test</button><button class="btn ghost danger" id="tmRemove" hidden>Remove</button>
+            <span class="muted" id="tmState" style="font-size:13px"></span><span style="flex:1"></span>
+            <button class="btn act" id="rtNow" title="Update the ratings of every title from Radarr / TMDB now"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings now</button></div>
+          <div class="when" id="rtWhen"></div>
+        </div>
+        <div class="svc">
+          <div class="svc-h"><span class="ic violet"><svg class="i"><use href="#i-phone"/></svg></span><div><h3>Phone access</h3><p>Read-only, home network only, protected by a PIN</p></div><span class="pill" id="phPill">Off</span></div>
+          <p class="note">A read-only version of this page for phones and tablets. It runs in the background on this PC.</p>
+          <div class="form-row" style="grid-template-columns:auto 1fr"><label class="switch" style="align-self:end;padding-bottom:6px"><input type="checkbox" id="phEnabled"> Allow</label>
+            <div class="field"><label for="phPin">PIN (4 to 8 digits)</label><input type="password" id="phPin" inputmode="numeric" maxlength="8" autocomplete="new-password" placeholder="leave empty to keep it"></div></div>
+          <div class="row-actions"><button class="btn primary" id="phSave">Save</button></div>
+          <div id="phInfo" class="muted" style="font-size:13px"></div>
+        </div>
+        <div class="svc">
+          <div class="svc-h"><span class="ic"><svg class="i"><use href="#i-folder"/></svg></span><div><h3>Shared folders</h3><p>What the TVs see over NFS (set by the installer)</p></div></div>
+          <div id="shareInfo" class="muted"></div>
+        </div>
       </div>
     </section>
     <footer class="foot" id="foot"></footer>
@@ -557,7 +653,7 @@ function renderNow() {
   $('#nowCard').hidden = !now.length;
   $('#nowTable').innerHTML = `<thead><tr><th>TV</th><th>Playing</th><th>Progress</th></tr></thead><tbody>` + now.map(c => {
     const pos = npPos(c), p = pct(pos, +c.np_total);
-    return `<tr><td class="strong nowrap">${esc(c.name)}</td>
+    return `<tr><td class="strong nowrap">${tvLabel(c.name)}</td>
       <td><span class="status ${+c.np_paused ? 'warn' : 'ok'}">${+c.np_paused ? 'Paused' : 'Playing'}</span> <span class="strong">${esc(c.np_title)}</span></td>
       <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
       <span class="muted nowrap">${p}% · ${dur(pos)} of ${dur(c.np_total)}</span></div></td></tr>`; }).join('') + '</tbody>';
@@ -637,7 +733,7 @@ function render() {
   /* TVs */
   const majors = new Set(d.clients.map(c => String(c.kodi_version).split('.')[0]));
   $('#tvTable').innerHTML = d.clients.length ? `<thead><tr><th>TV</th><th>Status</th><th>Kodi</th><th class="hide-sm">Add-on</th><th class="hide-sm">IP address</th><th>Last check-in</th></tr></thead><tbody>` +
-    d.clients.map(c => `<tr><td class="strong">${esc(c.name)}</td>
+    d.clients.map(c => `<tr><td><div class="t-cell"><span class="tv-ic ${isOn(c) ? 'on' : ''}"><svg class="i"><use href="#i-tv"/></svg></span><span class="strong">${esc(c.name)}</span></div></td>
       <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}${playing(c)
         ? `<div class="muted" style="font-size:12px;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${esc(c.np_title)}">${+c.np_paused ? 'Paused' : 'Playing'}: ${esc(c.np_title)}</div>` : ''}</td>
       <td class="nowrap">${esc(c.kodi_version)} ${majors.size > 1 ? '<span class="badge bad">differs</span>' : ''}</td>
@@ -648,10 +744,10 @@ function render() {
   /* updates */
   const tl = {scan: 'Library update', clean: 'Library clean'};
   $('#tasks').innerHTML = d.tasks.map(t => `<dt>${tl[t.task] || esc(t.task)}</dt><dd>${+t.running
-      ? `<span class="status warn">Running now</span> <span class="muted">on ${esc(t.last_by)}</span>`
+      ? `<span class="status warn">Running now</span> <span class="muted">on ${tvLabel(t.last_by)}</span>`
       : +t.interrupted
-      ? `<span class="status warn">Interrupted</span> <span class="muted">on ${esc(t.last_by)} (TV off). The next TV that is on takes over.</span>`
-      : (t.mins === null || t.mins === '' ? '<span class="muted">Not run yet</span>' : `${esc(ago(t.mins))} <span class="muted">on ${esc(t.last_by)}</span>`)}</dd>`).join('');
+      ? `<span class="status warn">Interrupted</span> <span class="muted">on ${tvLabel(t.last_by)} (TV off). The next TV that is on takes over.</span>`
+      : (t.mins === null || t.mins === '' ? '<span class="muted">Not run yet</span>' : `${esc(ago(t.mins))} <span class="muted">on ${tvLabel(t.last_by)}</span>`)}</dd>`).join('');
   $('#sources').innerHTML = d.sources.map(s => `<dt class="strong" style="color:var(--ink)">${esc(s.name)}</dt><dd class="muted" style="word-break:break-all">${esc(s.path)}</dd>`).join('')
     || '<dt class="muted">None yet</dt><dd></dd>';
 
@@ -667,7 +763,7 @@ function render() {
     return t ? `<div class="strong">${esc(t)}</div>` : '<div class="muted">No title recorded (logged by an older version)</div>'; };
   $('#removals').innerHTML = `<thead><tr><th>Latest removals</th><th>Type</th><th class="hide-sm">TV</th><th></th></tr></thead><tbody>` +
     (g.recent.length ? g.recent.map(r => `<tr><td>${what(r.info)}<div class="muted nowrap" style="font-size:12px">${esc(r.ts)}</div></td>
-      <td class="nowrap">${kind[r.tbl] || esc(r.tbl)}</td><td class="hide-sm muted nowrap">${esc(tvName(r.client))}</td>
+      <td class="nowrap">${kind[r.tbl] || esc(r.tbl)}</td><td class="hide-sm muted nowrap">${tvLabel(tvName(r.client))}</td>
       <td class="num">${+r.blocked ? '<span class="badge bad">Blocked</span>' : ''}</td></tr>`).join('')
       : '<tr><td colspan="4" class="empty">No removals yet.</td></tr>') + '</tbody>';
 
@@ -697,6 +793,10 @@ function tvName(client) {
   const c = data.clients.find(x => x.ip === ip);
   return c ? c.name : ip || '—';
 }
+// A TV (or the PC) as shown everywhere: a small TV symbol before the name.
+const tvLabel = (name, cls = '') => !name || name === '—' ? '<span class="muted">—</span>' : name === 'PC'
+  ? `<span class="tvn pc ${cls}"><svg class="i"><use href="#i-pc"/></svg>PC</span>`
+  : `<span class="tvn ${cls}"><svg class="i"><use href="#i-tv"/></svg>${esc(name)}</span>`;
 
 // What a TV is playing right now (Kodi records the progress only when playback stops): the TVs send
 // "Title (Year)" for a movie and "Show S01E02 - Title" for an episode.
@@ -708,7 +808,7 @@ function playingNow(t) {
   if (!c) return null;
   const ep = tab === 'movies' ? '' : String(c.np_title).slice(t.title.length + 1).split(' - ')[0] + ' ';
   return `<span class="status ${+c.np_paused ? 'warn' : 'ok'}" title="${esc(c.np_title)} on ${esc(c.name)}">${+c.np_paused ? 'Paused' : 'Playing'} ${esc(ep)}` +
-         `${+c.np_total ? pct(+c.np_position, +c.np_total) + '% ' : ''}· ${esc(c.name)}</span>`;
+         `${+c.np_total ? pct(+c.np_position, +c.np_total) + '% ' : ''}· ${tvLabel(c.name)}</span>`;
 }
 
 function renderTitles() {
@@ -804,25 +904,41 @@ const KINDS = {
   restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''], cleanup: ['Cleanup', 'warn'],
   ratings: ['Ratings', 'brand'], trailer: ['Trailer', 'brand'],
 };
-let histGroup = 'all', histTimer = null;
+const KIND_ICON = {added: 'i-plus', removed: 'i-trash', blocked: 'i-shield', watched: 'i-play', unwatched: 'i-eyeoff', update: 'i-refresh',
+  clean: 'i-broom', backup: 'i-db', restore: 'i-undo', guard: 'i-shield', tv: 'i-tv', setting: 'i-gear', cleanup: 'i-broom', ratings: 'i-star', trailer: 'i-film'};
+const MEDIA = {movie: ['Movie', 'i-film'], tvshow: ['TV show', 'i-tv'], episode: ['Episode', 'i-tv'], musicvideo: ['Music video', 'i-play']};
+const LIB_KINDS = ['added', 'removed', 'blocked', 'watched', 'unwatched'];
+const histType = r => !LIB_KINDS.includes(r.kind) || !MEDIA[r.detail] ? 'other' : r.detail === 'movie' ? 'movie' : 'tv';
+const histWhere = r => r.client === 'PC' ? 'PC' : tvName(r.client);
+let histGroup = 'all', histTimer = null, histRows = [];
 async function loadHistory() {
   const q = $('#histFilter').value.trim();
-  const rows = await api(`/api/history?group=${encodeURIComponent(histGroup)}&q=${encodeURIComponent(q)}`);
-  $('#histCount').textContent = rows.length >= 500 ? 'latest 500' : `${rows.length} events`;
+  histRows = await api(`/api/history?group=${encodeURIComponent(histGroup)}&q=${encodeURIComponent(q)}`);
+  // Where: every TV (and the PC) that appears in these events
+  const sel = $('#histTv'), cur = sel.value, places = [...new Set(histRows.map(histWhere))].sort();
+  sel.innerHTML = '<option value="all">Everywhere</option>' + places.map(p => `<option value="${esc(p)}">${esc(p)}</option>`).join('');
+  sel.value = places.includes(cur) ? cur : 'all';
+  renderHistory();
+}
+function renderHistory() {
+  const ty = $('#histType').value, tv = $('#histTv').value;
+  const rows = histRows.filter(r => (ty === 'all' || histType(r) === ty) && (tv === 'all' || histWhere(r) === tv));
+  $('#histCount').textContent = (histRows.length >= 500 ? 'latest 500' : `${histRows.length} events`) + (rows.length !== histRows.length ? ` · ${rows.length} shown` : '');
   const item = r => {
     const t = ['removed', 'blocked'].includes(r.kind) ? String(r.item || '').replace(/^ksl-guard-v\d+\s*(\|\s*)?/, '').trim() : r.item;
     return t ? `<span class="strong">${esc(t)}</span>` : '<span class="muted">No title recorded (logged by an older version)</span>';
   };
-  const detail = r => ['added', 'removed', 'blocked', 'watched', 'unwatched'].includes(r.kind)
-    ? ({movie: 'Movie', tvshow: 'TV show', episode: 'Episode', musicvideo: 'Music video'}[r.detail] || '') : r.detail;
+  const media = r => { const m = LIB_KINDS.includes(r.kind) && MEDIA[r.detail]; return m ? `<span class="mt"><svg class="i"><use href="#${m[1]}"/></svg>${m[0]}</span>` : ''; };
+  const detail = r => LIB_KINDS.includes(r.kind) ? '' : r.detail;
   $('#histTable').innerHTML = `<thead><tr><th>When</th><th>Event</th><th>What</th><th class="hide-sm">Where</th><th class="hide-sm">Details</th></tr></thead><tbody>` +
     (rows.length ? rows.map(r => { const k = KINDS[r.kind] || [r.kind, ''];
       return `<tr><td class="nowrap"><span title="${esc(r.ts)}">${esc(ago(r.mins))}</span><div class="muted" style="font-size:12px">${esc(r.ts)}</div></td>
-        <td><span class="badge ${k[1]}">${esc(k[0])}</span></td><td>${item(r)}</td>
-        <td class="hide-sm muted nowrap">${esc(r.client === 'PC' ? 'PC' : tvName(r.client))}</td>
+        <td><span class="ev ${k[1]}"><svg class="i"><use href="#${KIND_ICON[r.kind] || 'i-clock'}"/></svg>${esc(k[0])}</span></td><td>${item(r)}<div>${media(r)}</div></td>
+        <td class="hide-sm muted nowrap">${tvLabel(histWhere(r))}</td>
         <td class="hide-sm muted">${esc(detail(r) || '')}</td></tr>`; }).join('')
-      : '<tr><td colspan="5" class="empty">Nothing yet. Events appear here as they happen.</td></tr>') + '</tbody>';
+      : `<tr><td colspan="5" class="empty">${histRows.length ? 'Nothing matches these filters.' : 'Nothing yet. Events appear here as they happen.'}</td></tr>`) + '</tbody>';
 }
+$('#histType').onchange = $('#histTv').onchange = renderHistory;
 document.querySelectorAll('[data-hist]').forEach(b => b.onclick = () => {
   histGroup = b.dataset.hist; document.querySelectorAll('[data-hist]').forEach(x => x.classList.toggle('on', x === b));
   loadHistory().catch(e => toast('Error: ' + e.message));
@@ -839,24 +955,35 @@ function chart(el, rows) {
     return `<div class="col" title="${m}: ${mv} movies, ${ep} episodes"><div class="bar alt" style="height:${100 * ep / max}%"></div>
       <div class="bar" style="height:${100 * mv / max}%;border-radius:${ep ? 0 : '4px 4px 0 0'}"></div><div class="lbl">${name}</div></div>`; }).join('');
 }
-const hbars = (rows, label, value) => { const max = Math.max(1, ...rows.map(value));
-  return rows.length ? rows.map(r => `<div class="hbar"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${esc(label(r))}</span>
+const hbars = (rows, label, value, html = false) => { const max = Math.max(1, ...rows.map(value));
+  return rows.length ? rows.map(r => `<div class="hbar"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${html ? label(r) : esc(label(r))}</span>
     <div class="track"><span style="width:${100 * value(r) / max}%"></span></div><span class="muted num">${value(r)}</span></div>`).join('') : '<p class="muted">Nothing yet.</p>'; };
 async function loadStats() {
   const st = await api('/api/stats');
   if (!st.available) { $('#statsSub').textContent = 'No library yet.'; return; }
-  const kpi = (l, v, h) => `<div class="card kpi"><div class="label">${l}</div><div class="value">${esc(v)}</div><div class="hint">${h}</div></div>`;
+  const kpi = (l, v, h, icon) => `<div class="card kpi"><div class="label"><svg class="i"><use href="#${icon}"/></svg>${l}</div><div class="value">${esc(v)}</div><div class="hint">${h}</div></div>`;
   const wm = (st.watched || []).reduce((a, r) => a + +r.movies, 0), we = (st.watched || []).reduce((a, r) => a + +r.episodes, 0);
-  $('#statKpis').innerHTML = kpi('Hours watched', Math.round(st.movie_hours + st.episode_hours), `${Math.round(st.movie_hours)} h movies · ${Math.round(st.episode_hours)} h episodes`)
-    + kpi('Movies watched (12 months)', wm, 'by last time watched') + kpi('Episodes watched (12 months)', we, 'by last time watched')
-    + kpi('Waiting to be watched', (st.waiting || []).length ? ((st.waiting[0].days || 0) + ' days') : '–', 'the oldest unwatched movie');
+  $('#statKpis').innerHTML = kpi('Hours watched', Math.round(st.movie_hours + st.episode_hours), `${Math.round(st.movie_hours)} h movies · ${Math.round(st.episode_hours)} h episodes`, 'i-clock')
+    + kpi('Movies watched (12 months)', wm, 'by last time watched', 'i-film') + kpi('Episodes watched (12 months)', we, 'by last time watched', 'i-tv')
+    + kpi('Waiting to be watched', (st.waiting || []).length ? ((st.waiting[0].days || 0) + ' days') : '–', 'the oldest unwatched movie', 'i-sparkle');
+  // Banner: the movie waiting the longest, over its fanart (click: its details).
+  const top = (st.waiting || [])[0], bn = $('#statBanner');
+  bn.hidden = !top;
+  if (top) {
+    bn.className = 'banner'; bn.dataset.open = top.id ? `movie:${top.id}` : '';
+    if (!top.id) bn.removeAttribute('data-open');
+    bn.style.backgroundImage = top.fanart ? `url("${String(top.fanart).replace(/"/g, '%22')}")` : '';
+    bn.innerHTML = `${thumb(top.poster, top.title)}<div style="min-width:0"><small>Waiting the longest to be watched</small><h3>${esc(top.title)} <span style="opacity:.7;font-weight:500">${esc(top.year)}</span></h3>
+      <div style="opacity:.85;font-size:13px">Added ${esc(top.added)}${(st.waiting || []).length > 1 ? ` · ${(st.waiting || []).length - 1} more below` : ''}</div></div>
+      <div class="big">${esc(top.days)}<span>days waiting</span></div>`;
+  }
   chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
-  $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvName(r.client), r => (+r.movies) + (+r.episodes));
+  $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvLabel(tvName(r.client)), r => (+r.movies) + (+r.episodes), true);
   $('#statGenres').innerHTML = (st.genres || []).length ? hbars(st.genres, r => r.genre, r => +r.count)
     : '<p class="muted">Nothing yet. Genres are recorded as things are watched on TVs with the add-on 1.5.21 or newer (titles deleted before that have no genre).</p>';
   if (wm + we > 0 && !(st.movie_hours + st.episode_hours))
     $('#statKpis .kpi .hint').textContent = 'recorded as things are watched (add-on 1.5.21 or newer)';
-  $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="hbar" style="grid-template-columns:1fr auto"><span class="strong">${esc(w.title)} <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';
+  $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="wl" ${w.id ? `data-open="movie:${esc(w.id)}" tabindex="0"` : ''}>${thumb(w.poster, w.title)}<span class="t"><span class="strong">${esc(w.title)}</span> <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';
 }
 
 /* ---------- downloads (Radarr / Sonarr) ---------- */
@@ -1038,11 +1165,14 @@ async function loadConfig() {
     const x = c[svc] || {};
     $(u).value = x.url || '';
     $(k).placeholder = x.has_key ? 'saved (leave empty to keep it)' : `${name} > Settings > General > API Key`;
-    $(st).innerHTML = x.has_key ? `<span class="status ok">Connected</span> to ${esc(x.url)}` : 'Not connected.';
+    $(st).innerHTML = x.has_key ? `to ${esc(x.url)}` : '';
+    const pill = $(svc === 'radarr' ? '#rdPill' : '#snPill');
+    pill.className = 'pill' + (x.has_key ? ' ok' : ''); pill.textContent = x.has_key ? 'Connected' : 'Not connected';
     document.querySelector(`[data-disc="${svc}"]`).hidden = !x.has_key;
   }
   const ph = c.phone || {}, urls = [].concat(ph.urls || []).filter(Boolean);
   $('#phEnabled').checked = !!ph.enabled;
+  $('#phPill').className = 'pill' + (ph.enabled ? (ph.running ? ' ok' : ' warn') : ''); $('#phPill').textContent = ph.enabled ? (ph.running ? 'On' : 'Starting') : 'Off';
   let code = '';
   if (ph.enabled && urls.length) { try { code = QR.svg(urls[0], 4); } catch (e) { code = ''; } }
   $('#phInfo').innerHTML = ph.enabled
@@ -1057,7 +1187,8 @@ async function loadConfig() {
   $('#tmRemove').hidden = !tm.has_key;
   $('#rtAuto').checked = rt.auto !== false;
   $('#rtMain').value = rt.main || 'imdb';
-  $('#tmState').innerHTML = tm.has_key ? '<span class="status ok">TMDB key saved</span>' : 'No TMDB key: TV show ratings are not refreshed.';
+  $('#tmState').innerHTML = tm.has_key ? '' : 'No TMDB key: TV show ratings are not refreshed.';
+  $('#tmPill').className = 'pill' + (tm.has_key ? ' ok' : ''); $('#tmPill').textContent = tm.has_key ? 'Key saved' : 'No key';
   let next = '';
   if (rt.auto !== false && rt.last_at) {
     const n = new Date(rt.last_at.slice(0, 19).replace(' ', 'T')); n.setDate(n.getDate() + 7);
@@ -1071,7 +1202,7 @@ async function loadConfig() {
   $('#rtLast').hidden = !rt.last_at;
   $('#rtLast').textContent = rt.last_at ? `Ratings last refreshed ${rt.last_at.slice(0, 16)}: ${rt.last_result}` : '';
   const shares = [].concat(c.shares || []).filter(Boolean);
-  $('#shareInfo').textContent = shares.length ? shares.join(' · ') : 'Not known yet: run the setup again.';
+  $('#shareInfo').innerHTML = shares.length ? shares.map(x => `<div class="mt" style="font-size:13px;color:var(--ink-2);margin:4px 0"><svg class="i"><use href="#i-folder"/></svg>${esc(x)}</div>`).join('') : 'Not known yet: run the setup again.';
 }
 document.querySelectorAll('[data-arr]').forEach(b => b.onclick = e => {
   const svc = b.dataset.arr, url = $(svc === 'radarr' ? '#rdUrl' : '#snUrl').value.trim(), key = $(svc === 'radarr' ? '#rdKey' : '#snKey').value.trim();
@@ -1194,10 +1325,10 @@ document.addEventListener('click', e => {
 // Closing the details stops a playing preview.
 $('#detailDlg').addEventListener('close', () => { $('#detailBody').innerHTML = ''; });
 document.addEventListener('click', e => {
-  const row = e.target.closest('tr[data-open]');
+  const row = e.target.closest('[data-open]');
   if (row && !e.target.closest('a, button, input')) openTitle(row.dataset.open);
 });
-document.addEventListener('keydown', e => { const row = e.target.closest && e.target.closest('tr[data-open]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTitle(row.dataset.open); } });
+document.addEventListener('keydown', e => { const row = e.target.closest && e.target.closest('[data-open]'); if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTitle(row.dataset.open); } });
 $('#detailDlg').addEventListener('click', e => { if (e.target === e.currentTarget) e.currentTarget.close(); });
 
 /* ---------- controls ---------- */
@@ -1219,7 +1350,7 @@ $('#copies').onclick = e => {
   if (b.dataset.restore) {
     restoreName = b.dataset.restore; $('#rsWhen').textContent = b.dataset.when; $('#rsConfirm').value = ''; $('#rsGo').disabled = true;
     const on = data.clients.filter(isOn);
-    $('#rsTvs').innerHTML = on.length ? `<div class="health warn" style="margin:12px 0"><svg class="i"><use href="#i-alert"/></svg><div><strong>Kodi is still open on ${on.map(c => esc(c.name)).join(', ')}</strong><span class="msg">Close it there before restoring.</span></div></div>` : '';
+    $('#rsTvs').innerHTML = on.length ? `<div class="health warn" style="margin:12px 0"><svg class="i"><use href="#i-alert"/></svg><div><strong>Kodi is still open on ${on.map(c => tvLabel(c.name)).join(', ')}</strong><span class="msg">Close it there before restoring.</span></div></div>` : '';
     $('#restoreDlg').showModal(); $('#rsConfirm').focus();
   }
 };
