@@ -274,11 +274,23 @@ try {
         Register-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -Action $pcAction -Trigger @((New-ScheduledTaskTrigger -AtLogOn -User $pcUser), $pcEvery) `
             -Principal (New-ScheduledTaskPrincipal -UserId $pcUser -LogonType Interactive -RunLevel Highest) -Settings $pcSettings -Force | Out-Null
         # Restart it with the code this setup just installed (a dashboard opened from the Start menu too).
+        Stop-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -ErrorAction SilentlyContinue
         Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue |
             Where-Object { $_.CommandLine -like '*Start-KodiDashboard.ps1*' -and $_.CommandLine -notlike '*-ReadOnlyServer*' } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        # The task can still show as running for a moment after its process ended; a start then is silently
+        # dropped (IgnoreNew) and the dashboard only came back with the 5-minute trigger. Wait for it to settle.
+        for ($i = 0; $i -lt 20 -and (Get-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -ErrorAction SilentlyContinue).State -eq 'Running'; $i++) {
+            Start-Sleep -Milliseconds 500
+        }
         Start-ScheduledTask -TaskName 'Kodi Shared Library PC Dashboard' -ErrorAction SilentlyContinue
-        Write-Ok "PC dashboard starts with Windows (when $pcUser signs in)"
+        $running = ''
+        for ($i = 0; $i -lt 30 -and -not $running; $i++) {
+            Start-Sleep -Seconds 1
+            try { $running = "$((Invoke-RestMethod 'http://localhost:8791/api/ping' -TimeoutSec 2 -UseBasicParsing).version)" } catch { }
+        }
+        if ($running) { Write-Ok "PC dashboard running (version $running); it also starts with Windows (when $pcUser signs in)" }
+        else { Write-Warn2 "The PC dashboard did not answer yet; it starts within 5 minutes (and with Windows, when $pcUser signs in)" }
     } catch { Write-Warn2 "The PC dashboard could not be set to start with Windows: $($_.Exception.Message)" }
 
     Write-Host "`n=== Server ready ===" -ForegroundColor Green

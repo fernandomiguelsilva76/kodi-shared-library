@@ -435,7 +435,7 @@ button{margin-top:14px;width:100%;height:44px;border:0;border-radius:10px;backgr
 if ($ReadOnlyServer -and -not $Demo -and -not (Get-DashConfig).phone.enabled) { Write-Host 'Phone access is off.'; exit 0 }
 
 $html = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8)
-$page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' })).Replace('__ALWAYSON__', $(if ($AlwaysOn) { 'true' } else { 'false' }))
+$page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' })).Replace('__ALWAYSON__', $(if ($AlwaysOn) { 'true' } else { 'false' })).Replace('__APPVERSION__', $AppVersion)
 $logoPath = Join-Path $PSScriptRoot 'logo.png'
 $logo = $null   # assigned directly: an if-expression would unroll the byte[] into object[]
 if (Test-Path $logoPath) { $logo = [IO.File]::ReadAllBytes($logoPath) }
@@ -527,7 +527,7 @@ $NotFound = '__ksl_not_found__'
 function Get-Data([string]$Path, $Req) {
     $q = $Req.QueryString
     switch ($Path) {
-        '/api/ping' { return @{ ok = $true } }
+        '/api/ping' { return @{ ok = $true; version = $AppVersion } }
         '/api/update' {
             if ($ReadOnlyServer) { return $NotFound }
             if ($Demo) {

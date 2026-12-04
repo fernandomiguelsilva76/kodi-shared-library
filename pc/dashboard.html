@@ -478,6 +478,9 @@
           <label class="switch" style="align-self:center"><input type="checkbox" id="rtAuto"> Refresh ratings every week</label>
           <div style="display:flex;gap:8px"><button class="btn" id="tmSave">Save and test</button><button class="btn ghost danger" id="tmRemove" hidden>Remove</button></div></div>
         <p class="muted" id="tmState" style="margin:6px 0 0;font-size:13px"></p>
+        <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:12px">
+          <button class="btn ghost act" id="rtNow" title="Update the ratings of every title from Radarr / TMDB now"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings now</button>
+          <span class="muted" id="rtWhen" style="font-size:13px"></span></div>
       </div>
       <div class="card-b" style="border-top:1px solid var(--line)">
         <p class="section-title">Phone access</p>
@@ -523,6 +526,7 @@
 <script>
 const TOKEN = '__TOKEN__';
 const READONLY = __READONLY__;
+const PAGE_VERSION = '__APPVERSION__';   // the version that served this page: a different one means it was updated
 const ALWAYS_ON = __ALWAYSON__;   // started with Windows: no Stop button (it would come back within 5 minutes)
 if (ALWAYS_ON) document.getElementById('stop').hidden = true;
 if (READONLY) document.body.classList.add('readonly');
@@ -564,6 +568,8 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 
 async function api(path, body) {
   const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'X-Token': TOKEN, 'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  // The dashboard was restarted (for example by an update) and this page holds the old token: load it again.
+  if (r.status === 403 && !READONLY && body !== undefined) { location.reload(); throw new Error('the dashboard was restarted, reloading'); }
   if (!r.ok) throw new Error('HTTP ' + r.status);
   return r.json();
 }
@@ -1047,8 +1053,17 @@ async function loadConfig() {
   $('#tmRemove').hidden = !tm.has_key;
   $('#rtAuto').checked = rt.auto !== false;
   $('#rtMain').value = rt.main || 'imdb';
-  $('#tmState').innerHTML = (tm.has_key ? '<span class="status ok">TMDB key saved</span>' : 'No TMDB key: TV show ratings are not refreshed.') +
-    (rt.last_at ? ` · Last refresh ${esc(rt.last_at.slice(0, 16))}: ${esc(rt.last_result)}` : '');
+  $('#tmState').innerHTML = tm.has_key ? '<span class="status ok">TMDB key saved</span>' : 'No TMDB key: TV show ratings are not refreshed.';
+  let next = '';
+  if (rt.auto !== false && rt.last_at) {
+    const n = new Date(rt.last_at.slice(0, 19).replace(' ', 'T')); n.setDate(n.getDate() + 7);
+    const p = v => String(v).padStart(2, '0');
+    if (!isNaN(n)) next = n <= new Date() ? ' Next automatic refresh: within 15 minutes.'
+      : ` Next automatic refresh: about ${n.getFullYear()}-${p(n.getMonth() + 1)}-${p(n.getDate())} ${p(n.getHours())}:${p(n.getMinutes())}.`;
+  } else if (rt.auto === false) next = ' Automatic refresh is off.';
+  $('#rtWhen').innerHTML = rt.last_at
+    ? `<b>Last refresh: ${esc(rt.last_at.slice(0, 16))}</b> · ${esc(String(rt.last_result || '').replace(/\.\s*$/, ''))}.${esc(next)}`
+    : `<b>Never refreshed yet.</b>${esc(next)}`;
   $('#rtLast').hidden = !rt.last_at;
   $('#rtLast').textContent = rt.last_at ? `Ratings last refreshed ${rt.last_at.slice(0, 16)}: ${rt.last_result}` : '';
   const shares = [].concat(c.shares || []).filter(Boolean);
@@ -1081,7 +1096,7 @@ $('#tmSave').onclick = e => {
 $('#rtMain').onchange = e => act(null, '/api/ratings/main', {main: e.target.value}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig(); });
 $('#rtAuto').onchange = e => act(null, '/api/tmdb/save', {auto: e.target.checked}, () => loadConfig());
 $('#tmRemove').onclick = e => confirm('Remove the TMDB key from this dashboard?') && act(e.currentTarget, '/api/tmdb/save', {disconnect: true}, () => loadConfig());
-$('#rtRefresh').onclick = e => act(e.currentTarget, '/api/ratings/refresh', {}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig().catch(() => {}); });
+$('#rtRefresh').onclick = $('#rtNow').onclick = e => act(e.currentTarget, '/api/ratings/refresh', {}, () => { titles = {movies: null, tvshows: null}; loadTitles(); loadConfig().catch(() => {}); });
 
 /* ---------- title details ---------- */
 // A poster, or the first letter when there is none (or it fails to load, e.g. offline).
@@ -1281,14 +1296,19 @@ setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().cat
 function stoppedPage(why) {
   document.body.innerHTML = `<main style="max-width:560px;margin:80px auto;padding:24px"><h1 style="font-size:20px">Dashboard stopped</h1><p class="muted">${why}</p></main>`;
 }
+let down = false;
 async function alive() {
-  try { await fetch('/api/ping', {cache: 'no-store'}); }
-  catch (e) {
+  try {
+    const p = await (await fetch('/api/ping', {cache: 'no-store'})).json();
+    // Back after a stop, or now running another version (an update restarted it): show the version that runs now.
+    if (down || (p.version && PAGE_VERSION.indexOf('__') !== 0 && p.version !== PAGE_VERSION)) { location.reload(); return; }
+  } catch (e) {
     if (READONLY) toast('Cannot reach the PC. It may be off or asleep.');
-    else stoppedPage('It is not running right now (for example while Windows restarts; it starts again when you sign in). Open it from the Start menu: Kodi Shared Library Dashboard.');
+    else if (!down) { down = true; stoppedPage('It is not running right now (for example while an update installs, or while Windows restarts; it starts again when you sign in). This page reloads by itself when it is back. You can also open it from the Start menu: Kodi Shared Library Dashboard.'); }
   }
 }
-setInterval(() => { if (document.hidden) alive(); }, 5 * 60000);
+setInterval(() => { if (down) alive(); }, 10000);                 // stopped: look again every 10 seconds
+setInterval(() => { if (!down) alive(); }, 60000);                // also catches an update while the page stays open
 document.addEventListener('visibilitychange', () => { if (!document.hidden) alive(); });
 </script>
 </body>

@@ -114,7 +114,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
   alteração por linha): o aviso de versão nova do dashboard mostra-as.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.25 (add-on 1.5.25, setup 1.5.25).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.26 (add-on 1.5.25, setup 1.5.26).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -170,7 +170,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 12. **Dashboard sempre disponível.** A página faz ping a cada 5 min mesmo em segundo plano (`/api/ping`); o
     dashboard do PC arranca com o Windows (tarefa "Kodi Shared Library PC Dashboard", no logon do utilizador que
     instalou, elevada, `-AlwaysOn`, e de 5 em 5 min com `IgnoreNew`); não corre como SYSTEM porque a Reciclagem e o
-    browser são do utilizador. Uma cópia aberta à mão só pára 1 h depois de a última página fechar. A versão do telemóvel tem um gatilho de 5 em 5 min
+    browser são do utilizador. O instalador reinicia-o com a versão nova: tem de esperar que a tarefa deixe de
+    estar "Running" antes de `Start-ScheduledTask` (com `IgnoreNew` um arranque cedo demais é ignorado) e confirma
+    em `/api/ping`, que devolve a versão. A página recarrega-se quando essa versão muda. Uma cópia aberta à mão só pára 1 h depois de a última página fechar. A versão do telemóvel tem um gatilho de 5 em 5 min
     (`IgnoreNew`) que a repõe se parar. Arranques, paragens e motivo ficam em `dashboard.log`.
 13. **Foco da lista ao abrir uma série** (`firstunwatched.py`, thread do serviço, 3 verificações por segundo). Com a
     biblioteca no MariaDB, o Kodi abria a série com o episódio certo escolhido mas o foco num controlo escondido

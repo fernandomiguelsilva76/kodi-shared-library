@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 3 de dezembro de 2026 (versões 1.5.12 a 1.5.25)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.26)
 
 ### O que foi pedido
 
@@ -105,6 +105,10 @@
 9. Um botão para verificar à mão se há versão nova (até aí, só clicando na versão no fundo da página, que ninguém descobre).
 10. O Kodi arrancou sem rede (add-on 1.5.18), mostrou "Web server failed to start" e o add-on propôs fechar o Kodi quase logo, sem esperar os 2 minutos. Pedido: um mecanismo de retry, ou algo melhor.
 11. Com a 1.5.24 "não funcionou": "Web server failed to start" mal o Kodi arranca, add-on 1.5.24, "Wait for network" a 30, três arranques.
+12. Três pedidos de uma vez (4 de dezembro):
+    - no dashboard, em TMDB and ratings, um botão para fazer o refresh dos ratings à mão e a data do último;
+    - no instalador, as pastas partilhadas eram um campo e um "segundo campo opcional": pouco prático e fixo ("e se fossem 3 ou 1000?");
+    - no fim do instalador, a caixa "Open the dashboard" por marcar deixava a app parada. O utilizador quer que esteja sempre a correr e que, ao recarregar o browser (ou sozinho), já mostre a versão nova.
 
 ### O que foi feito, por versão
 
@@ -122,6 +126,7 @@
 | Setup 1.5.23 | Botão "Check for updates" no topo, ao lado de Refresh (primeiro foi posto em Settings, mas o utilizador preferiu no topo, junto ao botão "New version"). A dica do botão mostra a versão instalada e a última verificação. |
 | Add-on 1.5.24 | O add-on liga a opção do próprio Kodi "Wait for network" (30 segundos) em cada TV que usa a biblioteca partilhada, e a mensagem "Close Kodi" passa a explicar que a rede chegou depois do Kodi. Pode ser desligado nas definições do add-on (General). |
 | Add-on 1.5.25 | A mensagem "Close Kodi" deixa de prometer que não volta a acontecer e diz como evitar: abrir o Kodi depois de a TV mostrar que tem rede, ou manter a rede ligada em standby (ou usar cabo). |
+| Setup 1.5.26 | Settings > TMDB and ratings: botão "Refresh ratings now" e linha com o último refresh (data e resultado) e a data aproximada do próximo automático. Instalador: lista de pastas partilhadas com Add / Remove, quantas forem precisas. No fim da instalação o dashboard é reiniciado com a versão nova e o instalador confirma que responde; a caixa do fim só abre a página. Uma página do dashboard que esteja aberta recarrega-se sozinha quando a versão muda ou quando o dashboard volta depois de parar. |
 
 ### Decisões técnicas e porquê
 
@@ -162,6 +167,13 @@
 - **O que resta.** O add-on só arranca depois de o Kodi abrir as bases, por isso não pode evitar isto. As soluções são do lado da TV: abrir o Kodi depois de a rede estar ligada, manter a rede ligada em standby, ou usar cabo. O aviso "Close Kodi" fica como recurso.
 - **"Web server failed to start"** é uma mensagem do próprio Kodi (o servidor web interno, usado por comandos no telemóvel) quando arranca sem rede. O add-on não depende dele.
 
+**Instalador e dashboard depois de uma atualização (1.5.26)**
+- **Porque a app não arrancava.** O instalador já reiniciava a tarefa do dashboard, mas logo a seguir a matar o processo a tarefa ainda aparecia como "a correr" e, com "IgnoreNew", o arranque era ignorado sem erro. O dashboard só voltava com o gatilho de 5 em 5 minutos. Agora o instalador pára a tarefa, espera que deixe de estar a correr, arranca-a e espera até 30 segundos que responda em `/api/ping`, dizendo a versão que ficou a correr.
+- **A caixa do fim** ficou, por marcar, só para abrir o browser ("it is already running").
+- **Página aberta recarrega sozinha.** `/api/ping` devolve a versão; a página guarda a versão com que foi servida e recarrega quando difere (verificação a cada minuto) ou quando o dashboard volta depois de ter estado parado (a cada 10 segundos enquanto está parado). Uma ação que receba 403 (token antigo depois do reinício) também recarrega.
+- **Pastas partilhadas.** Lista com Add / Remove em vez de dois campos fixos. É lembrada como uma só lista separada por `;` (o script de instalação já aceitava qualquer número); a primeira vez lê os dois valores antigos ou as pastas guardadas no `dashboard.json`. Barra final é retirada de cada pasta, porque `G:\"` fecharia mal as aspas na linha de comando.
+- **Próximo refresh de ratings** é uma estimativa: último refresh + 7 dias; o agente do PC verifica de 15 em 15 minutos.
+
 ### O que foi tentado e abandonado
 
 - **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
@@ -177,6 +189,7 @@
   - "Select first unwatched" nas outras duas TVs, depois de atualizarem para a 1.5.18 ou mais recente;
   - o botão "Install now" (a verificação foi testada contra o GitHub real, a instalação não);
   - o "Wait for network" a 30 segundos (1.5.24) foi testado pelo utilizador e não resolve quando a TV arranca sem nenhuma rede (ver acima);
+  - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.
 - **Kodi 22:** como na sessão anterior.
