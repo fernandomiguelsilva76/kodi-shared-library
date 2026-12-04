@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.35)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.36)
 
 ### O que foi pedido
 
@@ -118,6 +118,7 @@
 19. Ao instalar uma versão nova a partir do dashboard, o instalador ficava escondido na barra de tarefas. Pedido: mostrá-lo à frente.
 20. Com a 1.5.30 instalada, o aviso da 1.5.32 só mostrava as notas da 1.5.32. Pedido: mostrar também as da 1.5.31 (todas as versões que faltam).
 21. "Watching now" e o "Playing" de cada TV apareciam sem fanart.
+22. O aviso da 1.5.35 mostrava "See the release page." em vez das notas.
 
 ### O que foi feito, por versão
 
@@ -145,6 +146,7 @@
 | Setup 1.5.33 | "Install" no aviso de versão nova põe a janela do instalador à frente do browser, em vez de ficar só a piscar na barra de tarefas. |
 | Setup 1.5.34 | O aviso de versão nova mostra as notas de todas as versões desde a instalada (a mais recente primeiro, com a data de cada uma), e não só as da última. |
 | Setup 1.5.35 | "Watching now": cada TV a ver algo aparece numa faixa com o fanart e o poster do título, a TV, o estado e o progresso; clicar abre o detalhe. Na lista das TVs, o "Playing" tem um poster pequeno (também abre o detalhe). |
+| Setup 1.5.36 | As notas de cada versão passam a ser publicadas junto com a release, e o dashboard volta a ver em 2 minutos uma release que ainda não tem notas (em vez de 30). |
 
 ### Decisões técnicas e porquê
 
@@ -225,6 +227,10 @@
 **Fanart do que cada TV está a ver (1.5.35)**
 - As TVs só enviam o texto do que está a passar ("Title (Year)" ou "Show S01E02 - Title"). `Get-Clients` encontra o título na biblioteca no próprio SQL (o filme com esse "Title (Year)", ou a série cujo nome é o início do texto do episódio), sem passar texto nenhum para a consulta, e depois lê o poster e o fanart desse id.
 - Episódios usam o poster e o fanart da série. Se o título não estiver na biblioteca, fica a letra inicial e o fundo de cor.
+
+**Notas que faltavam no aviso (1.5.36)**
+- Causa: o CI publicava a release sem notas e só depois eram escritas (`gh release edit`). O dashboard do utilizador viu a 1.5.35 nesse intervalo de um minuto e guardou-a em cache 30 minutos, sem notas.
+- Agora as notas vão na mensagem da tag anotada (`git tag -a vX.Y.Z -m "..."`), e o CI publica a release já com elas. Por precaução, o dashboard volta a perguntar ao fim de 2 minutos quando a última release não tem notas.
 
 ### O que foi tentado e abandonado
 

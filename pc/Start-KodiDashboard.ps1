@@ -551,7 +551,8 @@ function Get-UpdateInfo([switch]$Force) {
             $top = $rel[0]
             $c.data = @{ latest = $top.version; notes = $top.notes; published = $top.published; releases = $rel
                          page = "https://github.com/$repo/releases/tag/v$($top.version)"; file = $top.file }
-            $c.ok = $true; $c.ttl = 1800
+            # A release whose notes are not there yet is checked again soon, so its notes are not missed for 30 min.
+            $c.ok = $true; $c.ttl = $(if (@($top.notes).Count) { 1800 } else { 120 })
         } catch {
             $c.ok = $false; $c.ttl = 600
             try { Write-DashLog "new version check failed: $($_.Exception.GetBaseException().Message)" } catch { }

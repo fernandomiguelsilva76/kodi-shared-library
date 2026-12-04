@@ -64,10 +64,23 @@ jobs:
         with:
           path: dist/site
 
+      # The notes go in with the release, from the annotated tag's message (git tag -a vX.Y.Z -m "..."): a release
+      # published without notes and edited later was shown with no notes by dashboards that checked in between.
+      - name: Release notes from the tag message
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          git fetch --force origin "refs/tags/${env:GITHUB_REF_NAME}:refs/tags/${env:GITHUB_REF_NAME}"
+          $notes = (git tag -l --format='%(contents)' $env:GITHUB_REF_NAME | Out-String).Trim()
+          $notes = ($notes -split "`n" | Where-Object { $_ -notmatch '^-----BEGIN PGP' } | Out-String).Trim()
+          if (-not $notes) { $notes = 'See the commits for this version.' }
+          Set-Content -Path release-notes.md -Value $notes -Encoding utf8
+
       - name: GitHub release (tag pushed by hand)
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: release-notes.md
           files: |
             dist/KodiSharedLibrary-Setup-*.exe
             dist/site/repository.kodisharedlibrary-*.zip
