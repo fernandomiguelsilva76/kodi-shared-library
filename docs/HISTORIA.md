@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.28)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.29)
 
 ### O que foi pedido
 
@@ -111,6 +111,7 @@
     - no fim do instalador, a caixa "Open the dashboard" por marcar deixava a app parada. O utilizador quer que esteja sempre a correr e que, ao recarregar o browser (ou sozinho), já mostre a versão nova.
 13. A 1.5.26 "funcionou". Novo pedido: Downloads aparece sempre vazio do lado do Radarr. O utilizador usa o Radarr assim: um filme só lá está enquanto não é descarregado, e é retirado depois do download. Pediu uma opção para esses filmes aparecerem, ou que se validasse se a forma de os ir buscar estava errada.
 14. Com a 1.5.27 a lista mostrou os 4 filmes do Radarr, mas o Clayface aparecia duas vezes: em "Waiting for download" (From 2026-12-08) e em "Coming soon".
+15. Um pequeno poster ao lado de cada filme ou série nas listas de Downloads.
 
 ### O que foi feito, por versão
 
@@ -131,6 +132,7 @@
 | Setup 1.5.26 | Settings > TMDB and ratings: botão "Refresh ratings now" e linha com o último refresh (data e resultado) e a data aproximada do próximo automático. Instalador: lista de pastas partilhadas com Add / Remove, quantas forem precisas. No fim da instalação o dashboard é reiniciado com a versão nova e o instalador confirma que responde; a caixa do fim só abre a página. Uma página do dashboard que esteja aberta recarrega-se sozinha quando a versão muda ou quando o dashboard volta depois de parar. |
 | Setup 1.5.27 | Downloads, lado do Radarr: nova lista "Waiting for download" com os filmes monitorizados sem ficheiro que não estão a descarregar (o "Wanted > Missing" do Radarr). Os já lançados aparecem primeiro, com "Searching"; os por lançar mostram a data. |
 | Setup 1.5.28 | Um filme por lançar que já está em "Coming soon" (próximos 30 dias) deixa de aparecer também em "Waiting for download". Os por lançar mais longe continuam na lista, com a data. |
+| Setup 1.5.29 | Downloads: um pequeno poster ao lado de cada filme (Radarr) ou série (Sonarr) em todas as listas, com a primeira letra quando não há imagem. |
 
 ### Decisões técnicas e porquê
 
@@ -180,6 +182,7 @@
 - **A forma de ir buscar estava certa, mas incompleta.** "Coming soon" é o calendário do Radarr (datas de lançamento nos próximos 30 dias) e "Downloading now" é a fila de downloads ativos. Um filme já lançado que o Radarr ainda está a procurar não está em nenhum dos dois, e é exatamente o caso de uso do utilizador.
 - **Lista sempre visível em vez de uma opção.** Os filmes monitorizados sem ficheiro (`/api/v3/movie`, `monitored` e sem `hasFile`), tirando os que estão na fila, servem qualquer forma de usar o Radarr, por isso não ficou como definição. Máximo de 100, lançados primeiro e depois por data em que foram acrescentados.
 - **Sem repetir (1.5.28).** Um filme por lançar com data nos próximos 30 dias já está em "Coming soon"; só aparece numa das listas. Os por lançar com data mais distante ficam em "Waiting for download", senão não apareciam em lado nenhum.
+- **Posters (1.5.29).** Vêm do endereço público que o Radarr/Sonarr guardaram (TMDB, TheTVDB), nunca do `/MediaCover` deles, que pede a chave da API e a poria na página. Os do TMDB são pedidos no tamanho pequeno (w92). Nos episódios é o poster da série. Só endereços `https://`.
 - **Só Radarr.** No Sonarr a lista de episódios em falta pode ser enorme e não foi pedida.
 
 - **Próximo refresh de ratings** é uma estimativa: último refresh + 7 dias; o agente do PC verifica de 15 em 15 minutos.

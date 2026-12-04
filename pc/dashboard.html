@@ -865,12 +865,12 @@ function arrBlock(x, name) {
   if (!x || !x.configured) return `<p class="muted">Not connected. ${READONLY ? '' : `<a href="#settings">Connect ${name}</a> in Settings.`}</p>`;
   if (x.error) return `<p class="status bad">Could not reach ${name}: ${esc(x.error)}</p>`;
   const q = (x.queue || []).map(d => { const p = d.size ? pct(d.size - d.left, d.size) : 0;
-    return `<div style="margin:8px 0"><div class="strong">${esc(d.title)}</div><div style="display:flex;align-items:center;gap:10px"><div class="progress" style="flex:1;width:auto"><span style="width:${p}%;background:var(--brand)"></span></div>
-      <span class="muted nowrap">${p}% ${d.eta ? '· ' + esc(etaText(d.eta)) + ' left' : ''} · ${esc(d.state || d.status)}</span></div></div>`; }).join('');
-  const u = (x.upcoming || []).map(r => `<div class="hbar" style="grid-template-columns:auto 1fr auto"><span class="muted nowrap">${esc(r.date)}</span>
+    return `<div style="margin:8px 0;display:flex;gap:10px;align-items:center">${thumb(d.poster, d.title)}<div style="flex:1;min-width:0"><div class="strong">${esc(d.title)}</div><div style="display:flex;align-items:center;gap:10px"><div class="progress" style="flex:1;width:auto"><span style="width:${p}%;background:var(--brand)"></span></div>
+      <span class="muted nowrap">${p}% ${d.eta ? '· ' + esc(etaText(d.eta)) + ' left' : ''} · ${esc(d.state || d.status)}</span></div></div></div>`; }).join('');
+  const u = (x.upcoming || []).map(r => `<div class="hbar" style="grid-template-columns:auto auto 1fr auto">${thumb(r.poster, r.title)}<span class="muted nowrap">${esc(r.date)}</span>
       <span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title)}</span>${r.has_file ? '<span class="badge ok">In library</span>' : (r.type ? `<span class="badge">${esc(r.type)}</span>` : '<span></span>')}</div>`).join('');
   // Waiting for download (Radarr only): in Radarr, not downloading and no file yet.
-  const w = x.waiting === undefined ? null : x.waiting.map(r => `<div class="hbar" style="grid-template-columns:1fr auto"><span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Added to Radarr ${esc(r.added)}">${esc(r.title)}</span>
+  const w = x.waiting === undefined ? null : x.waiting.map(r => `<div class="hbar" style="grid-template-columns:auto 1fr auto">${thumb(r.poster, r.title)}<span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Added to Radarr ${esc(r.added)}">${esc(r.title)}</span>
       ${r.released ? '<span class="badge">Searching</span>' : `<span class="badge" title="Not released yet">From ${esc(r.date || '?')}</span>`}</div>`).join('');
   return `<p class="section-title" style="margin-top:4px;font-size:11px">Downloading now</p>${q || '<p class="muted">Nothing downloading.</p>'}` +
     (w === null ? '' : `<p class="section-title" style="margin-top:16px;font-size:11px">Waiting for download${x.waiting.length ? ` (${x.waiting.length})` : ''}</p>${w || '<p class="muted">Nothing waiting: every monitored movie has its file.</p>'}`) +

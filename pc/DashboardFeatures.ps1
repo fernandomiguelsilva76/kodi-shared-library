@@ -245,6 +245,17 @@ function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $B
     if ($result -is [System.Array]) { foreach ($x in $result) { $x } } else { $result }
 }
 
+# A small poster for a Radarr movie or a Sonarr series: the public address Radarr/Sonarr scraped (TMDB / TheTVDB),
+# never their own /MediaCover address, which needs the API key. TMDB images are asked in a small size.
+function Get-ArrPoster($Images) {
+    $img = @($Images) | Where-Object { $_ -and $_.coverType -eq 'poster' -and $_.remoteUrl } | Select-Object -First 1
+    if (-not $img) { return $null }
+    $u = "$($img.remoteUrl)"
+    if ($u -notmatch '^https://') { return $null }
+    if ($u -match '^https://image\.tmdb\.org/t/p/[^/]+/(.+)$') { return "https://image.tmdb.org/t/p/w92/$($Matches[1])" }
+    return $u
+}
+
 function Get-ArrOverview {
     $cfg = Get-DashConfig
     $today = (Get-Date).ToString('yyyy-MM-dd'); $in30 = (Get-Date).AddDays(30).ToString('yyyy-MM-dd'); $in14 = (Get-Date).AddDays(14).ToString('yyyy-MM-dd')
@@ -254,12 +265,14 @@ function Get-ArrOverview {
             $res.radarr.upcoming = @(Invoke-Arr 'radarr' "/api/v3/calendar?start=$today&end=$in30&unmonitored=false" | ForEach-Object {
                 $date = @($_.digitalRelease, $_.physicalRelease, $_.inCinemas) | Where-Object { $_ } | Select-Object -First 1
                 [pscustomobject]@{ title = "$($_.title) ($($_.year))"; date = $(if ($date) { ([datetime]$date).ToString('yyyy-MM-dd') } else { '' })
-                                   type = $(if ($_.digitalRelease) { 'digital' } elseif ($_.physicalRelease) { 'disc' } else { 'cinema' }); has_file = [bool]$_.hasFile } } |
+                                   type = $(if ($_.digitalRelease) { 'digital' } elseif ($_.physicalRelease) { 'disc' } else { 'cinema' }); has_file = [bool]$_.hasFile
+                                   poster = (Get-ArrPoster $_.images) } } |
                 Sort-Object date)
             $records = @((Invoke-Arr 'radarr' '/api/v3/queue?pageSize=50&includeMovie=true').records)
             $res.radarr.queue = @($records | Where-Object { $_ } | ForEach-Object {
                 [pscustomobject]@{ title = $(if ($_.movie) { "$($_.movie.title) ($($_.movie.year))" } else { $_.title }); status = $_.status
-                                   state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)" } })
+                                   state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)"
+                                   poster = $(if ($_.movie) { Get-ArrPoster $_.movie.images } else { $null }) } })
             # Waiting for download: monitored movies without a file that are not downloading now (Radarr's
             # Wanted > Missing). Released ones are what Radarr is searching for; the calendar only lists future dates.
             $inQueue = @{}
@@ -271,7 +284,8 @@ function Get-ArrOverview {
                     $rel = @($_.digitalRelease, $_.physicalRelease, $_.inCinemas) | Where-Object { $_ } | Select-Object -First 1
                     [pscustomobject]@{ title = "$($_.title) ($($_.year))"; released = [bool]$_.isAvailable
                                        date = $(if ($rel) { ([datetime]$rel).ToString('yyyy-MM-dd') } else { '' })
-                                       added = $(if ($_.added) { ([datetime]$_.added).ToString('yyyy-MM-dd') } else { '' }) } } |
+                                       added = $(if ($_.added) { ([datetime]$_.added).ToString('yyyy-MM-dd') } else { '' })
+                                       poster = (Get-ArrPoster $_.images) } } |
                 Sort-Object @{ e = { -not $_.released } }, added | Select-Object -First 100)
         } catch { $res.radarr.error = $_.Exception.Message }
     }
@@ -279,10 +293,12 @@ function Get-ArrOverview {
         try {
             $res.sonarr.upcoming = @(Invoke-Arr 'sonarr' "/api/v3/calendar?start=$today&end=$in14&includeSeries=true" | ForEach-Object {
                 [pscustomobject]@{ title = ('{0} S{1:00}E{2:00} - {3}' -f $_.series.title, $_.seasonNumber, $_.episodeNumber, $_.title)
-                                   date = $(if ($_.airDateUtc) { ([datetime]$_.airDateUtc).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { '' }); has_file = [bool]$_.hasFile } })
+                                   date = $(if ($_.airDateUtc) { ([datetime]$_.airDateUtc).ToLocalTime().ToString('yyyy-MM-dd HH:mm') } else { '' }); has_file = [bool]$_.hasFile
+                                   poster = $(if ($_.series) { Get-ArrPoster $_.series.images } else { $null }) } })
             $res.sonarr.queue = @((Invoke-Arr 'sonarr' '/api/v3/queue?pageSize=50&includeSeries=true&includeEpisode=true').records | ForEach-Object {
                 $t = if ($_.series -and $_.episode) { '{0} S{1:00}E{2:00}' -f $_.series.title, $_.episode.seasonNumber, $_.episode.episodeNumber } else { $_.title }
-                [pscustomobject]@{ title = $t; status = $_.status; state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)" } })
+                [pscustomobject]@{ title = $t; status = $_.status; state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)"
+                                   poster = $(if ($_.series) { Get-ArrPoster $_.series.images } else { $null }) } })
         } catch { $res.sonarr.error = $_.Exception.Message }
     }
     return $res

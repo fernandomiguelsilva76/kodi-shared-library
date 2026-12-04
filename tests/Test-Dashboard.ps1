@@ -56,9 +56,10 @@ function Get-NetIPAddress { param($AddressFamily, $ErrorAction)
 # Radarr/Sonarr as Windows PowerShell 5.1 delivers them: a JSON list arrives as ONE object.
 function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec, $Method, $Body, $ContentType)
     $items = @(for ($i = 0; $i -lt $script:Rows; $i++) {
-        [pscustomobject]@{ title = "T$i"; year = 2025; digitalRelease = '2026-12-05T00:00:00Z'; hasFile = $false; id = $i + 1; monitored = $true; isAvailable = ($i -ne 1); added = '2026-11-20T10:00:00Z'; movieId = $(if ($i -eq 1) { 1 } else { 99 })
-                           series = [pscustomobject]@{ title = "S$i" }; seasonNumber = 1; episodeNumber = $i + 1; airDateUtc = '2026-12-01T09:00:00Z'
-                           movie = [pscustomobject]@{ title = "M$i"; year = 2025 }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2 }
+        $img = @([pscustomobject]@{ coverType = 'fanart'; remoteUrl = 'https://image.tmdb.org/t/p/original/f.jpg' }, [pscustomobject]@{ coverType = 'poster'; remoteUrl = "https://image.tmdb.org/t/p/original/p$i.jpg" })
+        [pscustomobject]@{ title = "T$i"; year = 2025; images = $img; digitalRelease = '2026-12-05T00:00:00Z'; hasFile = $false; id = $i + 1; monitored = $true; isAvailable = ($i -ne 1); added = '2026-11-20T10:00:00Z'; movieId = $(if ($i -eq 1) { 1 } else { 99 })
+                           series = [pscustomobject]@{ title = "S$i"; images = @([pscustomobject]@{ coverType = 'poster'; remoteUrl = "https://artworks.thetvdb.com/s$i.jpg" }) }; seasonNumber = 1; episodeNumber = $i + 1; airDateUtc = '2026-12-01T09:00:00Z'
+                           movie = [pscustomobject]@{ title = "M$i"; year = 2025; images = $img }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2 }
                            status = 'downloading'; trackedDownloadState = 'downloading'; size = 100; sizeleft = 40; timeleft = '00:10:00' } })
     if ($Uri -match '/queue') { return [pscustomobject]@{ records = $items } }
     Write-Output -NoEnumerate $items
@@ -102,6 +103,10 @@ foreach ($n in 0, 1, 2) {
     # record is movie 1) and unreleased ones already in Coming soon (T1): with 2 rows nothing is left.
     $wt = @($ar.radarr.waiting | ForEach-Object { "$($_.title)|$($_.released)" }) -join ','
     if ($wt -ne @('', 'T0 (2025)|True', '')[$n]) { Write-Host "FAIL arr $label waiting: $wt"; $fail++ }
+    # Posters: the poster (not the fanart), TMDB in the small size; Sonarr's from the series.
+    if ($n -ge 1 -and (($n -eq 1 -and $ar.radarr.waiting[0].poster -ne 'https://image.tmdb.org/t/p/w92/p0.jpg') -or $ar.radarr.queue[0].poster -ne 'https://image.tmdb.org/t/p/w92/p0.jpg' -or
+                       $ar.sonarr.upcoming[0].poster -ne 'https://artworks.thetvdb.com/s0.jpg' -or $ar.sonarr.queue[0].poster -ne 'https://artworks.thetvdb.com/s0.jpg')) {
+        Write-Host "FAIL arr $label posters: $($ar.radarr.waiting[0].poster) $($ar.radarr.queue[0].poster) $($ar.sonarr.upcoming[0].poster)"; $fail++ }
     if (@($ar.radarr.upcoming).Count -ne $n -or @($ar.sonarr.upcoming).Count -ne $n) { Write-Host "FAIL arr $label expected $n upcoming items"; $fail++ }
     $cf = ConvertTo-Json -InputObject (Get-PublicConfig) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'shares', 'phone.urls') { Assert-List $cf $p "config $label" }
