@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.30)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.31)
 
 ### O que foi pedido
 
@@ -113,6 +113,7 @@
 14. Com a 1.5.27 a lista mostrou os 4 filmes do Radarr, mas o Clayface aparecia duas vezes: em "Waiting for download" (From 2026-12-08) e em "Coming soon".
 15. Um pequeno poster ao lado de cada filme ou série nas listas de Downloads.
 16. (Escrito por engano na sessão do Inbox Focus e passado para aqui.) Fanart nas estatísticas, e verificar se faz falta noutros sítios; um símbolo ao lado das TVs (por exemplo uma TV), em todo o lado onde aparecem; o History por tipo e com filtro; as Settings visualmente mais impactantes; e rever a página toda para ficar mais profissional e com mais impacto.
+17. No fim da instalação é sempre preciso carregar em Enter na janela do PowerShell. Pedido: fechar sozinha quando corre bem, e com erro também, se o erro aparecer numa mensagem.
 
 ### O que foi feito, por versão
 
@@ -135,6 +136,7 @@
 | Setup 1.5.28 | Um filme por lançar que já está em "Coming soon" (próximos 30 dias) deixa de aparecer também em "Waiting for download". Os por lançar mais longe continuam na lista, com a data. |
 | Setup 1.5.29 | Downloads: um pequeno poster ao lado de cada filme (Radarr) ou série (Sonarr) em todas as listas, com a primeira letra quando não há imagem. |
 | Setup 1.5.30 | Nova apresentação do dashboard. Cada secção tem um ícone de cor; os cartões de números têm ícone e uma faixa de cor. Statistics abre com um banner com o fanart do filme que espera há mais tempo (clicar abre o detalhe), e "Waiting longest to be watched" tem posters e abre o detalhe. Um símbolo de TV antes do nome de cada TV em todo o lado (a ver agora, TVs, tarefas, remoções, histórico, estatísticas, biblioteca, aviso do restauro), e um de PC para o que foi feito no PC. History: ícone por tipo de evento, tipo de media (filme, série, episódio) por baixo do título, e filtros por tipo e por onde aconteceu. Settings: um painel por serviço (Radarr, Sonarr, TMDB, telemóvel, pastas), com ícone e estado ("Connected", "Key saved", "On"). Em telemóvel o botão "New version" fica só com o ícone, para a barra de cima não sair do ecrã. |
+| Setup 1.5.31 | A janela do PowerShell da instalação fecha sozinha. Se houver erro, o instalador mostra-o numa mensagem; se houver avisos (por exemplo uma pasta que não existe), mostra-os numa mensagem informativa. Tudo o que aparece na janela fica também em `setup.log`, na pasta só de administradores. |
 
 ### Decisões técnicas e porquê
 
@@ -195,6 +197,10 @@
 - **History.** Já havia os grupos (All, Added, Removed, Watched, System). Juntou-se o ícone de cada tipo de evento e dois filtros na página, por tipo de media e por TV ou PC, aplicados sobre os eventos já carregados (sem pedidos novos ao servidor).
 - **Settings.** Os campos e botões são os mesmos (os mesmos ids), por isso nada mudou no servidor. Só mudou a apresentação: painéis com ícone e estado. Os ícones são genéricos (filme, TV, estrela), sem logótipos de terceiros.
 
+**Instalação sem carregar em Enter (1.5.31)**
+- O instalador chama o script com `-NoPause` e `-ResultFile` (um ficheiro na pasta temporária do instalador). O script escreve lá o erro e os avisos (`Write-Warn2` passou a guardá-los), e o instalador lê-o e mostra-o numa mensagem: de erro se falhou, informativa se correu bem mas com avisos, e nenhuma se correu tudo bem.
+- Como a janela fecha, o texto completo fica em `setup.log` (`Start-Transcript`) na pasta só de administradores, protegida antes de o log começar. Correr o script à mão continua a pedir Enter no fim, para se poder ler.
+
 ### O que foi tentado e abandonado
 
 - **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
@@ -212,6 +218,7 @@
   - o "Wait for network" a 30 segundos (1.5.24) foi testado pelo utilizador e não resolve quando a TV arranca sem nenhuma rede (ver acima);
   - a lista "Waiting for download" com o Radarr real (1.5.27);
   - a nova apresentação (1.5.30) com dados reais: o fanart do banner e os filtros do History;
+  - a instalação 1.5.31 a fechar sozinha, e a mensagem de avisos ou de erro;
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.

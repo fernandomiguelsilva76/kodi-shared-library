@@ -292,16 +292,33 @@ end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
-  Params: String;
+  Params, ResFile, Msg, LogFile: String;
+  Raw: AnsiString;
   ResultCode: Integer;
+  Ran: Boolean;
 begin
   if CurStep = ssPostInstall then
   begin
     SaveStringToFile(ExpandConstant('{app}\version.txt'), '{#AppVersion}', False);
+    // The console closes by itself (-NoPause); the error and any warnings come back in this file and are shown here.
+    ResFile := ExpandConstant('{tmp}\ksl-setup-result.txt');
+    LogFile := ExpandConstant('{commonappdata}\KodiSharedLibrary\setup.log');
+    DeleteFile(ResFile);
     Params := '-NoProfile -ExecutionPolicy Bypass -File "' + ExpandConstant('{app}\Install-KodiSharedServer.ps1') +
-              '" -SharePath "' + ShareText + '"';
-    if (not Exec('powershell.exe', Params, '', SW_SHOW, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
-      MsgBox('Server setup did not finish (code ' + IntToStr(ResultCode) + ').' + #13#10 +
-             'Check the console window, fix the problem and run this setup again.', mbError, MB_OK);
+              '" -NoPause -ResultFile "' + ResFile + '" -SharePath "' + ShareText + '"';
+    Ran := Exec('powershell.exe', Params, '', SW_SHOW, ewWaitUntilTerminated, ResultCode);
+    Msg := '';
+    if LoadStringFromFile(ResFile, Raw) then
+      Msg := Trim(String(Raw));
+    if (not Ran) or (ResultCode <> 0) then
+    begin
+      if Msg = '' then
+        Msg := 'No details were recorded.';
+      MsgBox('Server setup did not finish (code ' + IntToStr(ResultCode) + ').' + #13#10#13#10 + Msg + #13#10#13#10 +
+             'Full log: ' + LogFile + #13#10 + 'Fix the problem and run this setup again.', mbError, MB_OK);
+    end
+    else if Msg <> '' then
+      MsgBox('Server setup finished, with these notes:' + #13#10#13#10 + Msg + #13#10#13#10 + 'Full log: ' + LogFile,
+             mbInformation, MB_OK);
   end;
 end;

@@ -14,13 +14,20 @@
 
 .PARAMETER SharePath
   Local folder(s) the TVs see over NFS, separated by ';' (e.g. "D:\Movies;E:\TV").
+
+.PARAMETER NoPause
+  Close when done instead of waiting for Enter (the installer uses it).
+
+.PARAMETER ResultFile
+  Where to write the error and the warnings, for the installer to show them in a message.
 #>
 [CmdletBinding()]
 param(
     [string]$SharePath,
     [int]$Port = 3306,
     [string]$AddonDir,
-    [switch]$NoPause
+    [switch]$NoPause,
+    [string]$ResultFile
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +35,21 @@ $ErrorActionPreference = 'Stop'
 $Root = $script:KslRoot
 if (-not $AddonDir) { $AddonDir = Join-Path $PSScriptRoot 'addons' }
 
-function Exit-Script([int]$Code) {
+# The whole console output is also kept in setup.log (folder only administrators can read).
+try {
+    New-Item -ItemType Directory -Force -Path $Root | Out-Null
+    Protect-Folder $Root
+    Start-Transcript -Path (Join-Path $Root 'setup.log') -Force | Out-Null
+} catch { }
+
+function Exit-Script([int]$Code, [string]$ErrorText) {
+    if ($ResultFile) {
+        $lines = @()
+        if ($ErrorText) { $lines += "ERROR: $ErrorText"; $lines += '' }
+        foreach ($w in $script:KslWarnings) { $lines += "- $w" }
+        try { [IO.File]::WriteAllLines($ResultFile, [string[]]$lines, [Text.Encoding]::Default) } catch { }
+    }
+    try { Stop-Transcript | Out-Null } catch { }
     if (-not $NoPause) { Read-Host "`nPress Enter to close" | Out-Null }
     exit $Code
 }
@@ -309,5 +330,5 @@ Credentials and backups: $Root (Administrators only).
 }
 catch {
     Write-Host "`nERROR: $($_.Exception.Message)" -ForegroundColor Red
-    Exit-Script 1
+    Exit-Script 1 $_.Exception.Message
 }

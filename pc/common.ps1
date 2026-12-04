@@ -5,7 +5,9 @@ $script:Utf8NoBom = New-Object System.Text.UTF8Encoding $false
 
 function Write-Step([string]$Text) { Write-Host "`n==> $Text" -ForegroundColor Cyan }
 function Write-Ok([string]$Text)   { Write-Host "    OK  $Text" -ForegroundColor Green }
-function Write-Warn2([string]$Text){ Write-Host "    !!  $Text" -ForegroundColor Yellow }
+# Warnings are also kept, so a setup run by the installer can show them in a message when its window closes.
+$script:KslWarnings = New-Object System.Collections.Generic.List[string]
+function Write-Warn2([string]$Text){ Write-Host "    !!  $Text" -ForegroundColor Yellow; $script:KslWarnings.Add($Text) }
 
 function Get-MariaDBService {
     Get-CimInstance Win32_Service -Filter "Name='MariaDB'" -ErrorAction SilentlyContinue
