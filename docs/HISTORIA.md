@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.32)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.33)
 
 ### O que foi pedido
 
@@ -115,6 +115,7 @@
 16. (Escrito por engano na sessão do Inbox Focus e passado para aqui.) Fanart nas estatísticas, e verificar se faz falta noutros sítios; um símbolo ao lado das TVs (por exemplo uma TV), em todo o lado onde aparecem; o History por tipo e com filtro; as Settings visualmente mais impactantes; e rever a página toda para ficar mais profissional e com mais impacto.
 17. No fim da instalação é sempre preciso carregar em Enter na janela do PowerShell. Pedido: fechar sozinha quando corre bem, e com erro também, se o erro aparecer numa mensagem.
 18. Um poster também na lista "Latest removals" das salvaguardas.
+19. Ao instalar uma versão nova a partir do dashboard, o instalador ficava escondido na barra de tarefas. Pedido: mostrá-lo à frente.
 
 ### O que foi feito, por versão
 
@@ -139,6 +140,7 @@
 | Setup 1.5.30 | Nova apresentação do dashboard. Cada secção tem um ícone de cor; os cartões de números têm ícone e uma faixa de cor. Statistics abre com um banner com o fanart do filme que espera há mais tempo (clicar abre o detalhe), e "Waiting longest to be watched" tem posters e abre o detalhe. Um símbolo de TV antes do nome de cada TV em todo o lado (a ver agora, TVs, tarefas, remoções, histórico, estatísticas, biblioteca, aviso do restauro), e um de PC para o que foi feito no PC. History: ícone por tipo de evento, tipo de media (filme, série, episódio) por baixo do título, e filtros por tipo e por onde aconteceu. Settings: um painel por serviço (Radarr, Sonarr, TMDB, telemóvel, pastas), com ícone e estado ("Connected", "Key saved", "On"). Em telemóvel o botão "New version" fica só com o ícone, para a barra de cima não sair do ecrã. |
 | Setup 1.5.31 | A janela do PowerShell da instalação fecha sozinha. Se houver erro, o instalador mostra-o numa mensagem; se houver avisos (por exemplo uma pasta que não existe), mostra-os numa mensagem informativa. Tudo o que aparece na janela fica também em `setup.log`, na pasta só de administradores. |
 | Setup 1.5.32 | Posters em "Latest removals" (Safeguards) e nos eventos da biblioteca do History (adicionado, removido, bloqueado, visto). Como o Kodi apaga a arte de um título quando o título é removido, o PC guarda uma cópia dos endereços dos posters (tabela `art_cache`, schema 8). Só aparece poster nos títulos que já estavam na biblioteca depois desta versão; os removidos antes ficam com a letra inicial. |
+| Setup 1.5.33 | "Install" no aviso de versão nova põe a janela do instalador à frente do browser, em vez de ficar só a piscar na barra de tarefas. |
 
 ### Decisões técnicas e porquê
 
@@ -208,6 +210,10 @@
 - **Como.** `Update-ArtCache` copia para `kodi_shared.art_cache` o endereço do poster e do fanart de cada filme e série, com o título no mesmo formato que as salvaguardas e o histórico registam ("Título (Ano)" nos filmes, o nome nas séries). Corre no agente (de 15 em 15 min) e no dashboard (no máximo de 10 em 10 min). Os episódios usam o poster da série (o título do episódio começa por "Série S01E02"). Entradas sem ver o título há mais de 400 dias são apagadas.
 - **Só endereços, não imagens**, como no resto do dashboard; o PC nunca apaga nada da base do Kodi.
 
+**Instalador à frente (1.5.33)**
+- O Windows só deixa trazer uma janela para a frente ao programa que o utilizador está a usar. O dashboard corre em segundo plano (tarefa agendada), por isso o instalador que ele abre ficava só a piscar na barra de tarefas.
+- `Show-WindowInFront` espera até 20 s pela janela do assistente (corre num processo `KodiSharedLibrary-Setup-x.y.z.tmp`), carrega e larga a tecla Alt (o que levanta esse bloqueio) e põe a janela à frente. Testado neste PC com uma janela aberta por um processo em segundo plano. Se não conseguir, fica registado em `dashboard.log` e o instalador continua a funcionar como antes.
+
 ### O que foi tentado e abandonado
 
 - **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
@@ -227,6 +233,7 @@
   - a nova apresentação (1.5.30) com dados reais: o fanart do banner e os filtros do History;
   - a instalação 1.5.31 a fechar sozinha, e a mensagem de avisos ou de erro;
   - os posters em "Latest removals" e no History (1.5.32), com títulos removidos depois de instalar esta versão;
+  - o instalador aberto à frente do browser ao instalar a partir do dashboard (1.5.33; vê-se ao instalar a 1.5.34 ou seguinte);
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.

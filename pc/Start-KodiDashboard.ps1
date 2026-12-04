@@ -522,6 +522,36 @@ function Get-UpdateInfo([switch]$Force) {
 }
 
 # Downloads the installer of the new version from the project's GitHub releases and opens it on this PC.
+# Windows only lets the program the user is using bring a window to the front; a window opened by a process in
+# the background (this dashboard) only flashes in the taskbar. Pressing and releasing Alt first lifts that lock.
+function Show-WindowInFront([string]$ProcessName, [int]$Seconds = 20) {
+    try {
+        if (-not ('Ksl.Win' -as [type])) {
+            Add-Type -Namespace Ksl -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
+[DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+[DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+'@
+        }
+        $until = (Get-Date).AddSeconds($Seconds)
+        while ((Get-Date) -lt $until) {
+            foreach ($p in (Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)) {
+                $h = $p.MainWindowHandle
+                if ($h -eq [IntPtr]::Zero -or -not $p.MainWindowTitle) { continue }
+                if ([Ksl.Win]::IsIconic($h)) { [Ksl.Win]::ShowWindow($h, 9) | Out-Null }   # SW_RESTORE
+                [Ksl.Win]::keybd_event(0x12, 0, 0, [UIntPtr]::Zero)                      # Alt down
+                [Ksl.Win]::keybd_event(0x12, 0, 2, [UIntPtr]::Zero)                      # Alt up
+                [Ksl.Win]::SetForegroundWindow($h) | Out-Null
+                if ([Ksl.Win]::GetForegroundWindow() -eq $h) { return $true }
+            }
+            Start-Sleep -Milliseconds 300
+        }
+    } catch { }
+    return $false
+}
+
 function Install-Update {
     $u = Get-UpdateInfo -Force
     if (-not $u.ok) { throw 'Could not reach GitHub to check for a new version. Try again later.' }
@@ -537,6 +567,8 @@ function Install-Update {
     if ((Get-Item $dest).Length -lt 500KB) { Remove-Item $dest -Force; throw 'The download is incomplete. Try again.' }
     Write-DashLog "installing version $($u.latest)"
     Start-Process $dest
+    # The installer's wizard runs in a "KodiSharedLibrary-Setup-x.y.z.tmp" process; put it in front of the browser.
+    if (-not (Show-WindowInFront 'KodiSharedLibrary-Setup*')) { Write-DashLog 'could not bring the installer to the front' }
     return "Version $($u.latest) downloaded. The installer is open on this PC: follow it. Settings, library and backups are kept; this page stops while it installs and comes back by itself."
 }
 
