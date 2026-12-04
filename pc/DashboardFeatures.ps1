@@ -263,9 +263,11 @@ function Get-ArrOverview {
             # Waiting for download: monitored movies without a file that are not downloading now (Radarr's
             # Wanted > Missing). Released ones are what Radarr is searching for; the calendar only lists future dates.
             $inQueue = @{}
+            # Unreleased movies already listed in Coming soon (next 30 days) are not repeated here.
+            $soon = @{}; foreach ($u in $res.radarr.upcoming) { $soon[$u.title] = $true }
             foreach ($r in $records) { if ($r -and $r.movieId) { $inQueue["$($r.movieId)"] = $true } }
             $res.radarr.waiting = @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 15 |
-                Where-Object { $_ -and $_.monitored -and -not $_.hasFile -and -not $inQueue["$($_.id)"] } | ForEach-Object {
+                Where-Object { $_ -and $_.monitored -and -not $_.hasFile -and -not $inQueue["$($_.id)"] -and ($_.isAvailable -or -not $soon["$($_.title) ($($_.year))"]) } | ForEach-Object {
                     $rel = @($_.digitalRelease, $_.physicalRelease, $_.inCinemas) | Where-Object { $_ } | Select-Object -First 1
                     [pscustomobject]@{ title = "$($_.title) ($($_.year))"; released = [bool]$_.isAvailable
                                        date = $(if ($rel) { ([datetime]$rel).ToString('yyyy-MM-dd') } else { '' })

@@ -99,9 +99,9 @@ foreach ($n in 0, 1, 2) {
     if ($n -ge 1 -and $ar.sonarr.upcoming[0].title -notmatch '^S0 S01E01') { Write-Host "FAIL arr $label sonarr title: $($ar.sonarr.upcoming[0].title)"; $fail++ }
     if ($n -ge 1 -and -not (@($ar.radarr.upcoming | ForEach-Object title) -contains 'T0 (2025)')) { Write-Host "FAIL arr $label radarr titles: $(@($ar.radarr.upcoming | ForEach-Object title) -join ', ')"; $fail++ }
     # Waiting for download: monitored movies without a file, except one being downloaded (with 2 rows the 2nd queue
-    # record is movie 1, so only T1 waits, not released yet).
+    # record is movie 1) and unreleased ones already in Coming soon (T1): with 2 rows nothing is left.
     $wt = @($ar.radarr.waiting | ForEach-Object { "$($_.title)|$($_.released)" }) -join ','
-    if ($wt -ne @('', 'T0 (2025)|True', 'T1 (2025)|False')[$n]) { Write-Host "FAIL arr $label waiting: $wt"; $fail++ }
+    if ($wt -ne @('', 'T0 (2025)|True', '')[$n]) { Write-Host "FAIL arr $label waiting: $wt"; $fail++ }
     if (@($ar.radarr.upcoming).Count -ne $n -or @($ar.sonarr.upcoming).Count -ne $n) { Write-Host "FAIL arr $label expected $n upcoming items"; $fail++ }
     $cf = ConvertTo-Json -InputObject (Get-PublicConfig) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'shares', 'phone.urls') { Assert-List $cf $p "config $label" }
