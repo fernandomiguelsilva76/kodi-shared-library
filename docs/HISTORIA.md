@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.26)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.27)
 
 ### O que foi pedido
 
@@ -109,6 +109,7 @@
     - no dashboard, em TMDB and ratings, um botão para fazer o refresh dos ratings à mão e a data do último;
     - no instalador, as pastas partilhadas eram um campo e um "segundo campo opcional": pouco prático e fixo ("e se fossem 3 ou 1000?");
     - no fim do instalador, a caixa "Open the dashboard" por marcar deixava a app parada. O utilizador quer que esteja sempre a correr e que, ao recarregar o browser (ou sozinho), já mostre a versão nova.
+13. A 1.5.26 "funcionou". Novo pedido: Downloads aparece sempre vazio do lado do Radarr. O utilizador usa o Radarr assim: um filme só lá está enquanto não é descarregado, e é retirado depois do download. Pediu uma opção para esses filmes aparecerem, ou que se validasse se a forma de os ir buscar estava errada.
 
 ### O que foi feito, por versão
 
@@ -127,6 +128,7 @@
 | Add-on 1.5.24 | O add-on liga a opção do próprio Kodi "Wait for network" (30 segundos) em cada TV que usa a biblioteca partilhada, e a mensagem "Close Kodi" passa a explicar que a rede chegou depois do Kodi. Pode ser desligado nas definições do add-on (General). |
 | Add-on 1.5.25 | A mensagem "Close Kodi" deixa de prometer que não volta a acontecer e diz como evitar: abrir o Kodi depois de a TV mostrar que tem rede, ou manter a rede ligada em standby (ou usar cabo). |
 | Setup 1.5.26 | Settings > TMDB and ratings: botão "Refresh ratings now" e linha com o último refresh (data e resultado) e a data aproximada do próximo automático. Instalador: lista de pastas partilhadas com Add / Remove, quantas forem precisas. No fim da instalação o dashboard é reiniciado com a versão nova e o instalador confirma que responde; a caixa do fim só abre a página. Uma página do dashboard que esteja aberta recarrega-se sozinha quando a versão muda ou quando o dashboard volta depois de parar. |
+| Setup 1.5.27 | Downloads, lado do Radarr: nova lista "Waiting for download" com os filmes monitorizados sem ficheiro que não estão a descarregar (o "Wanted > Missing" do Radarr). Os já lançados aparecem primeiro, com "Searching"; os por lançar mostram a data. |
 
 ### Decisões técnicas e porquê
 
@@ -172,6 +174,11 @@
 - **A caixa do fim** ficou, por marcar, só para abrir o browser ("it is already running").
 - **Página aberta recarrega sozinha.** `/api/ping` devolve a versão; a página guarda a versão com que foi servida e recarrega quando difere (verificação a cada minuto) ou quando o dashboard volta depois de ter estado parado (a cada 10 segundos enquanto está parado). Uma ação que receba 403 (token antigo depois do reinício) também recarrega.
 - **Pastas partilhadas.** Lista com Add / Remove em vez de dois campos fixos. É lembrada como uma só lista separada por `;` (o script de instalação já aceitava qualquer número); a primeira vez lê os dois valores antigos ou as pastas guardadas no `dashboard.json`. Barra final é retirada de cada pasta, porque `G:\"` fecharia mal as aspas na linha de comando.
+**Downloads do Radarr vazios (1.5.27)**
+- **A forma de ir buscar estava certa, mas incompleta.** "Coming soon" é o calendário do Radarr (datas de lançamento nos próximos 30 dias) e "Downloading now" é a fila de downloads ativos. Um filme já lançado que o Radarr ainda está a procurar não está em nenhum dos dois, e é exatamente o caso de uso do utilizador.
+- **Lista sempre visível em vez de uma opção.** Os filmes monitorizados sem ficheiro (`/api/v3/movie`, `monitored` e sem `hasFile`), tirando os que estão na fila, servem qualquer forma de usar o Radarr, por isso não ficou como definição. Máximo de 100, lançados primeiro e depois por data em que foram acrescentados.
+- **Só Radarr.** No Sonarr a lista de episódios em falta pode ser enorme e não foi pedida.
+
 - **Próximo refresh de ratings** é uma estimativa: último refresh + 7 dias; o agente do PC verifica de 15 em 15 minutos.
 
 ### O que foi tentado e abandonado
@@ -189,6 +196,7 @@
   - "Select first unwatched" nas outras duas TVs, depois de atualizarem para a 1.5.18 ou mais recente;
   - o botão "Install now" (a verificação foi testada contra o GitHub real, a instalação não);
   - o "Wait for network" a 30 segundos (1.5.24) foi testado pelo utilizador e não resolve quando a TV arranca sem nenhuma rede (ver acima);
+  - a lista "Waiting for download" com o Radarr real (1.5.27);
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.

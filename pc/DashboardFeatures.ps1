@@ -256,9 +256,21 @@ function Get-ArrOverview {
                 [pscustomobject]@{ title = "$($_.title) ($($_.year))"; date = $(if ($date) { ([datetime]$date).ToString('yyyy-MM-dd') } else { '' })
                                    type = $(if ($_.digitalRelease) { 'digital' } elseif ($_.physicalRelease) { 'disc' } else { 'cinema' }); has_file = [bool]$_.hasFile } } |
                 Sort-Object date)
-            $res.radarr.queue = @((Invoke-Arr 'radarr' '/api/v3/queue?pageSize=50&includeMovie=true').records | ForEach-Object {
+            $records = @((Invoke-Arr 'radarr' '/api/v3/queue?pageSize=50&includeMovie=true').records)
+            $res.radarr.queue = @($records | Where-Object { $_ } | ForEach-Object {
                 [pscustomobject]@{ title = $(if ($_.movie) { "$($_.movie.title) ($($_.movie.year))" } else { $_.title }); status = $_.status
                                    state = $_.trackedDownloadState; size = [long]$_.size; left = [long]$_.sizeleft; eta = "$($_.timeleft)" } })
+            # Waiting for download: monitored movies without a file that are not downloading now (Radarr's
+            # Wanted > Missing). Released ones are what Radarr is searching for; the calendar only lists future dates.
+            $inQueue = @{}
+            foreach ($r in $records) { if ($r -and $r.movieId) { $inQueue["$($r.movieId)"] = $true } }
+            $res.radarr.waiting = @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 15 |
+                Where-Object { $_ -and $_.monitored -and -not $_.hasFile -and -not $inQueue["$($_.id)"] } | ForEach-Object {
+                    $rel = @($_.digitalRelease, $_.physicalRelease, $_.inCinemas) | Where-Object { $_ } | Select-Object -First 1
+                    [pscustomobject]@{ title = "$($_.title) ($($_.year))"; released = [bool]$_.isAvailable
+                                       date = $(if ($rel) { ([datetime]$rel).ToString('yyyy-MM-dd') } else { '' })
+                                       added = $(if ($_.added) { ([datetime]$_.added).ToString('yyyy-MM-dd') } else { '' }) } } |
+                Sort-Object @{ e = { -not $_.released } }, added | Select-Object -First 100)
         } catch { $res.radarr.error = $_.Exception.Message }
     }
     if ($res.sonarr.configured) {
@@ -395,7 +407,10 @@ function Get-DemoArr {
     return [ordered]@{
         radarr = [ordered]@{ configured = $true
             upcoming = @([pscustomobject]@{ title = 'Avatar: Fire and Ash (2025)'; date = (Get-Date).AddDays(6).ToString('yyyy-MM-dd'); type = 'digital'; has_file = $false })
-            queue = @([pscustomobject]@{ title = 'Sinners (2025)'; status = 'downloading'; state = 'downloading'; size = 18253611008; left = 6253611008; eta = '00:42:10' }) }
+            queue = @([pscustomobject]@{ title = 'Sinners (2025)'; status = 'downloading'; state = 'downloading'; size = 18253611008; left = 6253611008; eta = '00:42:10' })
+            waiting = @([pscustomobject]@{ title = 'Bugonia (2025)'; released = $true; date = '2025-12-09'; added = (Get-Date).AddDays(-3).ToString('yyyy-MM-dd') },
+                        [pscustomobject]@{ title = 'The Running Man (2025)'; released = $true; date = '2026-01-06'; added = (Get-Date).AddDays(-1).ToString('yyyy-MM-dd') },
+                        [pscustomobject]@{ title = 'Dune: Part Three (2026)'; released = $false; date = '2026-12-18'; added = (Get-Date).AddDays(-10).ToString('yyyy-MM-dd') }) }
         sonarr = [ordered]@{ configured = $true
             upcoming = @([pscustomobject]@{ title = 'Reacher S03E03 - Ghosts'; date = (Get-Date).AddDays(2).ToString('yyyy-MM-dd') + ' 09:00'; has_file = $false })
             queue = @() } }

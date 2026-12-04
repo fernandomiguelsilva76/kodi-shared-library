@@ -81,7 +81,7 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
   files), asks the TVs for a library clean and, optionally, stops monitoring them in Radarr/Sonarr.
-- *Downloads*: Radarr and Sonarr upcoming releases and downloads in progress (Settings: address and API key, kept in a
+- *Downloads*: Radarr and Sonarr upcoming releases and downloads in progress, plus the movies in Radarr still waiting for a download (monitored, no file yet) (Settings: address and API key, kept in a
   folder only administrators can read). The TVs show a notification when something new arrives in the library.
 - *File health*: missing files, duplicate movies, movies without subtitles, video files the library does not know.
 - *Phone access*: a read-only version of the dashboard for phones on the home network, protected by a PIN

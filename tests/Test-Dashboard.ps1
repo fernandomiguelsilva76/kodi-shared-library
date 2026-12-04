@@ -56,7 +56,7 @@ function Get-NetIPAddress { param($AddressFamily, $ErrorAction)
 # Radarr/Sonarr as Windows PowerShell 5.1 delivers them: a JSON list arrives as ONE object.
 function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec, $Method, $Body, $ContentType)
     $items = @(for ($i = 0; $i -lt $script:Rows; $i++) {
-        [pscustomobject]@{ title = "T$i"; year = 2025; digitalRelease = '2026-12-05T00:00:00Z'; hasFile = $false
+        [pscustomobject]@{ title = "T$i"; year = 2025; digitalRelease = '2026-12-05T00:00:00Z'; hasFile = $false; id = $i + 1; monitored = $true; isAvailable = ($i -ne 1); added = '2026-11-20T10:00:00Z'; movieId = $(if ($i -eq 1) { 1 } else { 99 })
                            series = [pscustomobject]@{ title = "S$i" }; seasonNumber = 1; episodeNumber = $i + 1; airDateUtc = '2026-12-01T09:00:00Z'
                            movie = [pscustomobject]@{ title = "M$i"; year = 2025 }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2 }
                            status = 'downloading'; trackedDownloadState = 'downloading'; size = 100; sizeleft = 40; timeleft = '00:10:00' } })
@@ -95,9 +95,13 @@ foreach ($n in 0, 1, 2) {
     foreach ($p in 'missing', 'duplicates', 'no_subtitles', 'not_in_library', 'shares') { Assert-List $hl $p "health $label" }
     $ar = ConvertTo-Json -InputObject (Get-ArrOverview) -Depth 6 | ConvertFrom-Json
     if ($ar.radarr.error -or $ar.sonarr.error) { Write-Host "FAIL arr $label error: $($ar.radarr.error) $($ar.sonarr.error)"; $fail++ }
-    foreach ($p in 'radarr.upcoming', 'radarr.queue', 'sonarr.upcoming', 'sonarr.queue') { Assert-List $ar $p "arr $label" }
+    foreach ($p in 'radarr.upcoming', 'radarr.queue', 'radarr.waiting', 'sonarr.upcoming', 'sonarr.queue') { Assert-List $ar $p "arr $label" }
     if ($n -ge 1 -and $ar.sonarr.upcoming[0].title -notmatch '^S0 S01E01') { Write-Host "FAIL arr $label sonarr title: $($ar.sonarr.upcoming[0].title)"; $fail++ }
     if ($n -ge 1 -and -not (@($ar.radarr.upcoming | ForEach-Object title) -contains 'T0 (2025)')) { Write-Host "FAIL arr $label radarr titles: $(@($ar.radarr.upcoming | ForEach-Object title) -join ', ')"; $fail++ }
+    # Waiting for download: monitored movies without a file, except one being downloaded (with 2 rows the 2nd queue
+    # record is movie 1, so only T1 waits, not released yet).
+    $wt = @($ar.radarr.waiting | ForEach-Object { "$($_.title)|$($_.released)" }) -join ','
+    if ($wt -ne @('', 'T0 (2025)|True', 'T1 (2025)|False')[$n]) { Write-Host "FAIL arr $label waiting: $wt"; $fail++ }
     if (@($ar.radarr.upcoming).Count -ne $n -or @($ar.sonarr.upcoming).Count -ne $n) { Write-Host "FAIL arr $label expected $n upcoming items"; $fail++ }
     $cf = ConvertTo-Json -InputObject (Get-PublicConfig) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'shares', 'phone.urls') { Assert-List $cf $p "config $label" }

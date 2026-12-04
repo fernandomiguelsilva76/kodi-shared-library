@@ -869,8 +869,12 @@ function arrBlock(x, name) {
       <span class="muted nowrap">${p}% ${d.eta ? '· ' + esc(etaText(d.eta)) + ' left' : ''} · ${esc(d.state || d.status)}</span></div></div>`; }).join('');
   const u = (x.upcoming || []).map(r => `<div class="hbar" style="grid-template-columns:auto 1fr auto"><span class="muted nowrap">${esc(r.date)}</span>
       <span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(r.title)}</span>${r.has_file ? '<span class="badge ok">In library</span>' : (r.type ? `<span class="badge">${esc(r.type)}</span>` : '<span></span>')}</div>`).join('');
-  return `<p class="section-title" style="margin-top:4px;font-size:11px">Downloading now</p>${q || '<p class="muted">Nothing downloading.</p>'}
-    <p class="section-title" style="margin-top:16px;font-size:11px">Coming soon</p>${u || '<p class="muted">Nothing scheduled.</p>'}`;
+  // Waiting for download (Radarr only): in Radarr, not downloading and no file yet.
+  const w = x.waiting === undefined ? null : x.waiting.map(r => `<div class="hbar" style="grid-template-columns:1fr auto"><span class="strong" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="Added to Radarr ${esc(r.added)}">${esc(r.title)}</span>
+      ${r.released ? '<span class="badge">Searching</span>' : `<span class="badge" title="Not released yet">From ${esc(r.date || '?')}</span>`}</div>`).join('');
+  return `<p class="section-title" style="margin-top:4px;font-size:11px">Downloading now</p>${q || '<p class="muted">Nothing downloading.</p>'}` +
+    (w === null ? '' : `<p class="section-title" style="margin-top:16px;font-size:11px">Waiting for download${x.waiting.length ? ` (${x.waiting.length})` : ''}</p>${w || '<p class="muted">Nothing waiting: every monitored movie has its file.</p>'}`) +
+    `<p class="section-title" style="margin-top:16px;font-size:11px">Coming soon</p>${u || '<p class="muted">Nothing scheduled.</p>'}`;
 }
 async function loadArr() { const a = await api('/api/arr'); $('#arrRadarr').innerHTML = arrBlock(a.radarr, 'Radarr'); $('#arrSonarr').innerHTML = arrBlock(a.sonarr, 'Sonarr'); }
 
