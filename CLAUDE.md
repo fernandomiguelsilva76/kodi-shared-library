@@ -115,7 +115,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag `vX.Y.Z` à mão. A versão do setup
   vem da tag. Quando a release ficar pronta, escrever as notas com `gh release edit vX.Y.Z --notes "..."` (uma
   alteração por linha): o aviso de versão nova do dashboard mostra-as.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.34 (add-on 1.5.25, setup 1.5.34).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.35 (add-on 1.5.25, setup 1.5.35).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -166,7 +166,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 10. **Nomes de TV no dashboard** passam sempre por `tvLabel()` (ícone de TV, ou de PC), para o símbolo aparecer em todo o lado.
     **"Playing" na biblioteca do PC** vem do que as TVs enviam por minuto ("Title (Year)" ou
     "Show S01E02 - Title"). Se o formato mudar em `kodi.now_playing()`, mudar também `playingNow()` em
-    `dashboard.html`.
+    `dashboard.html` e a procura do título em `Get-Clients` (poster e fanart de "Watching now").
 11. **O dashboard do PC só escuta em loopback**, e a versão para o telemóvel é só de leitura e protegida por PIN.
     Os segredos ficam na pasta só de administradores.
 12. **Dashboard sempre disponível.** A página faz ping a cada 5 min mesmo em segundo plano (`/api/ping`); o

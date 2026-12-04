@@ -110,8 +110,32 @@ function Get-Clients {
         $sql += ", IF(np_updated > NOW() - INTERVAL 180 SECOND, IFNULL(now_playing, ''), ''), IFNULL(np_position, 0), " +
                 "IFNULL(np_total, 0), IFNULL(np_paused, 0), IFNULL(TIMESTAMPDIFF(SECOND, np_updated, NOW()), 0)"
         $cols += @('np_title', 'np_position', 'np_total', 'np_paused', 'np_age')
+        # The title in the library ("movie:12" / "tvshow:3"), found from what the TV sent: "Title (Year)" for a
+        # movie, "Show S01E02 - Title" for an episode (its show). Matched in SQL, so no title text is passed in.
+        $db = Get-VideoDb
+        if ($db) {
+            $sql += ", IFNULL((SELECT CONCAT('movie:', m.idMovie) FROM $db.movie m WHERE c.now_playing <> '' AND " +
+                    "CONCAT_WS(' ', m.c00, CONCAT('(', NULLIF(LEFT(m.premiered, 4), ''), ')')) = c.now_playing LIMIT 1), " +
+                    "IFNULL((SELECT CONCAT('tvshow:', t.idShow) FROM $db.tvshow t WHERE c.now_playing <> '' AND IFNULL(t.c00, '') <> '' AND " +
+                    "c.now_playing LIKE CONCAT(REPLACE(REPLACE(t.c00, '%', '\%'), '_', '\_'), ' S%') ORDER BY LENGTH(t.c00) DESC LIMIT 1), ''))"
+            $cols += 'np_open'
+        }
     }
-    return Rows "$sql FROM kodi_shared.clients ORDER BY name" $cols
+    $rows = Rows "$sql FROM kodi_shared.clients c ORDER BY name" $cols
+    # Poster and fanart of what each TV is playing, for "Watching now" and the TV list.
+    foreach ($r in $rows) {
+        $r | Add-Member -NotePropertyName np_poster -NotePropertyValue '' -Force
+        $r | Add-Member -NotePropertyName np_fanart -NotePropertyValue '' -Force
+        if ($r.PSObject.Properties['np_open'] -and $r.np_title -and "$($r.np_open)" -match '^(movie|tvshow):(\d+)$') {
+            try {
+                foreach ($a in (Q "SELECT type, url FROM $db.art WHERE media_id = $($Matches[2]) AND media_type = '$($Matches[1])' AND type IN ('poster', 'fanart')")) {
+                    if ($a[0] -eq 'poster' -and -not $r.np_poster) { $r.np_poster = Convert-ArtUrl $a[1] 'w154' }
+                    if ($a[0] -eq 'fanart' -and -not $r.np_fanart) { $r.np_fanart = Convert-ArtUrl $a[1] 'w1280' }
+                }
+            } catch { }
+        }
+    }
+    return ,$rows
 }
 
 function Get-Overview {
@@ -275,7 +299,7 @@ function Get-DemoOverview {
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00'; id = '8'; poster = '/logo.png' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00'; id = '4'; poster = $null })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
-                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20' },
+                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = '' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
         tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
                     [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })

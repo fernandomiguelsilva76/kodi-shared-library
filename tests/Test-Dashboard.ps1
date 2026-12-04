@@ -295,6 +295,30 @@ Write-Host 'checked history repair'
     }
 }
 Write-Host 'checked removal posters'
+# ---------------------------------------------------------------- what each TV plays, with its poster and fanart
+& {
+    $script:npSql = @()
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:npSql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match '^SHOW (TABLES|COLUMNS)') { return ,@(,@('x')) }
+        if ($Sql -match '^SELECT name') {
+            return ,@(@('KODI SALA', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', "Ocean's Eleven (2001)", '10', '100', '0', '5', 'movie:7'),
+                      @('KODI PAIS', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', '', '0', '0', '0', '0', ''))
+        }
+        if ($Sql -match '^SELECT type, url FROM myvideos131\.art WHERE media_id = 7 AND media_type = ''movie''') {
+            return ,@(@('poster', 'https://image.tmdb.org/t/p/original/p.jpg'), @('fanart', 'https://image.tmdb.org/t/p/original/f.jpg'))
+        }
+        return ,@()
+    }
+    $cl = Get-Clients
+    if ($cl.Count -ne 2 -or $cl[0].np_open -ne 'movie:7' -or $cl[0].np_poster -ne 'https://image.tmdb.org/t/p/w154/p.jpg' -or
+        $cl[0].np_fanart -ne 'https://image.tmdb.org/t/p/w1280/f.jpg' -or $cl[1].np_poster -or
+        -not ($script:npSql | Where-Object { $_ -like "*CONCAT('tvshow:', t.idShow)*c.now_playing LIKE CONCAT(REPLACE(REPLACE(t.c00, '%', '\%'), '_', '\_'), ' S%')*" })) {
+        Write-Host "FAIL Get-Clients playing art: $(ConvertTo-Json $cl -Compress)"; $script:fail++
+    }
+}
+Write-Host 'checked playing art'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

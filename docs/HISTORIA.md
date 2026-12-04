@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.34)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.35)
 
 ### O que foi pedido
 
@@ -117,6 +117,7 @@
 18. Um poster também na lista "Latest removals" das salvaguardas.
 19. Ao instalar uma versão nova a partir do dashboard, o instalador ficava escondido na barra de tarefas. Pedido: mostrá-lo à frente.
 20. Com a 1.5.30 instalada, o aviso da 1.5.32 só mostrava as notas da 1.5.32. Pedido: mostrar também as da 1.5.31 (todas as versões que faltam).
+21. "Watching now" e o "Playing" de cada TV apareciam sem fanart.
 
 ### O que foi feito, por versão
 
@@ -143,6 +144,7 @@
 | Setup 1.5.32 | Posters em "Latest removals" (Safeguards) e nos eventos da biblioteca do History (adicionado, removido, bloqueado, visto). Como o Kodi apaga a arte de um título quando o título é removido, o PC guarda uma cópia dos endereços dos posters (tabela `art_cache`, schema 8). Só aparece poster nos títulos que já estavam na biblioteca depois desta versão; os removidos antes ficam com a letra inicial. |
 | Setup 1.5.33 | "Install" no aviso de versão nova põe a janela do instalador à frente do browser, em vez de ficar só a piscar na barra de tarefas. |
 | Setup 1.5.34 | O aviso de versão nova mostra as notas de todas as versões desde a instalada (a mais recente primeiro, com a data de cada uma), e não só as da última. |
+| Setup 1.5.35 | "Watching now": cada TV a ver algo aparece numa faixa com o fanart e o poster do título, a TV, o estado e o progresso; clicar abre o detalhe. Na lista das TVs, o "Playing" tem um poster pequeno (também abre o detalhe). |
 
 ### Decisões técnicas e porquê
 
@@ -219,6 +221,10 @@
 **Notas de todas as versões em falta (1.5.34)**
 - O dashboard passou a ler a lista de releases do GitHub (`releases?per_page=30`, o mesmo tipo de pedido, nada é enviado) em vez de só `releases/latest`. Ignora rascunhos, pré-releases e tags fora do formato `x.y.z`, e mostra no máximo 15 versões.
 - A versão a instalar continua a ser a mais recente, e o instalador continua a vir do URL fixo das releases.
+
+**Fanart do que cada TV está a ver (1.5.35)**
+- As TVs só enviam o texto do que está a passar ("Title (Year)" ou "Show S01E02 - Title"). `Get-Clients` encontra o título na biblioteca no próprio SQL (o filme com esse "Title (Year)", ou a série cujo nome é o início do texto do episódio), sem passar texto nenhum para a consulta, e depois lê o poster e o fanart desse id.
+- Episódios usam o poster e o fanart da série. Se o título não estiver na biblioteca, fica a letra inicial e o fundo de cor.
 
 ### O que foi tentado e abandonado
 
