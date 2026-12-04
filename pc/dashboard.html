@@ -611,7 +611,7 @@
     <h3 id="upTitle" style="color:var(--ink)">Kodi Shared Library <span id="upVer"></span></h3>
     <p class="muted" id="upSub" style="margin-top:0"></p>
     <p class="section-title">What changes</p>
-    <ul id="upNotes" style="margin:0 0 14px;padding-left:20px"></ul>
+    <div id="upNotes" style="margin:0 0 14px;max-height:46vh;overflow:auto"></div>
     <p class="muted" style="margin:0">Install downloads the installer from the project's GitHub page and opens it on this PC. Settings, library and backups are kept. This page stops while it installs and comes back by itself.</p>
   </div>
   <div class="d-f"><a class="btn" id="upPage" target="_blank" rel="noopener">Release page</a><span style="flex:1"></span><button class="btn" id="upClose">Later</button><button class="btn primary" id="upGo">Install now</button></div>
@@ -1401,8 +1401,14 @@ async function checkUpdate(force) {
 function showUpdate() {
   if (!upd) return;
   $('#upVer').textContent = upd.latest;
-  $('#upSub').textContent = `You have v${upd.current}` + (upd.published ? ` · released on ${upd.published}` : '');
-  $('#upNotes').innerHTML = (upd.notes || []).length ? upd.notes.map(n => `<li>${esc(n)}</li>`).join('') : '<li class="muted">See the release page.</li>';
+  // Every version since the installed one, newest first (older servers sent only the latest one's notes).
+  const ch = (upd.changes || []).length ? upd.changes : [{version: upd.latest, published: upd.published, notes: upd.notes || []}];
+  $('#upSub').textContent = `You have v${upd.current}` + (upd.published ? ` · ${upd.latest} released on ${upd.published}` : '') +
+    (ch.length > 1 ? ` · ${ch.length} new versions` : '');
+  const ul = notes => `<ul style="margin:4px 0 10px;padding-left:20px">${(notes || []).length ? notes.map(n => `<li>${esc(n)}</li>`).join('') : '<li class="muted">See the release page.</li>'}</ul>`;
+  $('#upNotes').innerHTML = ch.length > 1
+    ? ch.map(v => `<div class="strong" style="font-size:13px">v${esc(v.version)}<span class="muted" style="font-weight:400"> · ${esc(v.published || '')}</span></div>${ul(v.notes)}`).join('')
+    : ul(ch[0].notes);
   $('#upPage').href = upd.page;
   $('#upGo').disabled = !upd.file;
   $('#upGo').title = upd.file ? '' : 'The installer is still being built: try again in a few minutes.';

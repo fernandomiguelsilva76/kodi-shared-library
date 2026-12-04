@@ -482,10 +482,34 @@ function Send-Redirect($Ctx, [string]$To, [string]$Cookie) {
 }
 
 # ---------------------------------------------------------------- new version of the app
-# Reads the latest release of the public GitHub repository (a plain GET, nothing is sent), at most every 30 min.
+# Reads the releases of the public GitHub repository (a plain GET, nothing is sent), at most every 30 min.
 function Test-NewerVersion([string]$Latest, [string]$Current) {
     $a = $Latest.TrimStart('v') -as [version]; $b = $Current.TrimStart('v') -as [version]
     return [bool]($a -and $b -and $a -gt $b)
+}
+
+# One entry per published release: version, date, notes (one line each), whether its installer is there yet.
+function ConvertFrom-GitHubReleases($Releases) {
+    $list = @()
+    foreach ($r in @($Releases)) {
+        if (-not $r -or $r.draft -or $r.prerelease) { continue }
+        $ver = "$($r.tag_name)".TrimStart('v')
+        if ($ver -notmatch '^\d+\.\d+\.\d+$') { continue }
+        $file = "KodiSharedLibrary-Setup-$ver.exe"
+        $pub = $r.published_at
+        $pub = if ($pub -is [datetime]) { $pub.ToString('yyyy-MM-dd') } elseif ("$pub".Length -ge 10) { "$pub".Substring(0, 10) } else { '' }
+        $list += [pscustomobject]@{ version = $ver; published = $pub
+            notes = @("$($r.body)" -split "`r?`n" | ForEach-Object { $_.Trim() -replace '^[-*]\s+', '' } | Where-Object { $_ } | Select-Object -First 12)
+            file = $(if (@($r.assets) | Where-Object { $_.name -eq $file }) { $file } else { '' }) }
+    }
+    return ,@($list | Sort-Object { [version]$_.version } -Descending)
+}
+
+# What changed in every version newer than the installed one (newest first, at most 15 versions).
+function Get-ChangesSince($Releases, [string]$Current) {
+    $out = @($Releases | Where-Object { Test-NewerVersion $_.version $Current } | Select-Object -First 15 |
+             ForEach-Object { [ordered]@{ version = $_.version; published = $_.published; notes = @($_.notes) } })
+    return ,$out
 }
 
 function Get-UpdateInfo([switch]$Force) {
@@ -495,17 +519,14 @@ function Get-UpdateInfo([switch]$Force) {
     if ($Force -or ((Get-Date) - $c.at).TotalSeconds -ge $c.ttl) {
         try {
             [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-            $r = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -TimeoutSec 6 `
+            # All recent releases, so the notes of every version since the installed one can be shown.
+            $all = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=30" -TimeoutSec 6 `
                      -Headers @{ 'User-Agent' = 'KodiSharedLibrary'; Accept = 'application/vnd.github+json' }
-            $ver = "$($r.tag_name)".TrimStart('v')
-            if ($ver -notmatch '^\d+\.\d+\.\d+$') { throw "unexpected release tag '$($r.tag_name)'" }
-            $file = "KodiSharedLibrary-Setup-$ver.exe"
-            $asset = @($r.assets) | Where-Object { $_.name -eq $file } | Select-Object -First 1
-            $notes = @("$($r.body)" -split "`r?`n" | ForEach-Object { $_.Trim() -replace '^[-*]\s+', '' } | Where-Object { $_ } | Select-Object -First 12)
-            $pub = $r.published_at
-            $pub = if ($pub -is [datetime]) { $pub.ToString('yyyy-MM-dd') } elseif ("$pub".Length -ge 10) { "$pub".Substring(0, 10) } else { '' }
-            $c.data = @{ latest = $ver; notes = $notes; published = $pub; page = "https://github.com/$repo/releases/tag/v$ver"
-                         file = $(if ($asset) { $file } else { '' }) }
+            $rel = ConvertFrom-GitHubReleases $all
+            if (-not $rel.Count) { throw 'no published release found' }
+            $top = $rel[0]
+            $c.data = @{ latest = $top.version; notes = $top.notes; published = $top.published; releases = $rel
+                         page = "https://github.com/$repo/releases/tag/v$($top.version)"; file = $top.file }
             $c.ok = $true; $c.ttl = 1800
         } catch {
             $c.ok = $false; $c.ttl = 600
@@ -517,11 +538,11 @@ function Get-UpdateInfo([switch]$Force) {
     $available = [bool]($d -and (Test-NewerVersion $d.latest $AppVersion))
     return [ordered]@{ current = $AppVersion; ok = $c.ok; checked = $c.checked; available = $available
                        latest = $(if ($d) { $d.latest } else { '' }); published = $(if ($d) { $d.published } else { '' })
-                       notes = @($(if ($d) { $d.notes })); page = $(if ($d) { $d.page } else { "https://github.com/$repo/releases" })
+                       notes = @($(if ($d) { $d.notes }))
+                       changes = $(if ($available) { Get-ChangesSince $d.releases $AppVersion } else { ,@() }); page = $(if ($d) { $d.page } else { "https://github.com/$repo/releases" })
                        file = $(if ($available) { $d.file } else { '' }) }
 }
 
-# Downloads the installer of the new version from the project's GitHub releases and opens it on this PC.
 # Windows only lets the program the user is using bring a window to the front; a window opened by a process in
 # the background (this dashboard) only flashes in the taskbar. Pressing and releasing Alt first lifts that lock.
 function Show-WindowInFront([string]$ProcessName, [int]$Seconds = 20) {
@@ -552,6 +573,7 @@ function Show-WindowInFront([string]$ProcessName, [int]$Seconds = 20) {
     return $false
 }
 
+# Downloads the installer of the new version from the project's GitHub releases and opens it on this PC.
 function Install-Update {
     $u = Get-UpdateInfo -Force
     if (-not $u.ok) { throw 'Could not reach GitHub to check for a new version. Try again later.' }
@@ -584,6 +606,8 @@ function Get-Data([string]$Path, $Req) {
             if ($Demo) {
                 return [ordered]@{ current = $AppVersion; ok = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); available = $true; latest = '9.9.9'
                                    published = (Get-Date -Format 'yyyy-MM-dd'); notes = @('Demo: what changes in the new version shows here.')
+                                   changes = @([ordered]@{ version = '9.9.9'; published = (Get-Date -Format 'yyyy-MM-dd'); notes = @('Demo: what changes in the new version shows here.') },
+                                               [ordered]@{ version = '9.9.8'; published = (Get-Date -Format 'yyyy-MM-dd'); notes = @('Demo: and what changed in the versions in between.', 'One line per change.') })
                                    page = 'https://github.com/fernandomiguelsilva76/kodi-shared-library/releases'; file = 'KodiSharedLibrary-Setup-9.9.9.exe' }
             }
             return Get-UpdateInfo -Force:($q['force'] -eq '1')

@@ -79,6 +79,20 @@ function Assert-List($json, [string]$path, [string]$label) {
 foreach ($t in @(@('1.5.20', '1.5.19', $true), @('v1.6.0', '1.5.19', $true), @('1.5.19', '1.5.19', $false), @('1.5.9', '1.5.19', $false), @('1.6.0', 'dev', $false))) {
     if ((Test-NewerVersion $t[0] $t[1]) -ne $t[2]) { Write-Host "FAIL Test-NewerVersion $($t[0]) vs $($t[1])"; $fail++ }
 }
+# Notes of every version since the installed one, newest first; drafts, pre-releases and odd tags left out.
+$gh = @([pscustomobject]@{ tag_name = 'v1.5.32'; body = "- Posters`r`n- Copy"; published_at = '2026-12-04T15:00:00Z'; assets = @([pscustomobject]@{ name = 'KodiSharedLibrary-Setup-1.5.32.exe' }) },
+        [pscustomobject]@{ tag_name = 'v1.5.33'; body = 'Front'; published_at = '2026-12-04T16:00:00Z'; assets = @() },
+        [pscustomobject]@{ tag_name = 'v1.5.31'; body = 'No Enter'; published_at = '2026-12-04T14:00:00Z'; assets = @() },
+        [pscustomobject]@{ tag_name = 'v1.5.30'; body = 'Redesign'; published_at = '2026-12-04T12:00:00Z'; assets = @() },
+        [pscustomobject]@{ tag_name = 'v1.6.0'; body = 'Draft'; draft = $true; assets = @() },
+        [pscustomobject]@{ tag_name = 'nightly'; body = 'x'; assets = @() })
+$rel = ConvertFrom-GitHubReleases $gh
+$chg = Get-ChangesSince $rel '1.5.30'
+if ($rel.Count -ne 4 -or $rel[0].version -ne '1.5.33' -or $rel[0].file -or $rel[1].file -ne 'KodiSharedLibrary-Setup-1.5.32.exe' -or
+    $chg.Count -ne 3 -or $chg[0].version -ne '1.5.33' -or $chg[2].version -ne '1.5.31' -or ($chg[1].notes -join '|') -ne 'Posters|Copy' -or
+    (Get-ChangesSince $rel '1.5.33').Count -ne 0) {
+    Write-Host "FAIL release notes since the installed version: $(ConvertTo-Json $chg -Compress -Depth 4)"; $fail++
+}
 $up = Get-Data '/api/update' $Req
 if (-not $up -or $up.current -ne 'test' -or $up.available) { Write-Host "FAIL /api/update without GitHub: $(ConvertTo-Json $up -Compress)"; $fail++ }
 $ReadOnlyServer = $true

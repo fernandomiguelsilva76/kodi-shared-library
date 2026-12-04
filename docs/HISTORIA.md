@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.33)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.34)
 
 ### O que foi pedido
 
@@ -116,6 +116,7 @@
 17. No fim da instalação é sempre preciso carregar em Enter na janela do PowerShell. Pedido: fechar sozinha quando corre bem, e com erro também, se o erro aparecer numa mensagem.
 18. Um poster também na lista "Latest removals" das salvaguardas.
 19. Ao instalar uma versão nova a partir do dashboard, o instalador ficava escondido na barra de tarefas. Pedido: mostrá-lo à frente.
+20. Com a 1.5.30 instalada, o aviso da 1.5.32 só mostrava as notas da 1.5.32. Pedido: mostrar também as da 1.5.31 (todas as versões que faltam).
 
 ### O que foi feito, por versão
 
@@ -141,6 +142,7 @@
 | Setup 1.5.31 | A janela do PowerShell da instalação fecha sozinha. Se houver erro, o instalador mostra-o numa mensagem; se houver avisos (por exemplo uma pasta que não existe), mostra-os numa mensagem informativa. Tudo o que aparece na janela fica também em `setup.log`, na pasta só de administradores. |
 | Setup 1.5.32 | Posters em "Latest removals" (Safeguards) e nos eventos da biblioteca do History (adicionado, removido, bloqueado, visto). Como o Kodi apaga a arte de um título quando o título é removido, o PC guarda uma cópia dos endereços dos posters (tabela `art_cache`, schema 8). Só aparece poster nos títulos que já estavam na biblioteca depois desta versão; os removidos antes ficam com a letra inicial. |
 | Setup 1.5.33 | "Install" no aviso de versão nova põe a janela do instalador à frente do browser, em vez de ficar só a piscar na barra de tarefas. |
+| Setup 1.5.34 | O aviso de versão nova mostra as notas de todas as versões desde a instalada (a mais recente primeiro, com a data de cada uma), e não só as da última. |
 
 ### Decisões técnicas e porquê
 
@@ -213,6 +215,10 @@
 **Instalador à frente (1.5.33)**
 - O Windows só deixa trazer uma janela para a frente ao programa que o utilizador está a usar. O dashboard corre em segundo plano (tarefa agendada), por isso o instalador que ele abre ficava só a piscar na barra de tarefas.
 - `Show-WindowInFront` espera até 20 s pela janela do assistente (corre num processo `KodiSharedLibrary-Setup-x.y.z.tmp`), carrega e larga a tecla Alt (o que levanta esse bloqueio) e põe a janela à frente. Testado neste PC com uma janela aberta por um processo em segundo plano. Se não conseguir, fica registado em `dashboard.log` e o instalador continua a funcionar como antes.
+
+**Notas de todas as versões em falta (1.5.34)**
+- O dashboard passou a ler a lista de releases do GitHub (`releases?per_page=30`, o mesmo tipo de pedido, nada é enviado) em vez de só `releases/latest`. Ignora rascunhos, pré-releases e tags fora do formato `x.y.z`, e mostra no máximo 15 versões.
+- A versão a instalar continua a ser a mais recente, e o instalador continua a vir do URL fixo das releases.
 
 ### O que foi tentado e abandonado
 
