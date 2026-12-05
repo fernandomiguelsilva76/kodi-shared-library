@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.37)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.38)
 
 ### O que foi pedido
 
@@ -120,6 +120,7 @@
 21. "Watching now" e o "Playing" de cada TV apareciam sem fanart.
 22. O aviso da 1.5.35 mostrava "See the release page." em vez das notas.
 23. O problema do foco ao abrir uma série: com a biblioteca local nunca aconteceu, e nas primeiras versões do add-on, já com a biblioteca no PC, também não. O que mudou, e o que se pode melhorar? Pedido: não mudar nada sem confirmar. Depois de confirmar: medir primeiro.
+24. Com a TV no add-on 1.5.37, o cartão "Opening speed" dizia que não havia nada medido.
 
 ### O que foi feito, por versão
 
@@ -149,6 +150,7 @@
 | Setup 1.5.35 | "Watching now": cada TV a ver algo aparece numa faixa com o fanart e o poster do título, a TV, o estado e o progresso; clicar abre o detalhe. Na lista das TVs, o "Playing" tem um poster pequeno (também abre o detalhe). |
 | Setup 1.5.36 | As notas de cada versão passam a ser publicadas junto com a release, e o dashboard volta a ver em 2 minutos uma release que ainda não tem notas (em vez de 30). |
 | Add-on e setup 1.5.37 | Medição, sem mudar comportamento. Cada TV regista quanto tempo cada lista da biblioteca demora a abrir (o tempo do "Loading") e se o foco teve de ser devolvido, e envia isso ao PC (tabela `open_times`, 30 dias). O MariaDB regista durante 24 horas as consultas com mais de 0,5 s (`mysql.slow_log`), e repõe depois as definições que tinha. Novo cartão "Opening speed" na secção TVs, com os tempos por TV, as últimas listas abertas e as consultas mais lentas (de que TV ou do PC), e um botão para gravar mais 24 horas. |
+| Setup 1.5.38 | O cartão "Opening speed" passa a atualizar-se a cada minuto e com o botão Refresh (só era lido quando a página abria). O registo de consultas lentas só mexe nas definições do MariaDB quando estão diferentes. |
 
 ### Decisões técnicas e porquê
 
@@ -239,6 +241,7 @@
 - **Suspeitos (por ordem):** trabalho pesado no PC ao mesmo tempo (agente e dashboard: estatísticas, File health no disco servido por NFS, Cleanup, Radarr/Sonarr, ratings, cópia dos posters); mais dados nas tabelas que o Kodi junta (ratings do IMDb desde a 1.5.10, biblioteca maior); os triggers do histórico (só atuam em escritas); a verificação dos triggers de hora a hora pelo add-on (consulta ao `information_schema`).
 - **Como se mede.** O helper da TV vê quando o "Loading" abre e fecha (de 0,1 em 0,1 s enquanto está aberto) e regista um tempo por lista aberta; o serviço envia-os a cada minuto. O registo de consultas lentas usa a tabela `mysql.slow_log` para o dashboard a poder ler; o agente liga-o e desliga-o pela hora em `kodi_shared.meta` (`slowlog_until`) e guarda as definições anteriores em `slowlog_prev`. A primeira instalação da 1.5.37 grava 24 horas sozinha.
 - **Limitação.** Uma ligação ao MariaDB guarda o limite que tinha quando abriu, e o Kodi mantém a sua ligação aberta. As consultas de uma TV só entram depois de o Kodi ser reaberto nela.
+- **"Nothing measured yet" com dados (1.5.38).** A TV estava a enviar (9 medições na tabela, confirmadas com uma consulta no PC), mas o cartão só era lido ao abrir a página, e a página tinha sido aberta antes de chegarem.
 - **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
 
 ### O que foi tentado e abandonado

@@ -287,8 +287,10 @@ function Update-SlowLog {
     if ($on) {
         if (-not $prev) { $prev = "$($cur[0])/$($cur[1])/$($cur[2])"; Set-MetaValue 'slowlog_prev' $prev }
         $out = [string]$cur[2]
+        # Only when something differs: the dashboard calls this every minute.
+        $set = ([string]$cur[0] -eq '1') -and ([string]$cur[2] -match 'TABLE') -and ([double]::Parse([string]$cur[1], [Globalization.CultureInfo]::InvariantCulture) -eq [double]::Parse($script:SlowLogSeconds, [Globalization.CultureInfo]::InvariantCulture))
         if ($out -notmatch 'TABLE') { $out = $(if ($out -eq 'NONE' -or -not $out) { 'TABLE' } else { "$out,TABLE" }) }
-        Q ("SET GLOBAL log_output = '$out'; SET GLOBAL long_query_time = $script:SlowLogSeconds; SET GLOBAL slow_query_log = 1") | Out-Null
+        if (-not $set) { Q ("SET GLOBAL log_output = '$out'; SET GLOBAL long_query_time = $script:SlowLogSeconds; SET GLOBAL slow_query_log = 1") | Out-Null }
     } elseif ($prev) {
         $p = $prev.Split("/")
         $lqt = $(if ($p.Count -ge 2 -and $p[1] -match '^[\d.]+$') { $p[1] } else { '10' })

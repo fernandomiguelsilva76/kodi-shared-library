@@ -352,6 +352,16 @@ Write-Host 'checked playing art'
     }
     $script:dgSql = @(); Update-SlowLog | Out-Null
     if ($script:dgSql | Where-Object { $_ -like 'SET GLOBAL*' }) { Write-Host 'FAIL Update-SlowLog changed settings again'; $script:fail++ }
+    # Already recording as wanted: nothing is set again.
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:dgSql += $Sql
+        if ($Sql -match "^SELECT v FROM kodi_shared.meta WHERE k = 'slowlog_until'") { return ,@(,@((Get-Date).AddHours(3).ToString('yyyy-MM-dd HH:mm:ss'))) }
+        if ($Sql -match "^SELECT v FROM kodi_shared.meta WHERE k = 'slowlog_prev'") { return ,@(,@('0/10.000000/FILE')) }
+        if ($Sql -match '^SELECT @@GLOBAL') { return ,@(,@('1', '0.500000', 'FILE,TABLE')) }
+        return ,@()
+    }
+    $script:dgSql = @()
+    if (-not (Update-SlowLog) -or ($script:dgSql | Where-Object { $_ -like 'SET GLOBAL*' })) { Write-Host "FAIL Update-SlowLog set again while already on: $($script:dgSql -join ' ; ')"; $script:fail++ }
 }
 Write-Host 'checked diagnostics'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
