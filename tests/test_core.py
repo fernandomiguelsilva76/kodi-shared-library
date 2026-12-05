@@ -709,5 +709,62 @@ class StartupNetworkTests(unittest.TestCase):
         self.assertFalse(svc.kodi_missed_library(None, None))
 
 
+class ServiceStatusTests(unittest.TestCase):
+    def test_a_failing_step_does_not_stop_the_others_and_is_reported(self):
+        from sharedlib import actions, firstunwatched, kodi, service_main
+        names = ('connect', 'video_db_name', 'heartbeat', 'open_times_available', 'record_open_times',
+                 'status_supported', 'set_status')
+        saved_server = {n: getattr(server, n) for n in names}
+        saved = (actions.current_cfg, kodi.state, kodi.kodi_version, kodi.device_name, kodi.local_ip, kodi.log)
+        sent, status = [], []
+
+        class Conn(object):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        try:
+            actions.current_cfg = lambda: {'host': 'pc'}
+            kodi.state = lambda: {'device_id': 'dev1'}
+            kodi.kodi_version = lambda: ('21.2', 21)
+            kodi.device_name = lambda: 'KODI PAIS'
+            kodi.local_ip = lambda: ''
+            kodi.log = lambda *a, **k: None
+            server.connect = lambda cfg, timeout=8.0: Conn()
+            server.video_db_name = lambda conn, major, versions: 'myvideos131'
+            server.heartbeat = lambda *a: None
+            server.open_times_available = lambda conn: True
+            server.record_open_times = lambda conn, dev, name, items, now: sent.extend(items)
+            server.status_supported = lambda conn: True
+            server.set_status = lambda conn, dev, text: status.append(text)
+            firstunwatched.take_timings()
+            firstunwatched._record({'at': 1.0, 'path': 'videodb://tvshows/titles/', 'content': 'tvshows', 'label': 'TV shows',
+                                    'loading': 0.0, 'focus_fixed': False})
+            svc = service_main.Service()
+            svc.first_tick = False
+            svc.ticks = 1                       # no safeguard check this time
+            svc.check_blocks = lambda conn=None: None
+
+            def broken(conn):
+                raise ValueError('boom')
+            svc.notify_additions = broken
+            ran = []
+            svc.auto_tasks = lambda conn, st: ran.append('tasks')
+            svc.tick()
+            self.assertEqual(len(sent), 1)                      # timings sent although a later step failed
+            self.assertEqual(ran, ['tasks'])                    # and the steps after it still ran
+            self.assertTrue(status[0].startswith("Problems: new titles: ValueError('boom')"), status[0])
+            self.assertIn('lists timed', status[0])
+            self.assertIn('sent 1', status[0])
+            svc.notify_additions = lambda conn: None
+            svc.tick()
+            self.assertTrue(status[1].startswith('OK | '), status[1])
+        finally:
+            for n, f in saved_server.items():
+                setattr(server, n, f)
+            actions.current_cfg, kodi.state, kodi.kodi_version, kodi.device_name, kodi.local_ip, kodi.log = saved
+
+
 if __name__ == '__main__':
     unittest.main()

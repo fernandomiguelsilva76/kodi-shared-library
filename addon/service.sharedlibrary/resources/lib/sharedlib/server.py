@@ -378,6 +378,15 @@ def record_open_times(conn, device_id, name, items, now):
                     '%.1f' % min(float(it.get('loading') or 0), 9999), 1 if it.get('focus_fixed') else 0))
 
 
+def status_supported(conn):
+    return bool(conn.query("SHOW COLUMNS FROM kodi_shared.clients LIKE 'addon_status'", ()))
+
+
+def set_status(conn, device_id, text):
+    conn.query("UPDATE kodi_shared.clients SET addon_status = %s, status_at = NOW() WHERE device_id = %s",
+               ((text or '')[:500], device_id))
+
+
 def tasks_available(conn):
     return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'tasks'", ()))
 

@@ -303,8 +303,8 @@ Write-Host 'checked removal posters'
         if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
         if ($Sql -match '^SHOW (TABLES|COLUMNS)') { return ,@(,@('x')) }
         if ($Sql -match '^SELECT name') {
-            return ,@(@('KODI SALA', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', "Ocean's Eleven (2001)", '10', '100', '0', '5', 'movie:7'),
-                      @('KODI PAIS', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', '', '0', '0', '0', '0', ''))
+            return ,@(@('KODI SALA', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', "Ocean's Eleven (2001)", '10', '100', '0', '5', 'OK | helper last looked 10:00:00', '1', 'movie:7'),
+                      @('KODI PAIS', '', '21.2', 'myvideos131', '1.5.25', '2026-12-04 15:00', '0', '', '0', '0', '0', '0', '', '', ''))
         }
         if ($Sql -match '^SELECT type, url FROM myvideos131\.art WHERE media_id = 7 AND media_type = ''movie''') {
             return ,@(@('poster', 'https://image.tmdb.org/t/p/original/p.jpg'), @('fanart', 'https://image.tmdb.org/t/p/original/f.jpg'))

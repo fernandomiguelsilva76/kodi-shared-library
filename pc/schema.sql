@@ -31,6 +31,11 @@ ALTER TABLE clients
   ADD COLUMN IF NOT EXISTS np_paused   TINYINT NULL,
   ADD COLUMN IF NOT EXISTS np_updated  DATETIME NULL;
 
+-- What the add-on reports about itself every few minutes (OK, or the problems it met), shown in the TV list.
+ALTER TABLE clients
+  ADD COLUMN IF NOT EXISTS addon_status VARCHAR(500) NULL,
+  ADD COLUMN IF NOT EXISTS status_at    DATETIME NULL;
+
 -- Video sources that EVERY TV must have (identical), so a library clean never removes content by mistake.
 CREATE TABLE IF NOT EXISTS sources (
   path      VARCHAR(700) PRIMARY KEY,

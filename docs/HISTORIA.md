@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.38)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.39)
 
 ### O que foi pedido
 
@@ -121,6 +121,7 @@
 22. O aviso da 1.5.35 mostrava "See the release page." em vez das notas.
 23. O problema do foco ao abrir uma série: com a biblioteca local nunca aconteceu, e nas primeiras versões do add-on, já com a biblioteca no PC, também não. O que mudou, e o que se pode melhorar? Pedido: não mudar nada sem confirmar. Depois de confirmar: medir primeiro.
 24. Com a TV no add-on 1.5.37, o cartão "Opening speed" dizia que não havia nada medido.
+25. Só chegavam medições da KODI SALA. A KODI PAIS (também no add-on 1.5.37) continuava sem enviar nada, mesmo depois de abrir séries e de reiniciar o Kodi.
 
 ### O que foi feito, por versão
 
@@ -151,6 +152,7 @@
 | Setup 1.5.36 | As notas de cada versão passam a ser publicadas junto com a release, e o dashboard volta a ver em 2 minutos uma release que ainda não tem notas (em vez de 30). |
 | Add-on e setup 1.5.37 | Medição, sem mudar comportamento. Cada TV regista quanto tempo cada lista da biblioteca demora a abrir (o tempo do "Loading") e se o foco teve de ser devolvido, e envia isso ao PC (tabela `open_times`, 30 dias). O MariaDB regista durante 24 horas as consultas com mais de 0,5 s (`mysql.slow_log`), e repõe depois as definições que tinha. Novo cartão "Opening speed" na secção TVs, com os tempos por TV, as últimas listas abertas e as consultas mais lentas (de que TV ou do PC), e um botão para gravar mais 24 horas. |
 | Setup 1.5.38 | O cartão "Opening speed" passa a atualizar-se a cada minuto e com o botão Refresh (só era lido quando a página abria). O registo de consultas lentas só mexe nas definições do MariaDB quando estão diferentes. |
+| Add-on e setup 1.5.39 | O add-on diz ao PC o que está a fazer em cada TV e os últimos problemas que encontrou (aparece na tabela das TVs, por baixo da versão do add-on). Um problema num dos passos do serviço já não impede os outros, e as medições são enviadas primeiro. Novas colunas `addon_status` e `status_at` na tabela `clients`. |
 
 ### Decisões técnicas e porquê
 
@@ -242,6 +244,7 @@
 - **Como se mede.** O helper da TV vê quando o "Loading" abre e fecha (de 0,1 em 0,1 s enquanto está aberto) e regista um tempo por lista aberta; o serviço envia-os a cada minuto. O registo de consultas lentas usa a tabela `mysql.slow_log` para o dashboard a poder ler; o agente liga-o e desliga-o pela hora em `kodi_shared.meta` (`slowlog_until`) e guarda as definições anteriores em `slowlog_prev`. A primeira instalação da 1.5.37 grava 24 horas sozinha.
 - **Limitação.** Uma ligação ao MariaDB guarda o limite que tinha quando abriu, e o Kodi mantém a sua ligação aberta. As consultas de uma TV só entram depois de o Kodi ser reaberto nela.
 - **"Nothing measured yet" com dados (1.5.38).** A TV estava a enviar (9 medições na tabela, confirmadas com uma consulta no PC), mas o cartão só era lido ao abrir a página, e a página tinha sido aberta antes de chegarem.
+- **Passos do serviço isolados e estado enviado ao PC (1.5.39).** A KODI PAIS não enviava medições e não se sabia porquê: os erros só ficavam no log dessa TV. No serviço, os passos corriam em sequência e um erro num deles (por exemplo os triggers de proteção ou as novidades) saltava todos os seguintes, incluindo o envio das medições. Agora cada passo corre à parte, as medições vão primeiro, e o add-on escreve no PC uma linha de estado ("OK" ou "Problems: ...", mais quando o ajudante olhou pela última vez e quantas listas mediu e enviou).
 - **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
 
 ### O que foi tentado e abandonado

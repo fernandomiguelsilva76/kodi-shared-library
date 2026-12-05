@@ -34,6 +34,26 @@ _timings = []
 _timings_lock = threading.Lock()
 
 
+# What the helper did since Kodi started, for the status the service reports to the PC.
+_stats = {'alive': '', 'measured': 0, 'sent': 0, 'error': ''}
+
+
+def count_sent(n):
+    with _timings_lock:
+        _stats['sent'] += n
+
+
+def status():
+    """One line: whether the helper runs (time of its last look) and how many list timings it made and sent."""
+    with _timings_lock:
+        s = dict(_stats)
+    text = ('helper last looked %s' % s['alive']) if s['alive'] else 'helper not running'
+    text += ', lists timed %d, sent %d' % (s['measured'], s['sent'])
+    if s['error']:
+        text += ', timing failed: %s' % s['error']
+    return text
+
+
 def take_timings():
     """The measurements not sent yet (and forgets them)."""
     with _timings_lock:
@@ -44,6 +64,7 @@ def take_timings():
 
 def _record(item):
     with _timings_lock:
+        _stats['measured'] += 1
         _timings.append(item)
         del _timings[:-TIMINGS_MAX]
 
@@ -104,10 +125,12 @@ class Helper(object):
         while not self.monitor.waitForAbort(POLL_BUSY if self.busy_since else POLL):
             try:
                 self.home.setProperty(ALIVE_PROPERTY, time.strftime('%H:%M:%S'))
+                _stats['alive'] = time.strftime('%H:%M:%S')
                 try:
                     self.measure()
                 except Exception as e:
                     kodi.log('Timing library lists: %r' % e, xbmc.LOGWARNING)
+                    _stats['error'] = repr(e)[:150]
                 if not kodi.setting_bool('fix_first_unwatched', True) or self.home.getProperty(PAUSE_PROPERTY):
                     last = None
                     continue

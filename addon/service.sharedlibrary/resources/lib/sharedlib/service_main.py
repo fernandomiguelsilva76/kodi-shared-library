@@ -35,6 +35,7 @@ class Service(xbmc.Monitor):
         self.tasks_missing_logged = False
         self.np_sent = False          # this TV currently shows as playing on the server
         self.np_supported = None      # server has the now-playing columns (PC setup 1.3.6+)
+        self.status_supported = None  # server has the add-on status columns (PC setup 1.5.39+)
         self.waited_for_network = False
         self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
         self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
@@ -115,14 +116,31 @@ class Service(xbmc.Monitor):
         self.clear_now_playing()
 
     # -- how long library lists take to open (diagnostics on the PC) --------------------
-    def send_open_times(self, conn, st):
+    def send_open_times(self, conn, st, problems=None):
         try:
             from . import firstunwatched
             items = firstunwatched.take_timings()
             if items and server.open_times_available(conn):
                 server.record_open_times(conn, st['device_id'], kodi.device_name(), items, time.time())
+                firstunwatched.count_sent(len(items))
         except Exception as e:   # diagnostics only: never in the way of the rest
             kodi.log('Could not send list timings: %r' % e, xbmc.LOGWARNING)
+            if problems is not None:
+                problems.append('sending list timings: %r' % e)
+
+    def report_status(self, conn, st, problems):
+        """What the add-on is doing on this TV and the last problems, shown in the PC dashboard's TV list (so a
+        problem on a TV no longer stays hidden in its log)."""
+        try:
+            from . import firstunwatched
+            text = ('Problems: ' + '; '.join(problems)) if problems else 'OK'
+            text = '%s | %s' % (text, firstunwatched.status())
+            if self.status_supported is None:
+                self.status_supported = server.status_supported(conn)
+            if self.status_supported:
+                server.set_status(conn, st['device_id'], text)
+        except Exception as e:
+            kodi.log('Could not report the add-on status: %r' % e, xbmc.LOGWARNING)
 
     # -- new in the library --------------------------------------------------------------
     def notify_additions(self, conn):
@@ -213,29 +231,45 @@ class Service(xbmc.Monitor):
             db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
             server.heartbeat(conn, st['device_id'], kodi.device_name(), kodi.local_ip(), version, major,
                              db, kodi.ADDON_VERSION)
-            if db and self.ticks % GUARD_CHECK_EVERY == 0:
-                server.ensure_guard(conn, db)
-            self.ticks += 1
-            self.check_blocks(conn)
-            self.notify_additions(conn)
-            self.send_open_times(conn, st)
-            # Startup checks may show dialogs: wait until nothing is playing.
-            if self.first_tick and not kodi.is_playing():
-                self.first_tick = False
-                if self.kodi_missed_library(conn, db):
-                    # Kodi opens the shared library only once, when it starts; without network then, it stays
-                    # empty until Kodi is opened again. Nothing else (startup scan, checks) can work meanwhile.
-                    kodi.log('Kodi started before the server was reachable: its library is empty', xbmc.LOGWARNING)
-                    self.library_missing = True
-                    if kodi.yesno(self.missed_library_message(), yes='Close Kodi', no='Later'):
-                        kodi.quit_kodi()
-                    return
-                # Right after the checks (a few seconds after Kodi starts): the startup scan.
-                if self.startup_checks(conn, st, version, major, db) and db:
-                    self.auto_tasks(conn, st)
-                    self.sync_kodi_startup_update(conn)
-            elif not self.first_tick and db and not self.library_missing:
-                self.auto_tasks(conn, st)
+            # Each step on its own: a problem in one (reported to the PC, see report_status) no longer stops the
+            # ones after it. The list timings go first.
+            problems = []
+            try:
+                self.send_open_times(conn, st, problems)
+                guard_due = self.ticks % GUARD_CHECK_EVERY == 0
+                self.ticks += 1
+                for what, step in (('safeguard triggers', lambda: server.ensure_guard(conn, db) if db and guard_due else None),
+                                   ('blocked removals', lambda: self.check_blocks(conn)),
+                                   ('new titles', lambda: self.notify_additions(conn))):
+                    try:
+                        step()
+                    except Exception as e:
+                        kodi.log('Service step failed (%s): %r' % (what, e), xbmc.LOGERROR)
+                        problems.append('%s: %r' % (what, e))
+                try:
+                    # Startup checks may show dialogs: wait until nothing is playing.
+                    if self.first_tick and not kodi.is_playing():
+                        self.first_tick = False
+                        if self.kodi_missed_library(conn, db):
+                            # Kodi opens the shared library only once, when it starts; without network then, it
+                            # stays empty until Kodi is opened again. Nothing else can work meanwhile.
+                            kodi.log('Kodi started before the server was reachable: its library is empty', xbmc.LOGWARNING)
+                            self.library_missing = True
+                            problems.append('Kodi started without the shared library')
+                            if kodi.yesno(self.missed_library_message(), yes='Close Kodi', no='Later'):
+                                kodi.quit_kodi()
+                            return
+                        # Right after the checks (a few seconds after Kodi starts): the startup scan.
+                        if self.startup_checks(conn, st, version, major, db) and db:
+                            self.auto_tasks(conn, st)
+                            self.sync_kodi_startup_update(conn)
+                    elif not self.first_tick and db and not self.library_missing:
+                        self.auto_tasks(conn, st)
+                except Exception as e:
+                    kodi.log('Service step failed (startup / library tasks): %r' % e, xbmc.LOGERROR)
+                    problems.append('startup / library tasks: %r' % e)
+            finally:
+                self.report_status(conn, st, problems)
 
     # -- coordinated scan / clean -------------------------------------------------
     def auto_tasks(self, conn, st):

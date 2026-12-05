@@ -110,6 +110,11 @@ function Get-Clients {
         $sql += ", IF(np_updated > NOW() - INTERVAL 180 SECOND, IFNULL(now_playing, ''), ''), IFNULL(np_position, 0), " +
                 "IFNULL(np_total, 0), IFNULL(np_paused, 0), IFNULL(TIMESTAMPDIFF(SECOND, np_updated, NOW()), 0)"
         $cols += @('np_title', 'np_position', 'np_total', 'np_paused', 'np_age')
+        if (Q "SHOW COLUMNS FROM kodi_shared.clients LIKE 'addon_status'") {
+            # What the add-on last reported about itself (setup 1.5.39 / add-on 1.5.39), and how long ago.
+            $sql += ", IFNULL(c.addon_status, ''), IFNULL(TIMESTAMPDIFF(MINUTE, c.status_at, NOW()), '')"
+            $cols += @('addon_status', 'status_mins')
+        }
         # The title in the library ("movie:12" / "tvshow:3"), found from what the TV sent: "Title (Year)" for a
         # movie, "Show S01E02 - Title" for an episode (its show). Matched in SQL, so no title text is passed in.
         $db = Get-VideoDb
@@ -299,8 +304,8 @@ function Get-DemoOverview {
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00'; id = '8'; poster = '/logo.png' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00'; id = '4'; poster = $null })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
-                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = '' },
-                    [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190' })
+                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = ''; addon_status = 'OK | helper last looked 21:40:12, lists timed 12, sent 12'; status_mins = '1' },
+                    [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190'; addon_status = "Problems: new titles: ValueError('example') | helper last looked 18:09:58, lists timed 0, sent 0"; status_mins = '190' })
         tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
                     [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })
         sources = @([pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/MOVIES/'; name = 'MOVIES' },

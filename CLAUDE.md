@@ -77,7 +77,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | Tabelas | Para quê |
 |---|---|
 | `meta` | valores soltos (`schema_version`, `ratings_at`, `tmdb_key`, ...) |
-| `clients` | heartbeat de cada TV e o que está a passar agora |
+| `clients` | heartbeat de cada TV, o que está a passar agora e o estado que o add-on reporta (`addon_status`, `status_at`, 1.5.39) |
 | `sources` | lista de fontes partilhada por todas as TVs |
 | `tasks` | leases do update/clean coordenado |
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
@@ -117,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.38 (add-on 1.5.37, setup 1.5.38).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.39 (add-on 1.5.39, setup 1.5.39).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

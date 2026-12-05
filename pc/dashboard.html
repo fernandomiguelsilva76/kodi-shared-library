@@ -283,6 +283,7 @@
   .banner.now[data-open] { cursor: pointer; }
   .banner.now .progress { width: 100%; max-width: 360px; background: rgba(255, 255, 255, .25); margin-top: 8px; }
   .banner.now .tvn { color: #fff; opacity: .9; }
+  .bad-t { color: var(--bad); }
   .np { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; max-width: 300px; }
   .np .thumb { width: 24px; height: 36px; flex: none; font-size: 11px; }
   .np span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -756,7 +757,7 @@ function render() {
       <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}${playing(c)
         ? `<div class="np muted"${c.np_open ? ` data-open="${esc(c.np_open)}" style="cursor:pointer"` : ''} title="${esc(c.np_title)}">${thumb(c.np_poster, c.np_title)}<span class="t">${+c.np_paused ? 'Paused' : 'Playing'}: ${esc(c.np_title)}</span></div>` : ''}</td>
       <td class="nowrap">${esc(c.kodi_version)} ${majors.size > 1 ? '<span class="badge bad">differs</span>' : ''}</td>
-      <td class="hide-sm">${esc(c.addon_version)}</td><td class="hide-sm muted">${esc(c.ip || '—')}</td>
+      <td class="hide-sm">${esc(c.addon_version)}${c.addon_status ? `<div style="font-size:12px;max-width:340px;white-space:normal" class="${/^OK/.test(c.addon_status) ? 'muted' : 'bad-t'}" title="Reported by the add-on ${esc(c.status_mins)} min ago">${esc(c.addon_status)}</div>` : ''}</td><td class="hide-sm muted">${esc(c.ip || '—')}</td>
       <td class="muted">${when(c.last_seen, c.mins)}</td></tr>`).join('') + '</tbody>'
     : '<tbody><tr><td class="empty">No TVs registered yet. Install the add-on on a TV and choose "Set up this TV".</td></tr></tbody>';
 
