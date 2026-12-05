@@ -265,6 +265,73 @@ function Get-ArtCacheSql([string]$TitleExpr, [string]$KindExpr) {
            "AND $TitleExpr LIKE CONCAT(REPLACE(REPLACE(c.title, '%', '\\%'), '_', '\\_'), ' S%')) ORDER BY c.kind = 'tvshow' LIMIT 1)"
 }
 
+# ---------------------------------------------------------------- diagnostics: slow library lists
+# MariaDB's slow query log, on for a set time (kodi_shared.meta 'slowlog_until'), written to the table
+# mysql.slow_log so the dashboard can show it. The settings it had before are kept in 'slowlog_prev' (as on/seconds/output) and put
+# back when the time is up. Run by the agent (every 15 min) and the dashboard. Note: a connection keeps the
+# threshold it had when it opened, so a TV's queries are included once Kodi is opened again on it.
+$script:SlowLogSeconds = '0.5'
+function Get-MetaValue([string]$Key) {
+    $r = Q "SELECT v FROM kodi_shared.meta WHERE k = '$Key'"
+    if ($r -and $r.Count) { return [string]$r[0][0] } else { return '' }
+}
+function Set-MetaValue([string]$Key, [string]$Value) {
+    Q "INSERT INTO kodi_shared.meta (k, v) VALUES ('$Key', '$(ConvertTo-SqlText $Value 200)') ON DUPLICATE KEY UPDATE v = VALUES(v)" | Out-Null
+}
+function Update-SlowLog {
+    $until = Get-MetaValue 'slowlog_until'
+    $prev = Get-MetaValue 'slowlog_prev'
+    $end = $until -as [datetime]
+    $on = [bool]($end -and $end -gt (Get-Date))
+    $cur = (Q "SELECT @@GLOBAL.slow_query_log, @@GLOBAL.long_query_time, @@GLOBAL.log_output")[0]
+    if ($on) {
+        if (-not $prev) { $prev = "$($cur[0])/$($cur[1])/$($cur[2])"; Set-MetaValue 'slowlog_prev' $prev }
+        $out = [string]$cur[2]
+        if ($out -notmatch 'TABLE') { $out = $(if ($out -eq 'NONE' -or -not $out) { 'TABLE' } else { "$out,TABLE" }) }
+        Q ("SET GLOBAL log_output = '$out'; SET GLOBAL long_query_time = $script:SlowLogSeconds; SET GLOBAL slow_query_log = 1") | Out-Null
+    } elseif ($prev) {
+        $p = $prev.Split("/")
+        $lqt = $(if ($p.Count -ge 2 -and $p[1] -match '^[\d.]+$') { $p[1] } else { '10' })
+        $out = $(if ($p.Count -ge 3 -and $p[2] -match '^[A-Z,]+$') { $p[2] } else { 'FILE' })
+        Q ("SET GLOBAL slow_query_log = $(if ($p[0] -eq '1') { 1 } else { 0 }); SET GLOBAL long_query_time = $lqt; " +
+           "SET GLOBAL log_output = '$out'") | Out-Null
+        Set-MetaValue 'slowlog_prev' ''
+    }
+    return $on
+}
+function Start-SlowLog([int]$Hours = 24) {
+    Set-MetaValue 'slowlog_until' ((Get-Date).AddHours($Hours).ToString('yyyy-MM-dd HH:mm:ss'))
+    Update-SlowLog | Out-Null
+    return "MariaDB records slow queries (over $script:SlowLogSeconds s) for the next $Hours hours. Reopen Kodi on the TVs so their queries are included."
+}
+
+# What the TVs measured when opening library lists, and the slowest queries recorded.
+function Get-Diagnostics {
+    $res = [ordered]@{ open_available = $false; summary = @(); recent = @(); slow = @(); slow_until = ''; slow_on = $false }
+    try { $res.slow_on = Update-SlowLog; $res.slow_until = Get-MetaValue 'slowlog_until' } catch { }
+    if (Q "SHOW TABLES FROM kodi_shared LIKE 'open_times'") {
+        $res.open_available = $true
+        $res.summary = Rows ("SELECT tv, COUNT(*), SUM(loading > 0), IFNULL(ROUND(AVG(NULLIF(loading, 0)), 1), 0), MAX(loading), SUM(focus_fixed) " +
+                             "FROM kodi_shared.open_times WHERE ts > NOW() - INTERVAL 7 DAY GROUP BY tv ORDER BY tv") @('tv', 'opens', 'with_loading', 'avg_loading', 'max_loading', 'focus_fixed')
+        $res.recent = Rows ("SELECT DATE_FORMAT(ts, '%Y-%m-%d %H:%i:%s'), tv, content, label, loading, focus_fixed FROM kodi_shared.open_times " +
+                            "ORDER BY id DESC LIMIT 40") @('ts', 'tv', 'content', 'label', 'loading', 'focus_fixed')
+    }
+    try {
+        # Who ran it: a TV (by its address, shown as its name) or the PC itself. Newlines and tabs out of the text.
+        $names = @{}
+        foreach ($c in (Q "SELECT IFNULL(ip, ''), name FROM kodi_shared.clients")) { if ($c[0]) { $names[[string]$c[0]] = [string]$c[1] } }
+        $rows = Rows ("SELECT DATE_FORMAT(start_time, '%Y-%m-%d %H:%i:%s'), user_host, ROUND(TIME_TO_SEC(query_time), 2), rows_examined, " +
+                      "LEFT(REPLACE(REPLACE(REPLACE(CONVERT(sql_text USING utf8mb4), CHAR(10), ' '), CHAR(13), ' '), CHAR(9), ' '), 400) " +
+                      "FROM mysql.slow_log WHERE start_time > NOW() - INTERVAL 7 DAY ORDER BY query_time DESC LIMIT 40") @('ts', 'who', 'seconds', 'rows', 'sql')
+        foreach ($r in $rows) {
+            $ip = $(if ("$($r.who)" -match '\[([0-9a-fA-F.:]+)\]') { $Matches[1] } else { '' })
+            $r.who = $(if ($ip -and $names.ContainsKey($ip)) { $names[$ip] } elseif ($ip -in '127.0.0.1', '::1', '') { 'PC' } else { 'other' })
+        }
+        $res.slow = $rows
+    } catch { }
+    return $res
+}
+
 # ---------------------------------------------------------------- Radarr / Sonarr
 function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
     $c = (Get-DashConfig).$Service
@@ -443,6 +510,18 @@ function Get-DemoCleanup {
     return @([pscustomobject]@{ key = 'movie:3'; kind = 'movie'; title = 'Mickey 17 (2025)'; last = '2026-06-02'; days = 180; size = 15032385536; exists = $true; where = 'G:\MEDIA\MOVIES\Mickey 17 (2025)' },
              [pscustomobject]@{ key = 'movie:7'; kind = 'movie'; title = 'The Martian (2015)'; last = '2026-04-11'; days = 232; size = 9663676416; exists = $true; where = 'G:\MEDIA\MOVIES\The Martian (2015)' },
              [pscustomobject]@{ key = 'tvshow:5'; kind = 'tvshow'; title = 'Black Doves (all 12 episodes watched)'; last = '2026-02-20'; days = 282; size = 21474836480; exists = $true; where = 'G:\MEDIA\SERIES\Black Doves' })
+}
+
+function Get-DemoDiagnostics {
+    $now = Get-Date
+    return [ordered]@{ open_available = $true; slow_on = $true; slow_until = $now.AddHours(20).ToString('yyyy-MM-dd HH:mm:ss')
+        summary = @([pscustomobject]@{ tv = 'KODI SALA'; opens = '42'; with_loading = '30'; avg_loading = '1.8'; max_loading = '4.2'; focus_fixed = '27' },
+                    [pscustomobject]@{ tv = 'KODI PAIS'; opens = '12'; with_loading = '2'; avg_loading = '0.4'; max_loading = '0.6'; focus_fixed = '0' })
+        recent = @([pscustomobject]@{ ts = $now.AddMinutes(-3).ToString('yyyy-MM-dd HH:mm:ss'); tv = 'KODI SALA'; content = 'episodes'; label = 'Season 2'; loading = '2.3'; focus_fixed = '1' },
+                   [pscustomobject]@{ ts = $now.AddMinutes(-3).ToString('yyyy-MM-dd HH:mm:ss'); tv = 'KODI SALA'; content = 'seasons'; label = 'Reacher'; loading = '1.9'; focus_fixed = '1' },
+                   [pscustomobject]@{ ts = $now.AddMinutes(-40).ToString('yyyy-MM-dd HH:mm:ss'); tv = 'KODI PAIS'; content = 'tvshows'; label = 'TV shows'; loading = '0.0'; focus_fixed = '0' })
+        slow = @([pscustomobject]@{ ts = $now.AddMinutes(-3).ToString('yyyy-MM-dd HH:mm:ss'); who = 'KODI SALA'; seconds = '2.10'; rows = '48211'; sql = 'SELECT * FROM episode_view WHERE idShow = 12 ...' },
+                 [pscustomobject]@{ ts = $now.AddMinutes(-15).ToString('yyyy-MM-dd HH:mm:ss'); who = 'PC'; seconds = '0.84'; rows = '9120'; sql = 'INSERT INTO kodi_shared.art_cache ...' }) }
 }
 
 function Get-DemoHealth {

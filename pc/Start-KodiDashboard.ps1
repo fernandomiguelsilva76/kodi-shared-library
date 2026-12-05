@@ -414,6 +414,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
+        '/api/slowlog/start' { return @{ ok = $true; message = (Start-SlowLog 24) } }
         default { throw "Unknown action $Path" }
     }
 }
@@ -649,6 +650,7 @@ function Get-Data([string]$Path, $Req) {
                       Select-Object key, kind, title, last, days, size, exists, where)
         }
         '/api/health'   { return $(if ($Demo) { Get-DemoHealth } else { Get-Health }) }
+        '/api/diagnostics' { return $(if ($Demo) { Get-DemoDiagnostics } else { Get-Diagnostics }) }
         '/api/title'    {
             $kind = $q['kind']; $id = 0
             if ($kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }

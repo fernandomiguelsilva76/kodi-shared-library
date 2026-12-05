@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.36)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.37)
 
 ### O que foi pedido
 
@@ -119,6 +119,7 @@
 20. Com a 1.5.30 instalada, o aviso da 1.5.32 só mostrava as notas da 1.5.32. Pedido: mostrar também as da 1.5.31 (todas as versões que faltam).
 21. "Watching now" e o "Playing" de cada TV apareciam sem fanart.
 22. O aviso da 1.5.35 mostrava "See the release page." em vez das notas.
+23. O problema do foco ao abrir uma série: com a biblioteca local nunca aconteceu, e nas primeiras versões do add-on, já com a biblioteca no PC, também não. O que mudou, e o que se pode melhorar? Pedido: não mudar nada sem confirmar. Depois de confirmar: medir primeiro.
 
 ### O que foi feito, por versão
 
@@ -147,6 +148,7 @@
 | Setup 1.5.34 | O aviso de versão nova mostra as notas de todas as versões desde a instalada (a mais recente primeiro, com a data de cada uma), e não só as da última. |
 | Setup 1.5.35 | "Watching now": cada TV a ver algo aparece numa faixa com o fanart e o poster do título, a TV, o estado e o progresso; clicar abre o detalhe. Na lista das TVs, o "Playing" tem um poster pequeno (também abre o detalhe). |
 | Setup 1.5.36 | As notas de cada versão passam a ser publicadas junto com a release, e o dashboard volta a ver em 2 minutos uma release que ainda não tem notas (em vez de 30). |
+| Add-on e setup 1.5.37 | Medição, sem mudar comportamento. Cada TV regista quanto tempo cada lista da biblioteca demora a abrir (o tempo do "Loading") e se o foco teve de ser devolvido, e envia isso ao PC (tabela `open_times`, 30 dias). O MariaDB regista durante 24 horas as consultas com mais de 0,5 s (`mysql.slow_log`), e repõe depois as definições que tinha. Novo cartão "Opening speed" na secção TVs, com os tempos por TV, as últimas listas abertas e as consultas mais lentas (de que TV ou do PC), e um botão para gravar mais 24 horas. |
 
 ### Decisões técnicas e porquê
 
@@ -232,9 +234,16 @@
 - Causa: o CI publicava a release sem notas e só depois eram escritas (`gh release edit`). O dashboard do utilizador viu a 1.5.35 nesse intervalo de um minuto e guardou-a em cache 30 minutos, sem notas.
 - Agora as notas vão na mensagem da tag anotada (`git tag -a vX.Y.Z -m "..."`), e o CI publica a release já com elas. Por precaução, o dashboard volta a perguntar ao fim de 2 minutos quando a última release não tem notas.
 
+**Foco ao abrir uma série: medir antes de mexer (1.5.37)**
+- **O que se sabe.** Com a biblioteca local nunca aconteceu; nas primeiras versões do add-on, já com a biblioteca no PC, também não. Na foto do problema o foco ficava num controlo escondido depois de o "Loading" fechar. O "Loading" só aparece quando a lista demora a chegar, por isso a hipótese é que abrir uma série ficou mais lento algures depois das primeiras versões.
+- **Suspeitos (por ordem):** trabalho pesado no PC ao mesmo tempo (agente e dashboard: estatísticas, File health no disco servido por NFS, Cleanup, Radarr/Sonarr, ratings, cópia dos posters); mais dados nas tabelas que o Kodi junta (ratings do IMDb desde a 1.5.10, biblioteca maior); os triggers do histórico (só atuam em escritas); a verificação dos triggers de hora a hora pelo add-on (consulta ao `information_schema`).
+- **Como se mede.** O helper da TV vê quando o "Loading" abre e fecha (de 0,1 em 0,1 s enquanto está aberto) e regista um tempo por lista aberta; o serviço envia-os a cada minuto. O registo de consultas lentas usa a tabela `mysql.slow_log` para o dashboard a poder ler; o agente liga-o e desliga-o pela hora em `kodi_shared.meta` (`slowlog_until`) e guarda as definições anteriores em `slowlog_prev`. A primeira instalação da 1.5.37 grava 24 horas sozinha.
+- **Limitação.** Uma ligação ao MariaDB guarda o limite que tinha quando abriu, e o Kodi mantém a sua ligação aberta. As consultas de uma TV só entram depois de o Kodi ser reaberto nela.
+- **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
+
 ### O que foi tentado e abandonado
 
-- **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou, e sem o add-on nada ficava selecionado. Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
+- **"Select first unwatched": hipóteses erradas.** Primeiro a opção do Kodi ou o skin, depois o filtro "Unwatched" a esconder os vistos. O utilizador corrigiu as duas: o filtro sempre funcionou. (Corrigido a 5 de dezembro: aqui estava escrito "sem o add-on nada ficava selecionado", o que é o contrário do que o utilizador disse. Com a biblioteca local isto nunca aconteceu, e nas primeiras versões do add-on, já com a biblioteca no PC, também funcionava; o problema apareceu mais tarde.) Só uma fotografia do ecrã real mostrou que não havia nenhuma linha destacada, ou seja, um problema de foco. Lição: pedir cedo uma foto do ecrã em vez de adivinhar.
 - **Mover o cursor (1.5.16).** Ficou, mas não era o problema principal; o essencial foi devolver o foco (1.5.18).
 - **Géneros a partir da biblioteca (1.5.19).** Contar filmes e séries vistos pela tabela de géneros do Kodi não resolveu, porque na biblioteca não sobra nada visto.
 - **Comandos de diagnóstico.** O primeiro falhou porque a execução de scripts está bloqueada no PC (resolvido só para essa janela). O segundo usava `| ForEach-Object` sobre o resultado das queries, exatamente o defeito descrito na sessão anterior.
@@ -251,6 +260,7 @@
   - a nova apresentação (1.5.30) com dados reais: o fanart do banner e os filtros do History;
   - a instalação 1.5.31 a fechar sozinha, e a mensagem de avisos ou de erro;
   - os posters em "Latest removals" e no History (1.5.32), com títulos removidos depois de instalar esta versão;
+  - **foco ao abrir uma série:** instalar o setup 1.5.37 no PC e atualizar o add-on nas TVs, reabrir o Kodi, usar normalmente um dia e olhar para o cartão "Opening speed". Com isso decide-se a correção (afastar o trabalho pesado do PC, dar mais memória ao MariaDB, ou outra) e confirma-se com o utilizador antes de a fazer;
   - o instalador aberto à frente do browser ao instalar a partir do dashboard (1.5.33; vê-se ao instalar a 1.5.34 ou seguinte);
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).

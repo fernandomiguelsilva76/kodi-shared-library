@@ -92,6 +92,20 @@ CREATE TABLE IF NOT EXISTS art_cache (
   seen   DATETIME NOT NULL
 ) ENGINE=InnoDB;
 
+-- How long library lists took to open on each TV (the time Kodi's "Loading" stayed up), and whether the add-on
+-- had to give the focus back. Diagnostics only (to find what makes opening a TV show slow); kept 30 days.
+CREATE TABLE IF NOT EXISTS open_times (
+  id          BIGINT AUTO_INCREMENT PRIMARY KEY,
+  ts          DATETIME NOT NULL,
+  device_id   VARCHAR(64) NOT NULL,
+  tv          VARCHAR(100) NOT NULL,
+  content     VARCHAR(16) NOT NULL,
+  label       VARCHAR(255) NOT NULL,
+  loading     DECIMAL(6,1) NOT NULL,
+  focus_fixed TINYINT NOT NULL DEFAULT 0,
+  KEY (ts)
+) ENGINE=InnoDB;
+
 -- Trailers chosen on a TV or on the PC dashboard, by TMDB id (survives the movie being removed and added
 -- again). The PC agent puts them back if a library refresh replaces them, and writes them to the .nfo.
 CREATE TABLE IF NOT EXISTS trailer_choice (
@@ -233,7 +247,9 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '8') ON DUPLICATE KEY UPDATE v = '8';
+INSERT INTO meta (k, v) VALUES ('schema_version', '9') ON DUPLICATE KEY UPDATE v = '9';
+-- The first setup with diagnostics records MariaDB's slow queries for 24 hours (see Update-SlowLog).
+INSERT IGNORE INTO meta (k, v) VALUES ('slowlog_until', DATE_FORMAT(NOW() + INTERVAL 24 HOUR, '%Y-%m-%d %H:%i:%s'));
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
@@ -248,6 +264,7 @@ GRANT UPDATE ON kodi_shared.tasks TO 'kodi'@'__KODI_HOST__';
 GRANT UPDATE (v) ON kodi_shared.backup_settings TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT ON kodi_shared.backup_requests TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE ON kodi_shared.trailer_choice TO 'kodi'@'__KODI_HOST__';
+GRANT INSERT ON kodi_shared.open_times TO 'kodi'@'__KODI_HOST__';
 GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 
 -- Local read-only account used by the backups.

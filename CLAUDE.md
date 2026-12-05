@@ -57,7 +57,7 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 8) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 9) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
@@ -83,6 +83,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
 | `trailer_choice` | trailers escolhidos, por id TMDB |
 | `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
+| `open_times` | quanto tempo cada lista da biblioteca demorou a abrir em cada TV (diagnóstico, 30 dias) |
 | `activity` | histórico |
 | `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
 
@@ -116,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.36 (add-on 1.5.25, setup 1.5.36).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.37 (add-on 1.5.37, setup 1.5.37).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -196,6 +197,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     `ksl-log-v2`, para as TVs com add-on antigo não o substituírem.
 
 ## Pendentes
+
+- **Foco ao abrir uma série (lento desde algures depois das primeiras versões).** A 1.5.37 só mede: cartão
+  "Opening speed" na secção TVs (tempos do "Loading" por TV e consultas lentas do MariaDB, 24 h). Ver os
+  resultados com o utilizador e **confirmar com ele antes de qualquer correção**.
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
   modo demo. Em especial:

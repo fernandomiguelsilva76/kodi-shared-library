@@ -430,6 +430,14 @@
       <div class="card-b flush scroll"><table id="tvTable"></table></div>
     </section>
 
+    <section id="diag" class="card">
+      <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>Opening speed</h2><p>How long library lists take to open on each TV (Kodi's "Loading"), and the slowest database queries. To find what makes opening a TV show slow.</p></div>
+        <div class="actions"><button class="btn" id="slowStart"><svg class="i"><use href="#i-refresh"/></svg>Record slow queries 24 h</button></div></div>
+      <div class="card-b" id="diagSummary"></div>
+      <div class="card-b flush scroll" style="border-top:1px solid var(--line)"><table id="diagRecent"></table></div>
+      <div class="card-b flush scroll" style="border-top:1px solid var(--line)"><table id="diagSlow"></table></div>
+    </section>
+
     <div class="two">
       <section id="updates" class="card">
         <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-refresh"/></svg></span><div><h2>Library updates</h2><p>Whichever TV is on runs them, never two at once.</p></div></div>
@@ -1016,6 +1024,28 @@ function arrBlock(x, name) {
     (w === null ? '' : `<p class="section-title" style="margin-top:16px;font-size:11px">Waiting for download${x.waiting.length ? ` (${x.waiting.length})` : ''}</p>${w || '<p class="muted">Nothing waiting: every monitored movie has its file.</p>'}`) +
     `<p class="section-title" style="margin-top:16px;font-size:11px">Coming soon</p>${u || '<p class="muted">Nothing scheduled.</p>'}`;
 }
+// Opening speed (diagnostics): measured by the TVs (add-on 1.5.37) and MariaDB's slow query log.
+async function loadDiag() {
+  const d = await api('/api/diagnostics');
+  const secs = v => (+v).toFixed(1) + ' s';
+  $('#slowStart').hidden = READONLY;
+  const rec = d.slow_on ? `<span class="status ok">Recording slow queries until ${esc(String(d.slow_until).slice(0, 16))}</span>` : '<span class="status off">Slow queries not being recorded</span>';
+  $('#diagSummary').innerHTML = !d.open_available ? `<p class="muted">Needs the PC setup 1.5.37.</p>` :
+    (d.summary || []).length ? `<div class="kpis four" style="margin-bottom:12px">${d.summary.map(s => `<div class="kpi"><div class="muted" style="font-size:12px">${tvLabel(s.tv)}</div>
+        <div style="font-size:22px;font-weight:800">${secs(s.avg_loading)}</div><div class="muted" style="font-size:12px">average "Loading" · up to ${secs(s.max_loading)}</div>
+        <div class="muted" style="font-size:12px">${esc(s.with_loading)} of ${esc(s.opens)} lists showed "Loading" · focus given back ${esc(s.focus_fixed)}×</div></div>`).join('')}</div>${rec}<p class="muted" style="font-size:12px;margin:8px 0 0">Last 7 days. A TV's queries are recorded after Kodi is opened again on it.</p>`
+    : `<p class="muted">Nothing measured yet: the TVs send this with the add-on 1.5.37 or newer, as lists are opened in Movies and TV shows.</p>${rec}`;
+  $('#diagRecent').innerHTML = (d.recent || []).length ? `<thead><tr><th>Opened</th><th>TV</th><th>List</th><th class="num">"Loading"</th><th>Focus</th></tr></thead><tbody>` +
+    d.recent.map(r => `<tr><td class="muted nowrap">${esc(r.ts)}</td><td class="nowrap">${tvLabel(r.tv)}</td><td>${esc(r.label || '?')} <span class="muted">${esc(r.content)}</span></td>
+      <td class="num nowrap">${+r.loading > 0 ? `<span class="badge ${+r.loading >= 1 ? 'warn' : ''}">${secs(r.loading)}</span>` : '<span class="muted">none</span>'}</td>
+      <td>${+r.focus_fixed ? '<span class="badge bad">Given back</span>' : '<span class="muted">OK</span>'}</td></tr>`).join('') + '</tbody>' : '';
+  $('#diagSlow').innerHTML = (d.slow || []).length ? `<thead><tr><th>Slowest queries</th><th>From</th><th class="num">Time</th><th class="num hide-sm">Rows read</th></tr></thead><tbody>` +
+    d.slow.map(r => `<tr><td><code style="font-size:12px;word-break:break-all">${esc(r.sql)}</code><div class="muted" style="font-size:12px">${esc(r.ts)}</div></td>
+      <td class="nowrap">${tvLabel(r.who)}</td><td class="num nowrap">${(+r.seconds).toFixed(2)} s</td><td class="num hide-sm muted">${esc(r.rows)}</td></tr>`).join('') + '</tbody>'
+    : '<tbody><tr><td class="empty">No slow queries recorded.</td></tr></tbody>';
+}
+$('#slowStart').onclick = e => act(e.currentTarget, '/api/slowlog/start', {}, () => loadDiag().catch(() => {}));
+
 async function loadArr() { const a = await api('/api/arr'); $('#arrRadarr').innerHTML = arrBlock(a.radarr, 'Radarr'); $('#arrSonarr').innerHTML = arrBlock(a.sonarr, 'Sonarr'); }
 
 /* ---------- cleanup ---------- */
@@ -1441,7 +1471,7 @@ if (!READONLY) {
   setInterval(() => checkUpdate(false), 30 * 60000);
 }
 
-load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig(), checkUpdate(false)]))
+load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig(), loadDiag().catch(() => {}), checkUpdate(false)]))
   .catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
 setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().catch(() => {}); loadHistory().catch(() => {}); } }, 60000);
 

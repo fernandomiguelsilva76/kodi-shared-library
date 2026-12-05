@@ -114,6 +114,16 @@ class Service(xbmc.Monitor):
         self.release_task('interrupted: Kodi was closed')
         self.clear_now_playing()
 
+    # -- how long library lists take to open (diagnostics on the PC) --------------------
+    def send_open_times(self, conn, st):
+        try:
+            from . import firstunwatched
+            items = firstunwatched.take_timings()
+            if items and server.open_times_available(conn):
+                server.record_open_times(conn, st['device_id'], kodi.device_name(), items, time.time())
+        except Exception as e:   # diagnostics only: never in the way of the rest
+            kodi.log('Could not send list timings: %r' % e, xbmc.LOGWARNING)
+
     # -- new in the library --------------------------------------------------------------
     def notify_additions(self, conn):
         if not kodi.setting_bool('notify_new', True) or not server.activity_available(conn):
@@ -208,6 +218,7 @@ class Service(xbmc.Monitor):
             self.ticks += 1
             self.check_blocks(conn)
             self.notify_additions(conn)
+            self.send_open_times(conn, st)
             # Startup checks may show dialogs: wait until nothing is playing.
             if self.first_tick and not kodi.is_playing():
                 self.first_tick = False

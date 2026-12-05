@@ -364,6 +364,20 @@ def seed_paths(conn, db_name, seeds):
 TASK_LEASE_MINUTES = 30
 
 
+def open_times_available(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'open_times'", ()))
+
+
+def record_open_times(conn, device_id, name, items, now):
+    """How long library lists took to open on this TV (firstunwatched.measure), for the PC's diagnostics."""
+    for it in items:
+        age = max(0, int(now - it.get('at', now)))
+        conn.query("INSERT INTO kodi_shared.open_times (ts, device_id, tv, content, label, loading, focus_fixed) "
+                   "VALUES (NOW() - INTERVAL %s SECOND, %s, %s, %s, %s, %s, %s)",
+                   (age, device_id, (name or '')[:100], (it.get('content') or '')[:16], (it.get('label') or '')[:255],
+                    '%.1f' % min(float(it.get('loading') or 0), 9999), 1 if it.get('focus_fixed') else 0))
+
+
 def tasks_available(conn):
     return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'tasks'", ()))
 

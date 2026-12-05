@@ -612,6 +612,50 @@ class FocusHelperTests(unittest.TestCase):
             xbmc.getInfoLabel, xbmc.getCondVisibility, xbmc.executebuiltin, kodi.log = old
 
 
+class OpenTimingTests(unittest.TestCase):
+    def test_times_the_loading_dialog_and_sends_it(self):
+        import xbmc
+        from sharedlib import firstunwatched
+        state = {'videos': True, 'busy': False, 'path': 'videodb://tvshows/titles/', 'content': 'tvshows', 'name': 'TV shows'}
+        old = (getattr(xbmc, 'getInfoLabel', None), getattr(xbmc, 'getCondVisibility', None))
+
+        def cond(c):
+            if c.startswith('Window.IsActive(videos)'):
+                return state['videos']
+            if c.startswith('Window.IsActive(busy'):
+                return state['busy']
+            return False
+        labels = {'Container.FolderPath': 'path', 'Container.Content': 'content', 'Container.FolderName': 'name'}
+        xbmc.getInfoLabel = lambda k: state[labels[k]] if k in labels else ''
+        xbmc.getCondVisibility = cond
+        try:
+            firstunwatched.take_timings()
+            h = firstunwatched.Helper.__new__(firstunwatched.Helper)
+            h.measure(100.0)                      # TV shows list, opened at once
+            state['busy'] = True
+            h.measure(101.0)                      # OK on a show: "Loading" up
+            h.measure(102.0)
+            state.update(busy=False, path='videodb://tvshows/titles/7/', content='seasons', name='Reacher')
+            h.measure(103.5)                      # the seasons are there after 2.5 s
+            h.pending['focus_fixed'] = True       # as the run loop does when it gives the focus back
+            state['videos'] = False
+            h.measure(104.0)                      # left the Videos window: the last one is finished too
+            got = firstunwatched.take_timings()
+            self.assertEqual([(t['content'], t['label'], t['loading'], t['focus_fixed']) for t in got],
+                             [('tvshows', 'TV shows', 0.0, False), ('seasons', 'Reacher', 2.5, True)])
+            self.assertEqual(firstunwatched.take_timings(), [])
+
+            c = FakeConn()
+            server.record_open_times(c, 'dev1', "Kodi O'Sala", got, 110.0)
+            ins = [s for s in c.sql if s.startswith('INSERT INTO kodi_shared.open_times')]
+            self.assertEqual(len(ins), 2)
+            self.assertIn("NOW() - INTERVAL 6 SECOND", ins[1])
+            self.assertIn("'2.5', 1)", ins[1])
+            self.assertIn("Kodi O\\'Sala", ins[0])
+        finally:
+            xbmc.getInfoLabel, xbmc.getCondVisibility = old
+
+
 class StartupNetworkTests(unittest.TestCase):
     def setUp(self):
         from sharedlib import kodi, library, service_main

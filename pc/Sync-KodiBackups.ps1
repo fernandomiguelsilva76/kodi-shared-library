@@ -128,6 +128,12 @@ try {
     try { Publish-TmdbKey; $n = Restore-ChosenTrailers; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
     catch { Log "trailer check failed: $($_.Exception.Message)" }
 
+    # Diagnostics: the slow query log on or off as asked, and list timings older than 30 days removed.
+    try {
+        if (Get-Command Update-SlowLog -ErrorAction SilentlyContinue) { Update-SlowLog | Out-Null }
+        if (Q "SHOW TABLES FROM kodi_shared LIKE 'open_times'") { Q "DELETE FROM kodi_shared.open_times WHERE ts < NOW() - INTERVAL 30 DAY" | Out-Null }
+    } catch { Log "diagnostics failed: $($_.Exception.Message)" }
+
     # Posters of the library's titles, kept so removed titles still show theirs in the dashboard.
     try { if (Get-Command Update-ArtCache -ErrorAction SilentlyContinue) { Update-ArtCache } }
     catch { Log "poster copy failed: $($_.Exception.Message)" }
