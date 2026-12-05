@@ -25,10 +25,10 @@ FOCUS_WINDOW = 5.0    # seconds after entering a folder in which a lost focus is
 POLL = 0.3
 SETTLE = 0.4          # seconds after the list is shown, so Kodi's own selection comes first
 GIVE_UP = 3.0         # seconds after entering a folder: later, the cursor is the user's
-POLL_BUSY = 0.1       # while Kodi's "Loading" dialog is up, to time it more closely
 
 # How long library lists take to open on this TV (the time Kodi's "Loading" dialog stays up), and whether the
-# focus had to be given back. The service sends them to the PC every minute (kodi_shared.open_times).
+# focus had to be given back. The service sends them to the PC every 5 minutes and when Kodi closes
+# (kodi_shared.open_times).
 TIMINGS_MAX = 200
 _timings = []
 _timings_lock = threading.Lock()
@@ -52,6 +52,11 @@ def status():
     if s['error']:
         text += ', timing failed: %s' % s['error']
     return text
+
+
+def has_timings():
+    with _timings_lock:
+        return bool(_timings)
 
 
 def take_timings():
@@ -122,7 +127,8 @@ class Helper(object):
 
     def run(self):
         last, entered, done, focus_done = None, 0.0, True, True
-        while not self.monitor.waitForAbort(POLL_BUSY if self.busy_since else POLL):
+        # Always every 0.3 s (also while "Loading" is up: polling faster there could itself slow Kodi down).
+        while not self.monitor.waitForAbort(POLL):
             try:
                 self.home.setProperty(ALIVE_PROPERTY, time.strftime('%H:%M:%S'))
                 _stats['alive'] = time.strftime('%H:%M:%S')

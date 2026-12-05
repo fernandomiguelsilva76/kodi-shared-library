@@ -709,6 +709,44 @@ class StartupNetworkTests(unittest.TestCase):
         self.assertFalse(svc.kodi_missed_library(None, None))
 
 
+class OpenTimesOnExitTests(unittest.TestCase):
+    def test_timings_left_in_memory_are_sent_when_kodi_closes(self):
+        from sharedlib import actions, firstunwatched, kodi, service_main
+        names = ('connect', 'open_times_available', 'record_open_times')
+        saved_server = {n: getattr(server, n) for n in names}
+        saved = (actions.current_cfg, kodi.state, kodi.device_name)
+        sent, timeouts = [], []
+
+        class Conn(object):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        try:
+            actions.current_cfg = lambda: {'host': 'pc'}
+            kodi.state = lambda: {'device_id': 'dev1'}
+            kodi.device_name = lambda: 'KODI PAIS'
+            server.connect = lambda cfg, timeout=8.0: timeouts.append(timeout) or Conn()
+            server.open_times_available = lambda conn: True
+            server.record_open_times = lambda conn, dev, name, items, now: sent.extend(items)
+            firstunwatched.take_timings()
+            svc = service_main.Service()
+            svc.helper = firstunwatched.Helper.__new__(firstunwatched.Helper)   # no Kodi window needed
+            svc.send_open_times_on_exit()
+            self.assertEqual((sent, timeouts), ([], []))         # nothing to send: no connection at all
+            svc.helper.pending = {'at': 1.0, 'path': 'videodb://tvshows/titles/5/', 'content': 'seasons',
+                                  'label': 'Show', 'loading': 1.2, 'focus_fixed': False}
+            svc.send_open_times_on_exit()
+            self.assertEqual(len(sent), 1)                       # the list still open when Kodi closed
+            self.assertEqual(timeouts, [3.0])
+            self.assertIsNone(svc.helper.pending)
+        finally:
+            for n, f in saved_server.items():
+                setattr(server, n, f)
+            actions.current_cfg, kodi.state, kodi.device_name = saved
+
+
 class ServiceStatusTests(unittest.TestCase):
     def test_a_failing_step_does_not_stop_the_others_and_is_reported(self):
         from sharedlib import actions, firstunwatched, kodi, service_main
@@ -739,6 +777,7 @@ class ServiceStatusTests(unittest.TestCase):
             server.status_supported = lambda conn: True
             server.set_status = lambda conn, dev, text: status.append(text)
             firstunwatched.take_timings()
+            firstunwatched._stats.update(measured=0, sent=0)      # counters are per Kodi run: start clean
             firstunwatched._record({'at': 1.0, 'path': 'videodb://tvshows/titles/', 'content': 'tvshows', 'label': 'TV shows',
                                     'loading': 0.0, 'focus_fixed': False})
             svc = service_main.Service()

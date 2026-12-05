@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.39)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.40)
 
 ### O que foi pedido
 
@@ -122,6 +122,8 @@
 23. O problema do foco ao abrir uma série: com a biblioteca local nunca aconteceu, e nas primeiras versões do add-on, já com a biblioteca no PC, também não. O que mudou, e o que se pode melhorar? Pedido: não mudar nada sem confirmar. Depois de confirmar: medir primeiro.
 24. Com a TV no add-on 1.5.37, o cartão "Opening speed" dizia que não havia nada medido.
 25. Só chegavam medições da KODI SALA. A KODI PAIS (também no add-on 1.5.37) continuava sem enviar nada, mesmo depois de abrir séries e de reiniciar o Kodi.
+26. O utilizador descobriu que as medições só chegavam com o Kodi aberto mais de 5 minutos. Pediu que fossem enviadas também ao fechar o Kodi.
+27. Perguntou se os ajudantes de diagnóstico pesam na performance. Decidido: o ajudante volta a olhar só a cada 0,3 s, também durante o "Loading".
 
 ### O que foi feito, por versão
 
@@ -153,6 +155,7 @@
 | Add-on e setup 1.5.37 | Medição, sem mudar comportamento. Cada TV regista quanto tempo cada lista da biblioteca demora a abrir (o tempo do "Loading") e se o foco teve de ser devolvido, e envia isso ao PC (tabela `open_times`, 30 dias). O MariaDB regista durante 24 horas as consultas com mais de 0,5 s (`mysql.slow_log`), e repõe depois as definições que tinha. Novo cartão "Opening speed" na secção TVs, com os tempos por TV, as últimas listas abertas e as consultas mais lentas (de que TV ou do PC), e um botão para gravar mais 24 horas. |
 | Setup 1.5.38 | O cartão "Opening speed" passa a atualizar-se a cada minuto e com o botão Refresh (só era lido quando a página abria). O registo de consultas lentas só mexe nas definições do MariaDB quando estão diferentes. |
 | Add-on e setup 1.5.39 | O add-on diz ao PC o que está a fazer em cada TV e os últimos problemas que encontrou (aparece na tabela das TVs, por baixo da versão do add-on). Um problema num dos passos do serviço já não impede os outros, e as medições são enviadas primeiro. Novas colunas `addon_status` e `status_at` na tabela `clients`. |
+| Add-on 1.5.40 | As medições que ainda estão em memória são enviadas quando o Kodi fecha (ligação com 3 segundos de limite, porque o Kodi dá poucos segundos aos serviços para pararem); a lista que estava aberta também conta. O ajudante deixa de olhar 10 vezes por segundo durante o "Loading" (fica sempre a cada 0,3 s). |
 
 ### Decisões técnicas e porquê
 
@@ -245,7 +248,8 @@
 - **Limitação.** Uma ligação ao MariaDB guarda o limite que tinha quando abriu, e o Kodi mantém a sua ligação aberta. As consultas de uma TV só entram depois de o Kodi ser reaberto nela.
 - **"Nothing measured yet" com dados (1.5.38).** A TV estava a enviar (9 medições na tabela, confirmadas com uma consulta no PC), mas o cartão só era lido ao abrir a página, e a página tinha sido aberta antes de chegarem.
 - **Passos do serviço isolados e estado enviado ao PC (1.5.39).** A KODI PAIS não enviava medições e não se sabia porquê: os erros só ficavam no log dessa TV. No serviço, os passos corriam em sequência e um erro num deles (por exemplo os triggers de proteção ou as novidades) saltava todos os seguintes, incluindo o envio das medições. Agora cada passo corre à parte, as medições vão primeiro, e o add-on escreve no PC uma linha de estado ("OK" ou "Problems: ...", mais quando o ajudante olhou pela última vez e quantas listas mediu e enviou).
-- **Causa real de a KODI PAIS "não medir" (descoberta pelo utilizador).** As medições ficam em memória e só são enviadas no contacto com o PC, de 5 em 5 minutos. Se o Kodi fecha antes disso, perdem-se. Com o Kodi aberto mais de 5 minutos, a KODI PAIS enviou. Eu devia ter explicado isto logo, em vez de perguntar outra vez como as séries eram abertas (o utilizador abre sempre da mesma maneira em todas as TVs). Pendente: enviar as medições também ao fechar o Kodi, ou mais cedo, para não se perderem.
+- **Causa real de a KODI PAIS "não medir" (descoberta pelo utilizador).** As medições ficam em memória e só são enviadas no contacto com o PC, de 5 em 5 minutos. Se o Kodi fecha antes disso, perdem-se. Com o Kodi aberto mais de 5 minutos, a KODI PAIS enviou. Eu devia ter explicado isto logo, em vez de perguntar outra vez como as séries eram abertas (o utilizador abre sempre da mesma maneira em todas as TVs). Resolvido na 1.5.40: as medições são enviadas também ao fechar o Kodi.
+- **Peso dos diagnósticos (1.5.40).** O único com algum peso era o ajudante a olhar 10 vezes por segundo durante o "Loading": cada leitura do ecrã a partir do Python bloqueia o ecrã do Kodi por um instante, e isso acontecia justamente enquanto a lista carregava. Voltou aos 0,3 s, com um pouco menos de precisão na medição. O resto (envio das medições e do estado de 5 em 5 minutos, cartão no PC, registo de consultas lentas que se desliga sozinho ao fim de 24 horas) pesa muito pouco. Plano: quando houver medições suficientes das três TVs, retirar a medição toda e manter só a linha de estado das TVs.
 - **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
 
 ### O que foi tentado e abandonado

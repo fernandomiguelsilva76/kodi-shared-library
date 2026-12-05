@@ -85,9 +85,11 @@ class Service(xbmc.Monitor):
     def run(self):
         kodi.log('Service started (version %s)' % kodi.ADDON_VERSION)
         # Kodi's "Select first unwatched" when browsing (see firstunwatched.py); its own thread, it polls 3x a second.
+        self.helper = None
         try:
             from . import firstunwatched
-            t = threading.Thread(target=firstunwatched.Helper().run, name='ksl-first-unwatched')
+            self.helper = firstunwatched.Helper()
+            t = threading.Thread(target=self.helper.run, name='ksl-first-unwatched')
             t.daemon = True
             t.start()
         except Exception as e:
@@ -114,6 +116,24 @@ class Service(xbmc.Monitor):
                 break
         self.release_task('interrupted: Kodi was closed')
         self.clear_now_playing()
+        self.send_open_times_on_exit()
+
+    def send_open_times_on_exit(self):
+        """The list timings wait in memory for the next check-in (every 5 minutes): send what is left when Kodi
+        closes, or it is lost. Short timeout: Kodi gives services only a few seconds to stop."""
+        try:
+            from . import firstunwatched
+            if self.helper is not None:
+                self.helper.finish_measure()     # the list still open counts too
+            if not firstunwatched.has_timings():
+                return
+            cfg = actions.current_cfg()
+            if not cfg:
+                return
+            with server.connect(cfg, timeout=3.0) as conn:
+                self.send_open_times(conn, kodi.state())
+        except Exception as e:
+            kodi.log('Could not send list timings when closing: %r' % e, xbmc.LOGWARNING)
 
     # -- how long library lists take to open (diagnostics on the PC) --------------------
     def send_open_times(self, conn, st, problems=None):
