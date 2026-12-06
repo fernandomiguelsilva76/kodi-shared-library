@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.43)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.44)
 
 ### O que foi pedido
 
@@ -126,7 +126,8 @@
 27. Perguntou se os ajudantes de diagnóstico pesam na performance. Decidido: o ajudante volta a olhar só a cada 0,3 s, também durante o "Loading".
 28. Com a encriptação do MariaDB desligada à mão, o utilizador confirmou na TV que o "Loading" desapareceu e o cursor ficou no episódio certo. Pediu que ficasse no setup.
 29. Pediu para tirar já a medição (o cartão "Opening speed" não se fechava e já não era preciso).
-30. Com a opção "Select the first unwatched..." do add-on desligada, o utilizador viu que o Kodi sozinho já funciona bem (o add-on, com a opção desligada, não mexe em nada). E pediu que a notificação de algo novo na biblioteca aparecesse mais depressa, ou que fosse configurável.
+30. Com a opção "Select the first unwatched..." do add-on desligada, o utilizador viu que o Kodi sozinho já funciona bem (o add-on, com a opção desligada, não mexe em nada). E pediu que a notificação de algo novo na biblioteca fosse mais rápida a sair, ou configurável.
+31. Esclareceu: a notificação fica tempo demais no ecrã e incomoda (eu tinha percebido "aparecer mais depressa" e fiz a 1.5.43, que o utilizador aceita mas não resolve o pedido).
 
 ### O que foi feito, por versão
 
@@ -162,6 +163,7 @@
 | Setup 1.5.41 | O setup desliga a encriptação do MariaDB (`skip-ssl` no my.ini, com cópia e reversão automática se o login falhar) e os ficheiros de ligação do PC passam a dizer `skip-ssl`. Resolve o "Loading" e a perda de foco ao abrir uma série. |
 | Add-on e setup 1.5.42 | A medição sai: o add-on deixa de medir e enviar os tempos das listas, o cartão "Opening speed" e o botão de gravar consultas lentas saem do dashboard, e a tabela `open_times` é apagada (com a permissão da conta das TVs). Fica a linha de estado das TVs ("OK" ou "Problems", e quando o ajudante olhou pela última vez) e a devolução do foco pelo add-on. O agente continua a repor o registo de consultas lentas se ainda estiver ligado. |
 | Add-on 1.5.43 | Os títulos novos são anunciados mais depressa: o add-on procura-os a cada minuto, com uma ligação curta só para isso, em vez de só no contacto de 5 em 5 minutos. Configurável em Settings > General, "Look for new titles every" (1, 2 ou 5 minutos). |
+| Add-on 1.5.44 | A notificação de títulos novos fica 5 segundos no ecrã (eram 10 a 12) e a duração é configurável em Settings > General, "Show the notification for" (3, 5, 8 ou 12 segundos). |
 
 ### Decisões técnicas e porquê
 

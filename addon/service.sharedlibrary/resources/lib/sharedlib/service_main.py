@@ -11,6 +11,7 @@ from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
 LOOP_SECONDS = 60           # the service wakes up every minute; 'now playing' is sent then (only while playing)
+NOTIFY_SECONDS = (3, 5, 8, 12)     # setting 'notify_seconds': how long the new-titles notification stays
 NOTIFY_EVERY_MINUTES = (1, 2, 5)  # setting 'notify_every': how often to look for new titles to announce
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
@@ -133,6 +134,10 @@ class Service(xbmc.Monitor):
             kodi.log('Could not report the add-on status: %r' % e, xbmc.LOGWARNING)
 
     # -- new in the library --------------------------------------------------------------
+    def notify_ms(self):
+        i = kodi.setting_int('notify_seconds', 1)
+        return 1000 * (NOTIFY_SECONDS[i] if 0 <= i < len(NOTIFY_SECONDS) else NOTIFY_SECONDS[1])
+
     def notify_every(self):
         i = kodi.setting_int('notify_every', 0)
         return NOTIFY_EVERY_MINUTES[i] if 0 <= i < len(NOTIFY_EVERY_MINUTES) else NOTIFY_EVERY_MINUTES[0]
@@ -165,10 +170,10 @@ class Service(xbmc.Monitor):
         kodi.update_state(last_added_id=int(rows[-1]['id']))
         names = [r['item'] for r in rows if r['item']]
         if len(names) == 1:
-            kodi.notify('New in the library: %s' % names[0], ms=10000)
+            kodi.notify('New in the library: %s' % names[0], ms=self.notify_ms())
         elif names:
             kodi.notify('%d new in the library: %s%s' % (len(names), ', '.join(names[:3]), '...' if len(names) > 3 else ''),
-                        ms=12000)
+                        ms=self.notify_ms())
 
     # -- now playing --------------------------------------------------------------------
     def update_now_playing(self):

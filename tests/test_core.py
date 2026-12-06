@@ -633,6 +633,9 @@ class NewTitlesCheckTests(unittest.TestCase):
             for i, minutes in ((0, 1), (1, 2), (2, 5), (9, 1), ('', 1)):
                 kodi.setting_int = lambda key, default=0, i=i: default if i == '' else i
                 self.assertEqual(svc.notify_every(), minutes)
+            for i, ms in ((0, 3000), (1, 5000), (3, 12000), (9, 5000), ('', 5000)):   # default 5 s (was 10-12 s)
+                kodi.setting_int = lambda key, default=0, i=i: default if i == '' else i
+                self.assertEqual(svc.notify_ms(), ms)
             svc.check_new_titles()
             self.assertEqual(seen, [])                      # not before Kodi's startup checks
             svc.first_tick = False
