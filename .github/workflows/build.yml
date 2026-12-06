@@ -21,6 +21,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the tags, to see what changed since the last release
 
       - uses: actions/setup-python@v5
         with:
@@ -43,6 +45,24 @@ jobs:
           if ($env:GITHUB_REF -like 'refs/tags/v*') { $v = $env:GITHUB_REF_NAME.Substring(1) }
           else { $v = ([xml](Get-Content addon/service.sharedlibrary/addon.xml)).addon.version }
           "version=$v" >> $env:GITHUB_OUTPUT
+
+      # A release gets the PC setup only when something the setup installs changed since the previous release; an
+      # add-on-only version (it reaches the TVs through the Kodi repository) then does not offer the PC an update
+      # that changes nothing. A tag pushed by hand is for PC changes, so it always has the setup.
+      - name: Does this release change the PC?
+        id: pc
+        shell: pwsh
+        run: |
+          $changed = $true
+          if ($env:GITHUB_REF -notlike 'refs/tags/v*') {
+            $prev = git describe --tags --abbrev=0 --match 'v*' HEAD 2>$null
+            if ($LASTEXITCODE -eq 0 -and $prev) {
+              $files = @(git diff --name-only $prev HEAD -- pc installer addon/repository.kodisharedlibrary addon/service.sharedlibrary/resources/logo.png)
+              $changed = $files.Count -gt 0
+              "Changed for the PC since ${prev}: $($files -join ', ')"
+            }
+          }
+          "changed=$($changed.ToString().ToLower())" >> $env:GITHUB_OUTPUT
 
       - name: Build Windows installer
         shell: pwsh
@@ -101,8 +121,10 @@ jobs:
           $news = ([xml](Get-Content addon/service.sharedlibrary/addon.xml)).addon.extension |
             Where-Object { $_.point -eq 'xbmc.addon.metadata' } | ForEach-Object { $_.news }
           $notes = ($news -split "`n" | Select-Object -First 1)
-          $files = @(Get-ChildItem dist/KodiSharedLibrary-Setup-*.exe, dist/site/repository.kodisharedlibrary-*.zip,
+          $files = @(Get-ChildItem dist/site/repository.kodisharedlibrary-*.zip,
                      dist/site/repo/service.sharedlibrary/service.sharedlibrary-*.zip | ForEach-Object FullName)
+          if ('${{ steps.pc.outputs.changed }}' -eq 'true') { $files += @(Get-ChildItem dist/KodiSharedLibrary-Setup-*.exe | ForEach-Object FullName) }
+          else { $notes = "$notes`n(TVs only: no new PC setup in this version.)" }
           gh release create $tag @files --title $tag --notes "$notes" --target $env:GITHUB_SHA
           exit $LASTEXITCODE
 

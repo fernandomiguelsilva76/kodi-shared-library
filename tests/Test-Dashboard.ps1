@@ -93,6 +93,11 @@ if ($rel.Count -ne 4 -or $rel[0].version -ne '1.5.33' -or $rel[0].file -or $rel[
     (Get-ChangesSince $rel '1.5.33').Count -ne 0) {
     Write-Host "FAIL release notes since the installed version: $(ConvertTo-Json $chg -Compress -Depth 4)"; $fail++
 }
+# Only the releases with a PC setup are offered (an add-on-only version has nothing to install on the PC).
+$pcRel = Select-SetupReleases $rel
+if ($pcRel.Count -ne 1 -or $pcRel[0].version -ne '1.5.32' -or (Get-ChangesSince $pcRel '1.5.30').Count -ne 1) {
+    Write-Host "FAIL only releases with a setup: $(ConvertTo-Json $pcRel -Compress -Depth 4)"; $fail++
+}
 $up = Get-Data '/api/update' $Req
 if (-not $up -or $up.current -ne 'test' -or $up.available) { Write-Host "FAIL /api/update without GitHub: $(ConvertTo-Json $up -Compress)"; $fail++ }
 $ReadOnlyServer = $true

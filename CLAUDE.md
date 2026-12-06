@@ -111,12 +111,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 
 - **Nova versão do add-on:** subir `version` e acrescentar uma linha em `<news>` em
   `addon/service.sharedlibrary/addon.xml`, e fazer push para `main`. O CI cria a release `vX.Y.Z` com o instalador,
-  o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages.
+  o zip do add-on e o zip do repositório, e publica o repositório Kodi no GitHub Pages. O instalador só vai na
+  release se mudou algo que o setup instala desde a tag anterior (`pc/`, `installer/`, o repositório Kodi, o
+  logótipo); senão a release é só para as TVs, e o aviso de versão nova do dashboard ignora-a (só considera releases
+  com setup).
 - **Só alterações no PC:** fazer push para `main` e depois criar e enviar uma tag **anotada** à mão,
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.44 (add-on 1.5.44, setup 1.5.44).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.45 (add-on 1.5.44, setup 1.5.45).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

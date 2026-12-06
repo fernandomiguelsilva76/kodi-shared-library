@@ -534,6 +534,10 @@ function ConvertFrom-GitHubReleases($Releases) {
     return ,@($list | Sort-Object { [version]$_.version } -Descending)
 }
 
+function Select-SetupReleases($Releases) {
+    return ,@($Releases | Where-Object { $_.file })
+}
+
 # What changed in every version newer than the installed one (newest first, at most 15 versions).
 function Get-ChangesSince($Releases, [string]$Current) {
     $out = @($Releases | Where-Object { Test-NewerVersion $_.version $Current } | Select-Object -First 15 |
@@ -551,8 +555,10 @@ function Get-UpdateInfo([switch]$Force) {
             # All recent releases, so the notes of every version since the installed one can be shown.
             $all = Invoke-RestMethod "https://api.github.com/repos/$repo/releases?per_page=30" -TimeoutSec 6 `
                      -Headers @{ 'User-Agent' = 'KodiSharedLibrary'; Accept = 'application/vnd.github+json' }
-            $rel = ConvertFrom-GitHubReleases $all
-            if (-not $rel.Count) { throw 'no published release found' }
+            # Only releases with a PC setup: a version that changes only the add-on reaches the TVs through the Kodi
+            # repository and has nothing to install here.
+            $rel = Select-SetupReleases (ConvertFrom-GitHubReleases $all)
+            if (-not $rel.Count) { throw 'no published release with a PC setup found' }
             $top = $rel[0]
             $c.data = @{ latest = $top.version; notes = $top.notes; published = $top.published; releases = $rel
                          page = "https://github.com/$repo/releases/tag/v$($top.version)"; file = $top.file }
