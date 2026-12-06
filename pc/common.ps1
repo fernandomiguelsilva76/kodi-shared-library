@@ -60,7 +60,9 @@ function Get-MariaTool([string]$BinDir, [string[]]$Names) {
 }
 
 function Write-ClientCnf([string]$Path, [string]$User, [string]$Password, [int]$Port) {
-    $text = "[client]`r`nuser=$User`r`npassword=$Password`r`nhost=127.0.0.1`r`nport=$Port`r`n"
+    # skip-ssl: the server has encryption off (see the tuning in Install-KodiSharedServer.ps1); newer clients would
+    # otherwise insist on it.
+    $text = "[client]`r`nuser=$User`r`npassword=$Password`r`nhost=127.0.0.1`r`nport=$Port`r`nskip-ssl`r`n"
     [IO.File]::WriteAllText($Path, $text, $script:Utf8NoBom)
 }
 

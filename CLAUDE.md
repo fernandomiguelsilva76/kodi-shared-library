@@ -117,7 +117,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.40 (add-on 1.5.40, setup 1.5.40).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.41 (add-on 1.5.40, setup 1.5.41).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -196,11 +196,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     biblioteca para o que foi visto antes do primeiro registo do histórico. O marcador do trigger v3 contém também
     `ksl-log-v2`, para as TVs com add-on antigo não o substituírem.
 
+16. **MariaDB sem encriptação** (setup 1.5.41: `skip-ssl` no my.ini e nos `.cnf` do PC). O MariaDB 11.4+ encripta
+    cada ligação por omissão e o Kodi abre dezenas de ligações curtas por cada lista; montar a encriptação no
+    processador da TV fazia aparecer o "Loading" (cerca de 1 s) e perder o foco. Medido: cada ligação passou de
+    cerca de 2,3 s para 0,25 s, e o utilizador confirmou na TV. Não voltar a ligar a encriptação sem medir.
+
 ## Pendentes
 
-- **Foco ao abrir uma série (lento desde algures depois das primeiras versões).** A 1.5.37 só mede: cartão
-  "Opening speed" na secção TVs (tempos do "Loading" por TV e consultas lentas do MariaDB, 24 h). Ver os
-  resultados com o utilizador e **confirmar com ele antes de qualquer correção**.
+- **Retirar a medição do foco** (resolvido na 1.5.41, ver decisão 16): o cartão "Opening speed", a tabela
+  `open_times`, o envio das medições pelo add-on e o registo de consultas lentas. Manter a linha de estado das TVs.
+  Só quando o utilizador concordar.
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
   modo demo. Em especial:

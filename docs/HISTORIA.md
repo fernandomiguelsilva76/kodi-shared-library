@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.40)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.41)
 
 ### O que foi pedido
 
@@ -124,6 +124,7 @@
 25. Só chegavam medições da KODI SALA. A KODI PAIS (também no add-on 1.5.37) continuava sem enviar nada, mesmo depois de abrir séries e de reiniciar o Kodi.
 26. O utilizador descobriu que as medições só chegavam com o Kodi aberto mais de 5 minutos. Pediu que fossem enviadas também ao fechar o Kodi.
 27. Perguntou se os ajudantes de diagnóstico pesam na performance. Decidido: o ajudante volta a olhar só a cada 0,3 s, também durante o "Loading".
+28. Com a encriptação do MariaDB desligada à mão, o utilizador confirmou na TV que o "Loading" desapareceu e o cursor ficou no episódio certo. Pediu que ficasse no setup.
 
 ### O que foi feito, por versão
 
@@ -156,6 +157,7 @@
 | Setup 1.5.38 | O cartão "Opening speed" passa a atualizar-se a cada minuto e com o botão Refresh (só era lido quando a página abria). O registo de consultas lentas só mexe nas definições do MariaDB quando estão diferentes. |
 | Add-on e setup 1.5.39 | O add-on diz ao PC o que está a fazer em cada TV e os últimos problemas que encontrou (aparece na tabela das TVs, por baixo da versão do add-on). Um problema num dos passos do serviço já não impede os outros, e as medições são enviadas primeiro. Novas colunas `addon_status` e `status_at` na tabela `clients`. |
 | Add-on 1.5.40 | As medições que ainda estão em memória são enviadas quando o Kodi fecha (ligação com 3 segundos de limite, porque o Kodi dá poucos segundos aos serviços para pararem); a lista que estava aberta também conta. O ajudante deixa de olhar 10 vezes por segundo durante o "Loading" (fica sempre a cada 0,3 s). |
+| Setup 1.5.41 | O setup desliga a encriptação do MariaDB (`skip-ssl` no my.ini, com cópia e reversão automática se o login falhar) e os ficheiros de ligação do PC passam a dizer `skip-ssl`. Resolve o "Loading" e a perda de foco ao abrir uma série. |
 
 ### Decisões técnicas e porquê
 
@@ -254,7 +256,7 @@
 - **Consultas medidas no PC (6 de dezembro).** `season_view` de uma série: 27 ms na primeira vez, 8 ms depois; `tvshow_view`: 9 ms e depois 4 ms. O plano usa os índices. A base de dados não é a demora: os 0,5 s do registo foram um caso isolado (logo a seguir a uma escrita pesada do PC na `art_cache`). O `skip-name-resolve` e o `optimizer_search_depth=1` já estão no my.ini desde a instalação. Hipótese: a demora está no número de idas e voltas entre a TV e o PC (o Kodi faz várias consultas por cada lista, e por cada item), por isso pesa a latência da rede. Próximo passo: medir a latência do PC para cada TV. Nada foi mudado.
 - **Latência medida (6 de dezembro).** Todas as TVs estão ligadas por cabo. Ping do PC para a KODI PAIS e a KODI SALA: 0 ms, sem perdas. Não é a rede nem a base de dados. Hipótese seguinte: o Kodi abre uma ligação nova ao MariaDB para cada lista (e o MariaDB 11.4 pode negociar encriptação em cada ligação, o que pesa no processador de uma TV), ou faz muitas consultas por lista. Próximo passo: contar no PC as ligações, as consultas e as ligações encriptadas enquanto se abre uma série numa TV. Nada foi mudado.
 - **Ligações contadas (6 de dezembro, KODI SALA, MariaDB 13.1.2).** Ao abrir uma série, a TV abriu 36 ligações ao MariaDB em 30 segundos, todas encriptadas, com 297 consultas; o MariaDB só esteve ocupado 0,56 s no total. A demora é o Kodi abrir uma ligação nova atrás de outra e montar a encriptação em cada uma no processador da TV. O MariaDB encripta por omissão desde a 11.4, o que pode explicar que as primeiras versões, com outro MariaDB, não tivessem o problema (não confirmado). O nosso código (add-on e scripts do PC) não usa encriptação. Proposta, a confirmar com o utilizador: testar primeiro à mão, com a encriptação desligada no MariaDB (`skip-ssl`, com cópia do my.ini para voltar atrás), e só depois pôr no setup. Nada foi mudado.
-- **Teste com a encriptação desligada (6 de dezembro, à mão no PC, com cópias `.bak-tls` para voltar atrás).** O utilizador confirmou. Acrescentado `skip-ssl` ao my.ini e aos ficheiros de ligação do PC, MariaDB reiniciado. Medição seguinte na KODI SALA: 67 ligações, 0 encriptadas, 940 consultas em 30 segundos. Tempo total ligado: 17 s, contra 83 s para 36 ligações com encriptação, ou seja, cada ligação passou de cerca de 2,3 s para cerca de 0,25 s. Falta o utilizador dizer se o "Loading" e o foco melhoraram na TV.
+- **Teste com a encriptação desligada (6 de dezembro, à mão no PC, com cópias `.bak-tls` para voltar atrás).** O utilizador confirmou. Acrescentado `skip-ssl` ao my.ini e aos ficheiros de ligação do PC, MariaDB reiniciado. Medição seguinte na KODI SALA: 67 ligações, 0 encriptadas, 940 consultas em 30 segundos. Tempo total ligado: 17 s, contra 83 s para 36 ligações com encriptação, ou seja, cada ligação passou de cerca de 2,3 s para cerca de 0,25 s. O utilizador confirmou na TV: o "Loading" desapareceu e o cursor fica no episódio certo. **Causa do problema do foco encontrada e resolvida (setup 1.5.41):** a encriptação que o MariaDB faz por omissão em cada ligação. Decisão: sem encriptação na rede de casa (as ligações das TVs, incluindo a palavra-passe da conta do Kodi, passam sem encriptação, como antes do MariaDB 11.4). A devolução do foco pelo add-on fica como rede de segurança. Pendente: retirar a medição ("Opening speed", `open_times`, registo de consultas lentas) quando o utilizador concordar.
 - **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
 
 ### O que foi tentado e abandonado

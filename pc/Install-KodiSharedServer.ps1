@@ -156,6 +156,11 @@ try {
         $tuning = [ordered]@{
             'skip-name-resolve'      = $null  # no reverse DNS lookup on every TV connection
             'optimizer_search_depth' = '1'    # Kodi's library views have many joins; avoids slow query planning
+            # No encryption on the home network: MariaDB 11.4+ encrypts every connection by default, and Kodi opens
+            # dozens of short connections for each library list. Setting up encryption on each one, on a TV's CPU,
+            # made lists take about a second (Kodi's "Loading" dialog, which also takes the focus away). Measured:
+            # each connection went from about 2.3 s to 0.25 s.
+            'skip-ssl'               = $null
         }
         $lines = [Collections.Generic.List[string]](Get-Content $ini)
         $start = $lines.FindIndex([Predicate[string]]{ param($l) $l.Trim() -ieq '[mysqld]' })
