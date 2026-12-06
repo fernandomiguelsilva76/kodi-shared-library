@@ -7,7 +7,6 @@ season or episode list of the library opens with the cursor still at the top, mo
 item, using Kodi's own rule (diagnose.first_unwatched) and only when Kodi's setting asks for it. If the cursor
 is already elsewhere (Kodi did it, or you moved), it does nothing.
 """
-import threading
 import time
 
 import xbmc
@@ -26,52 +25,12 @@ POLL = 0.3
 SETTLE = 0.4          # seconds after the list is shown, so Kodi's own selection comes first
 GIVE_UP = 3.0         # seconds after entering a folder: later, the cursor is the user's
 
-# How long library lists take to open on this TV (the time Kodi's "Loading" dialog stays up), and whether the
-# focus had to be given back. The service sends them to the PC every 5 minutes and when Kodi closes
-# (kodi_shared.open_times).
-TIMINGS_MAX = 200
-_timings = []
-_timings_lock = threading.Lock()
-
-
-# What the helper did since Kodi started, for the status the service reports to the PC.
-_stats = {'alive': '', 'measured': 0, 'sent': 0, 'error': ''}
-
-
-def count_sent(n):
-    with _timings_lock:
-        _stats['sent'] += n
+# Whether the helper runs (time of its last look), for the status the service reports to the PC.
+_stats = {'alive': ''}
 
 
 def status():
-    """One line: whether the helper runs (time of its last look) and how many list timings it made and sent."""
-    with _timings_lock:
-        s = dict(_stats)
-    text = ('helper last looked %s' % s['alive']) if s['alive'] else 'helper not running'
-    text += ', lists timed %d, sent %d' % (s['measured'], s['sent'])
-    if s['error']:
-        text += ', timing failed: %s' % s['error']
-    return text
-
-
-def has_timings():
-    with _timings_lock:
-        return bool(_timings)
-
-
-def take_timings():
-    """The measurements not sent yet (and forgets them)."""
-    with _timings_lock:
-        out = list(_timings)
-        del _timings[:]
-    return out
-
-
-def _record(item):
-    with _timings_lock:
-        _stats['measured'] += 1
-        _timings.append(item)
-        del _timings[:-TIMINGS_MAX]
+    return ('helper last looked %s' % _stats['alive']) if _stats['alive'] else 'helper not running'
 
 
 def _label(name):
@@ -115,28 +74,16 @@ def visible_items(content):
 
 
 class Helper(object):
-    # measuring (see measure)
-    busy_since = None
-    loading = 0.0
-    pending = None
-    measured_path = None
-
     def __init__(self):
         self.monitor = xbmc.Monitor()
         self.home = xbmcgui.Window(10000)
 
     def run(self):
         last, entered, done, focus_done = None, 0.0, True, True
-        # Always every 0.3 s (also while "Loading" is up: polling faster there could itself slow Kodi down).
         while not self.monitor.waitForAbort(POLL):
             try:
                 self.home.setProperty(ALIVE_PROPERTY, time.strftime('%H:%M:%S'))
                 _stats['alive'] = time.strftime('%H:%M:%S')
-                try:
-                    self.measure()
-                except Exception as e:
-                    kodi.log('Timing library lists: %r' % e, xbmc.LOGWARNING)
-                    _stats['error'] = repr(e)[:150]
                 if not kodi.setting_bool('fix_first_unwatched', True) or self.home.getProperty(PAUSE_PROPERTY):
                     last = None
                     continue
@@ -166,45 +113,9 @@ class Helper(object):
                     result = self.fix_focus(path)
                     if result:
                         focus_done = True
-                        if 'given back' in result and self.pending and self.pending['path'] == path:
-                            self.pending['focus_fixed'] = True
                         self.home.setProperty(FOCUS_PROPERTY, '%s: %s' % (time.strftime('%H:%M:%S'), result))
             except Exception as e:   # never let the helper die
                 kodi.log('First unwatched helper: %r' % e, xbmc.LOGWARNING)
-
-    def measure(self, now=None):
-        """Times how long each library list takes to open: Kodi shows its "Loading" dialog while it fetches a list
-        from the shared database, and the folder path changes once the list is there. One measurement per list
-        opened, sent to the PC with whether the focus had to be given back (to find what makes opening slow)."""
-        now = time.time() if now is None else now
-        if not xbmc.getCondVisibility('Window.IsActive(videos)'):
-            self.finish_measure()
-            self.busy_since, self.loading, self.measured_path = None, 0.0, None
-            return
-        busy = xbmc.getCondVisibility('Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)')
-        if busy and self.busy_since is None:
-            self.busy_since = now
-        elif not busy and self.busy_since is not None:
-            self.loading += now - self.busy_since
-            self.busy_since = None
-        if busy:
-            return
-        path = _label('Container.FolderPath')
-        if path != self.measured_path:
-            self.finish_measure()
-            self.measured_path = path
-            if path.startswith('videodb://'):
-                self.pending = {'at': now, 'path': path, 'content': _label('Container.Content') or '',
-                                'label': _label('Container.FolderName') or '', 'loading': round(self.loading, 1),
-                                'focus_fixed': False}
-            self.loading = 0.0
-        elif self.pending and now - self.pending['at'] > FOCUS_WINDOW + 1:
-            self.finish_measure()
-
-    def finish_measure(self):
-        if self.pending:
-            _record(self.pending)
-            self.pending = None
 
     def fix_focus(self, path):
         """After a library list opens, the cursor must be on the list. On these TVs it sometimes is on a hidden

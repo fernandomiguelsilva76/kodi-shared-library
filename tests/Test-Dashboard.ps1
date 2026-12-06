@@ -319,7 +319,7 @@ Write-Host 'checked removal posters'
     }
 }
 Write-Host 'checked playing art'
-# ---------------------------------------------------------------- opening speed (diagnostics)
+# ---------------------------------------------------------------- slow query log left from the diagnostics
 & {
     $script:dgSql = @(); $script:meta = @{ slowlog_until = (Get-Date).AddHours(5).ToString('yyyy-MM-dd HH:mm:ss'); slowlog_prev = '' }
     function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
@@ -327,21 +327,13 @@ Write-Host 'checked playing art'
         if ($Sql -match "^SELECT v FROM kodi_shared.meta WHERE k = '(\w+)'") { $v = $script:meta[$Matches[1]]; if ($v) { return ,@(,@($v)) } else { return ,@() } }
         if ($Sql -match "^INSERT INTO kodi_shared.meta \(k, v\) VALUES \('(\w+)', '([^']*)'\)") { $script:meta[$Matches[1]] = $Matches[2]; return ,@() }
         if ($Sql -match '^SELECT @@GLOBAL') { return ,@(,@('0', '10.000000', 'FILE')) }
-        if ($Sql -match '^SHOW TABLES') { return ,@(,@('open_times')) }
-        if ($Sql -match '^SELECT IFNULL\(ip') { return ,@(,@('192.168.1.216', 'KODI SALA')) }
-        if ($Sql -match 'FROM mysql.slow_log') {
-            return ,@(@('2026-12-05 10:00:00', 'kodi[kodi] @  [192.168.1.216]', '2.10', '48000', 'SELECT * FROM episode_view'),
-                      @('2026-12-05 10:01:00', 'root[root] @ localhost [127.0.0.1]', '0.80', '900', 'INSERT INTO art_cache'))
-        }
-        if ($Sql -match 'FROM kodi_shared.open_times WHERE ts > NOW') { return ,@(,@('KODI SALA', '3', '2', '1.8', '2.5', '1')) }
-        if ($Sql -match 'FROM kodi_shared.open_times') { return ,@(,@('2026-12-05 10:00:00', 'KODI SALA', 'seasons', 'Reacher', '2.5', '1')) }
         return ,@()
     }
-    $d = ConvertTo-Json -InputObject (Get-Diagnostics) -Depth 5 | ConvertFrom-Json
+    # A slow query log still due (left from the diagnostics of setup 1.5.37 to 1.5.41): on, previous settings kept.
+    $on = Update-SlowLog
     $set = @($script:dgSql | Where-Object { $_ -like 'SET GLOBAL log_output*' })
-    if (-not $d.slow_on -or $script:meta.slowlog_prev -ne '0/10.000000/FILE' -or $set.Count -ne 1 -or $set[0] -notmatch "log_output = 'FILE,TABLE'.*long_query_time = 0\.5.*slow_query_log = 1" -or
-        $d.slow.Count -ne 2 -or $d.slow[0].who -ne 'KODI SALA' -or $d.slow[1].who -ne 'PC' -or $d.summary[0].avg_loading -ne '1.8' -or $d.recent[0].label -ne 'Reacher') {
-        Write-Host "FAIL Get-Diagnostics: $(ConvertTo-Json $d -Compress -Depth 5) / $($set -join ' ; ')"; $script:fail++
+    if (-not $on -or $script:meta.slowlog_prev -ne '0/10.000000/FILE' -or $set.Count -ne 1 -or $set[0] -notmatch "log_output = 'FILE,TABLE'.*long_query_time = 0\.5.*slow_query_log = 1") {
+        Write-Host "FAIL Update-SlowLog on: $($set -join ' ; ')"; $script:fail++
     }
     # When the time is up the previous settings are put back, once.
     $script:dgSql = @(); $script:meta.slowlog_until = (Get-Date).AddHours(-1).ToString('yyyy-MM-dd HH:mm:ss')
@@ -363,7 +355,7 @@ Write-Host 'checked playing art'
     $script:dgSql = @()
     if (-not (Update-SlowLog) -or ($script:dgSql | Where-Object { $_ -like 'SET GLOBAL*' })) { Write-Host "FAIL Update-SlowLog set again while already on: $($script:dgSql -join ' ; ')"; $script:fail++ }
 }
-Write-Host 'checked diagnostics'
+Write-Host 'checked slow query log'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

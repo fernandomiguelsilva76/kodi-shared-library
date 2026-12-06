@@ -85,11 +85,9 @@ class Service(xbmc.Monitor):
     def run(self):
         kodi.log('Service started (version %s)' % kodi.ADDON_VERSION)
         # Kodi's "Select first unwatched" when browsing (see firstunwatched.py); its own thread, it polls 3x a second.
-        self.helper = None
         try:
             from . import firstunwatched
-            self.helper = firstunwatched.Helper()
-            t = threading.Thread(target=self.helper.run, name='ksl-first-unwatched')
+            t = threading.Thread(target=firstunwatched.Helper().run, name='ksl-first-unwatched')
             t.daemon = True
             t.start()
         except Exception as e:
@@ -116,37 +114,6 @@ class Service(xbmc.Monitor):
                 break
         self.release_task('interrupted: Kodi was closed')
         self.clear_now_playing()
-        self.send_open_times_on_exit()
-
-    def send_open_times_on_exit(self):
-        """The list timings wait in memory for the next check-in (every 5 minutes): send what is left when Kodi
-        closes, or it is lost. Short timeout: Kodi gives services only a few seconds to stop."""
-        try:
-            from . import firstunwatched
-            if self.helper is not None:
-                self.helper.finish_measure()     # the list still open counts too
-            if not firstunwatched.has_timings():
-                return
-            cfg = actions.current_cfg()
-            if not cfg:
-                return
-            with server.connect(cfg, timeout=3.0) as conn:
-                self.send_open_times(conn, kodi.state())
-        except Exception as e:
-            kodi.log('Could not send list timings when closing: %r' % e, xbmc.LOGWARNING)
-
-    # -- how long library lists take to open (diagnostics on the PC) --------------------
-    def send_open_times(self, conn, st, problems=None):
-        try:
-            from . import firstunwatched
-            items = firstunwatched.take_timings()
-            if items and server.open_times_available(conn):
-                server.record_open_times(conn, st['device_id'], kodi.device_name(), items, time.time())
-                firstunwatched.count_sent(len(items))
-        except Exception as e:   # diagnostics only: never in the way of the rest
-            kodi.log('Could not send list timings: %r' % e, xbmc.LOGWARNING)
-            if problems is not None:
-                problems.append('sending list timings: %r' % e)
 
     def report_status(self, conn, st, problems):
         """What the add-on is doing on this TV and the last problems, shown in the PC dashboard's TV list (so a
@@ -252,10 +219,9 @@ class Service(xbmc.Monitor):
             server.heartbeat(conn, st['device_id'], kodi.device_name(), kodi.local_ip(), version, major,
                              db, kodi.ADDON_VERSION)
             # Each step on its own: a problem in one (reported to the PC, see report_status) no longer stops the
-            # ones after it. The list timings go first.
+            # ones after it.
             problems = []
             try:
-                self.send_open_times(conn, st, problems)
                 guard_due = self.ticks % GUARD_CHECK_EVERY == 0
                 self.ticks += 1
                 for what, step in (('safeguard triggers', lambda: server.ensure_guard(conn, db) if db and guard_due else None),

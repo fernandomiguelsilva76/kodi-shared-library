@@ -612,149 +612,13 @@ class FocusHelperTests(unittest.TestCase):
             xbmc.getInfoLabel, xbmc.getCondVisibility, xbmc.executebuiltin, kodi.log = old
 
 
-class OpenTimingTests(unittest.TestCase):
-    def test_times_the_loading_dialog_and_sends_it(self):
-        import xbmc
-        from sharedlib import firstunwatched
-        state = {'videos': True, 'busy': False, 'path': 'videodb://tvshows/titles/', 'content': 'tvshows', 'name': 'TV shows'}
-        old = (getattr(xbmc, 'getInfoLabel', None), getattr(xbmc, 'getCondVisibility', None))
-
-        def cond(c):
-            if c.startswith('Window.IsActive(videos)'):
-                return state['videos']
-            if c.startswith('Window.IsActive(busy'):
-                return state['busy']
-            return False
-        labels = {'Container.FolderPath': 'path', 'Container.Content': 'content', 'Container.FolderName': 'name'}
-        xbmc.getInfoLabel = lambda k: state[labels[k]] if k in labels else ''
-        xbmc.getCondVisibility = cond
-        try:
-            firstunwatched.take_timings()
-            h = firstunwatched.Helper.__new__(firstunwatched.Helper)
-            h.measure(100.0)                      # TV shows list, opened at once
-            state['busy'] = True
-            h.measure(101.0)                      # OK on a show: "Loading" up
-            h.measure(102.0)
-            state.update(busy=False, path='videodb://tvshows/titles/7/', content='seasons', name='Reacher')
-            h.measure(103.5)                      # the seasons are there after 2.5 s
-            h.pending['focus_fixed'] = True       # as the run loop does when it gives the focus back
-            state['videos'] = False
-            h.measure(104.0)                      # left the Videos window: the last one is finished too
-            got = firstunwatched.take_timings()
-            self.assertEqual([(t['content'], t['label'], t['loading'], t['focus_fixed']) for t in got],
-                             [('tvshows', 'TV shows', 0.0, False), ('seasons', 'Reacher', 2.5, True)])
-            self.assertEqual(firstunwatched.take_timings(), [])
-
-            c = FakeConn()
-            server.record_open_times(c, 'dev1', "Kodi O'Sala", got, 110.0)
-            ins = [s for s in c.sql if s.startswith('INSERT INTO kodi_shared.open_times')]
-            self.assertEqual(len(ins), 2)
-            self.assertIn("NOW() - INTERVAL 6 SECOND", ins[1])
-            self.assertIn("'2.5', 1)", ins[1])
-            self.assertIn("Kodi O\\'Sala", ins[0])
-        finally:
-            xbmc.getInfoLabel, xbmc.getCondVisibility = old
-
-
-class StartupNetworkTests(unittest.TestCase):
-    def setUp(self):
-        from sharedlib import kodi, library, service_main
-        self.kodi, self.library, self.sm = kodi, library, service_main
-        self.saved = (server.connect, server.library_totals, library.kodi_title_count, kodi.notify, kodi.log)
-        kodi.notify = lambda *a, **k: None
-        kodi.log = lambda *a, **k: None
-
-    def tearDown(self):
-        server.connect, server.library_totals, self.library.kodi_title_count, self.kodi.notify, self.kodi.log = self.saved
-
-    def service(self):
-        svc = self.sm.Service()
-        svc.waitForAbort = lambda seconds: False
-        return svc
-
-    def test_waits_for_the_server(self):
-        calls = []
-
-        def connect(cfg, timeout=8.0):
-            calls.append(timeout)
-            if len(calls) < 3:
-                raise OSError('Network is unreachable')
-            return 'conn'
-        server.connect = connect
-        svc = self.service()
-        self.assertEqual(svc.wait_for_server({'host': 'pc'}), 'conn')
-        self.assertEqual(len(calls), 3)
-        self.assertTrue(svc.waited_for_network)
-
-    def test_gives_up_after_the_wait(self):
-        def connect(cfg, timeout=8.0):
-            raise OSError('Network is unreachable')
-        server.connect = connect
-        self.assertIsNone(self.service().wait_for_server({'host': 'pc'}))
-
-    def test_detects_kodi_without_its_library(self):
-        svc = self.service()
-        server.library_totals = lambda conn, db: {'movies': 18, 'tvshows': 22, 'episodes': 41}
-        self.library.kodi_title_count = lambda: 0
-        self.assertTrue(svc.kodi_missed_library(None, 'myvideos131'))
-        self.library.kodi_title_count = lambda: 40
-        self.assertFalse(svc.kodi_missed_library(None, 'myvideos131'))
-
-        def broken():
-            raise self.kodi.RpcError('VideoLibrary.GetMovies: Failed to open database')
-        self.library.kodi_title_count = broken
-        self.assertTrue(svc.kodi_missed_library(None, 'myvideos131'))
-        server.library_totals = lambda conn, db: {'movies': 0, 'tvshows': 0, 'episodes': 0}
-        self.assertFalse(svc.kodi_missed_library(None, 'myvideos131'))   # empty library: nothing missed
-        self.assertFalse(svc.kodi_missed_library(None, None))
-
-
-class OpenTimesOnExitTests(unittest.TestCase):
-    def test_timings_left_in_memory_are_sent_when_kodi_closes(self):
-        from sharedlib import actions, firstunwatched, kodi, service_main
-        names = ('connect', 'open_times_available', 'record_open_times')
-        saved_server = {n: getattr(server, n) for n in names}
-        saved = (actions.current_cfg, kodi.state, kodi.device_name)
-        sent, timeouts = [], []
-
-        class Conn(object):
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *a):
-                return False
-        try:
-            actions.current_cfg = lambda: {'host': 'pc'}
-            kodi.state = lambda: {'device_id': 'dev1'}
-            kodi.device_name = lambda: 'KODI PAIS'
-            server.connect = lambda cfg, timeout=8.0: timeouts.append(timeout) or Conn()
-            server.open_times_available = lambda conn: True
-            server.record_open_times = lambda conn, dev, name, items, now: sent.extend(items)
-            firstunwatched.take_timings()
-            svc = service_main.Service()
-            svc.helper = firstunwatched.Helper.__new__(firstunwatched.Helper)   # no Kodi window needed
-            svc.send_open_times_on_exit()
-            self.assertEqual((sent, timeouts), ([], []))         # nothing to send: no connection at all
-            svc.helper.pending = {'at': 1.0, 'path': 'videodb://tvshows/titles/5/', 'content': 'seasons',
-                                  'label': 'Show', 'loading': 1.2, 'focus_fixed': False}
-            svc.send_open_times_on_exit()
-            self.assertEqual(len(sent), 1)                       # the list still open when Kodi closed
-            self.assertEqual(timeouts, [3.0])
-            self.assertIsNone(svc.helper.pending)
-        finally:
-            for n, f in saved_server.items():
-                setattr(server, n, f)
-            actions.current_cfg, kodi.state, kodi.device_name = saved
-
-
 class ServiceStatusTests(unittest.TestCase):
     def test_a_failing_step_does_not_stop_the_others_and_is_reported(self):
         from sharedlib import actions, firstunwatched, kodi, service_main
-        names = ('connect', 'video_db_name', 'heartbeat', 'open_times_available', 'record_open_times',
-                 'status_supported', 'set_status')
+        names = ('connect', 'video_db_name', 'heartbeat', 'status_supported', 'set_status')
         saved_server = {n: getattr(server, n) for n in names}
         saved = (actions.current_cfg, kodi.state, kodi.kodi_version, kodi.device_name, kodi.local_ip, kodi.log)
-        sent, status = [], []
+        status = []
 
         class Conn(object):
             def __enter__(self):
@@ -772,14 +636,9 @@ class ServiceStatusTests(unittest.TestCase):
             server.connect = lambda cfg, timeout=8.0: Conn()
             server.video_db_name = lambda conn, major, versions: 'myvideos131'
             server.heartbeat = lambda *a: None
-            server.open_times_available = lambda conn: True
-            server.record_open_times = lambda conn, dev, name, items, now: sent.extend(items)
             server.status_supported = lambda conn: True
             server.set_status = lambda conn, dev, text: status.append(text)
-            firstunwatched.take_timings()
-            firstunwatched._stats.update(measured=0, sent=0)      # counters are per Kodi run: start clean
-            firstunwatched._record({'at': 1.0, 'path': 'videodb://tvshows/titles/', 'content': 'tvshows', 'label': 'TV shows',
-                                    'loading': 0.0, 'focus_fixed': False})
+            firstunwatched._stats['alive'] = '21:40:12'
             svc = service_main.Service()
             svc.first_tick = False
             svc.ticks = 1                       # no safeguard check this time
@@ -791,11 +650,9 @@ class ServiceStatusTests(unittest.TestCase):
             ran = []
             svc.auto_tasks = lambda conn, st: ran.append('tasks')
             svc.tick()
-            self.assertEqual(len(sent), 1)                      # timings sent although a later step failed
-            self.assertEqual(ran, ['tasks'])                    # and the steps after it still ran
+            self.assertEqual(ran, ['tasks'])                    # the steps after the failing one still ran
             self.assertTrue(status[0].startswith("Problems: new titles: ValueError('boom')"), status[0])
-            self.assertIn('lists timed', status[0])
-            self.assertIn('sent 1', status[0])
+            self.assertTrue(status[0].endswith(' | helper last looked 21:40:12'), status[0])
             svc.notify_additions = lambda conn: None
             svc.tick()
             self.assertTrue(status[1].startswith('OK | '), status[1])

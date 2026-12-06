@@ -304,8 +304,8 @@ function Get-DemoOverview {
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00'; id = '8'; poster = '/logo.png' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00'; id = '4'; poster = $null })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
-                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = ''; addon_status = 'OK | helper last looked 21:40:12, lists timed 12, sent 12'; status_mins = '1' },
-                    [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190'; addon_status = "Problems: new titles: ValueError('example') | helper last looked 18:09:58, lists timed 0, sent 0"; status_mins = '190' })
+                                       np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = ''; addon_status = 'OK | helper last looked 21:40:12'; status_mins = '1' },
+                    [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190'; addon_status = "Problems: new titles: ValueError('example') | helper last looked 18:09:58"; status_mins = '190' })
         tasks   = @([pscustomobject]@{ task = 'scan'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; interrupted = '1'; mins = '12' },
                     [pscustomobject]@{ task = 'clean'; last_by = 'KODI PAIS'; last_result = 'ok'; running = '0'; mins = '600' })
         sources = @([pscustomobject]@{ path = 'nfs://192.168.1.159/g/MEDIA/MOVIES/'; name = 'MOVIES' },
@@ -419,7 +419,6 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
-        '/api/slowlog/start' { return @{ ok = $true; message = (Start-SlowLog 24) } }
         default { throw "Unknown action $Path" }
     }
 }
@@ -655,7 +654,6 @@ function Get-Data([string]$Path, $Req) {
                       Select-Object key, kind, title, last, days, size, exists, where)
         }
         '/api/health'   { return $(if ($Demo) { Get-DemoHealth } else { Get-Health }) }
-        '/api/diagnostics' { return $(if ($Demo) { Get-DemoDiagnostics } else { Get-Diagnostics }) }
         '/api/title'    {
             $kind = $q['kind']; $id = 0
             if ($kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }

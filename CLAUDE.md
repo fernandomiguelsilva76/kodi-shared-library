@@ -83,7 +83,6 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
 | `trailer_choice` | trailers escolhidos, por id TMDB |
 | `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
-| `open_times` | quanto tempo cada lista da biblioteca demorou a abrir em cada TV (diagnóstico, 30 dias) |
 | `activity` | histórico |
 | `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
 
@@ -117,7 +116,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.41 (add-on 1.5.40, setup 1.5.41).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.42 (add-on 1.5.42, setup 1.5.42).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -202,10 +201,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     cerca de 2,3 s para 0,25 s, e o utilizador confirmou na TV. Não voltar a ligar a encriptação sem medir.
 
 ## Pendentes
-
-- **Retirar a medição do foco** (resolvido na 1.5.41, ver decisão 16): o cartão "Opening speed", a tabela
-  `open_times`, o envio das medições pelo add-on e o registo de consultas lentas. Manter a linha de estado das TVs.
-  Só quando o utilizador concordar.
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
   modo demo. Em especial:
