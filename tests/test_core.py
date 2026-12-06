@@ -612,6 +612,39 @@ class FocusHelperTests(unittest.TestCase):
             xbmc.getInfoLabel, xbmc.getCondVisibility, xbmc.executebuiltin, kodi.log = old
 
 
+class NewTitlesCheckTests(unittest.TestCase):
+    def test_new_titles_are_looked_for_between_check_ins(self):
+        from sharedlib import actions, kodi, service_main
+        saved = (actions.current_cfg, kodi.setting_int, kodi.setting_bool, server.connect)
+        seen, timeouts = [], []
+
+        class Conn(object):
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+        try:
+            actions.current_cfg = lambda: {'host': 'pc'}
+            kodi.setting_bool = lambda key, default=False: default
+            server.connect = lambda cfg, timeout=8.0: timeouts.append(timeout) or Conn()
+            svc = service_main.Service()
+            svc.notify_additions = lambda conn: seen.append(conn)
+            for i, minutes in ((0, 1), (1, 2), (2, 5), (9, 1), ('', 1)):
+                kodi.setting_int = lambda key, default=0, i=i: default if i == '' else i
+                self.assertEqual(svc.notify_every(), minutes)
+            svc.check_new_titles()
+            self.assertEqual(seen, [])                      # not before Kodi's startup checks
+            svc.first_tick = False
+            svc.check_new_titles()
+            self.assertEqual((len(seen), timeouts), (1, [5]))
+            kodi.setting_bool = lambda key, default=False: False if key == 'notify_new' else default
+            svc.check_new_titles()
+            self.assertEqual(len(seen), 1)                  # notifications off: no connection at all
+        finally:
+            actions.current_cfg, kodi.setting_int, kodi.setting_bool, server.connect = saved
+
+
 class ServiceStatusTests(unittest.TestCase):
     def test_a_failing_step_does_not_stop_the_others_and_is_reported(self):
         from sharedlib import actions, firstunwatched, kodi, service_main

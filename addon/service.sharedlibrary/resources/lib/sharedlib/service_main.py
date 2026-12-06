@@ -11,6 +11,7 @@ from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
 LOOP_SECONDS = 60           # the service wakes up every minute; 'now playing' is sent then (only while playing)
+NOTIFY_EVERY_MINUTES = (1, 2, 5)  # setting 'notify_every': how often to look for new titles to announce
 GUARD_CHECK_EVERY = 12      # re-check the triggers every 12 ticks (1 hour)
 START_SCAN_MIN_AGE = 2                # minutes: at Kodi start, scan unless a scan finished just now
 STARTUP_WAIT_SECONDS = 120            # at Kodi start, wait this long for the network before offering the local library
@@ -104,6 +105,8 @@ class Service(xbmc.Monitor):
             try:
                 if loops % every == 0:
                     self.tick()
+                elif loops % self.notify_every() == 0:
+                    self.check_new_titles()     # between check-ins, so a new title is announced sooner
                 if loops % 60 == 59 and self.np_supported is False:
                     self.np_supported = None   # check again hourly, in case the PC setup was updated
                 self.update_now_playing()
@@ -130,6 +133,23 @@ class Service(xbmc.Monitor):
             kodi.log('Could not report the add-on status: %r' % e, xbmc.LOGWARNING)
 
     # -- new in the library --------------------------------------------------------------
+    def notify_every(self):
+        i = kodi.setting_int('notify_every', 0)
+        return NOTIFY_EVERY_MINUTES[i] if 0 <= i < len(NOTIFY_EVERY_MINUTES) else NOTIFY_EVERY_MINUTES[0]
+
+    def check_new_titles(self):
+        """Only the new-titles notification, with its own short connection (the full check-in is every 5 min)."""
+        if not kodi.setting_bool('notify_new', True) or self.first_tick or self.library_missing:
+            return
+        cfg = actions.current_cfg()
+        if not cfg:
+            return
+        try:
+            with server.connect(cfg, timeout=5) as conn:
+                self.notify_additions(conn)
+        except Exception as e:
+            kodi.log('Could not look for new titles: %r' % e, xbmc.LOGWARNING)
+
     def notify_additions(self, conn):
         if not kodi.setting_bool('notify_new', True) or not server.activity_available(conn):
             return
