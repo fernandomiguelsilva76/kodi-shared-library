@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.46)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.47)
 
 ### O que foi pedido
 
@@ -130,6 +130,7 @@
 31. Esclareceu: a notificação fica tempo demais no ecrã e incomoda (eu tinha percebido "aparecer mais depressa" e fiz a 1.5.43, que o utilizador aceita mas não resolve o pedido).
 32. Perguntou se faz sentido atualizar sempre o setup do PC quando não tem alterações, só para a versão bater certo. Concordou com a proposta: setup só quando há alterações para o PC.
 33. Pediu sugestões de funcionalidades e melhorias. Da lista escolheu: o ajudante do primeiro episódio a descansar quando a opção está desligada, um buffer de vídeo maior nas TVs, "Up next" no dashboard (e no telemóvel), previsão de quando o disco enche e um resumo dos últimos 7 dias. Recusou o backup fora do PC (copia ele próprio) e as legendas com Bazarr (já tem legendas no Kodi). A revisão do aspeto do dashboard fica para depois destas.
+34. Pediu a revisão do aspeto (proposta 8). Percorri todos os ecrãs na demo, no PC e no telemóvel, e mostrei capturas de antes e depois. Pediu que publicasse e que fizesse também a vista de posters da Library.
 
 ### O que foi feito, por versão
 
@@ -166,6 +167,7 @@
 | Add-on e setup 1.5.42 | A medição sai: o add-on deixa de medir e enviar os tempos das listas, o cartão "Opening speed" e o botão de gravar consultas lentas saem do dashboard, e a tabela `open_times` é apagada (com a permissão da conta das TVs). Fica a linha de estado das TVs ("OK" ou "Problems", e quando o ajudante olhou pela última vez) e a devolução do foco pelo add-on. O agente continua a repor o registo de consultas lentas se ainda estiver ligado. |
 | Add-on 1.5.43 | Os títulos novos são anunciados mais depressa: o add-on procura-os a cada minuto, com uma ligação curta só para isso, em vez de só no contacto de 5 em 5 minutos. Configurável em Settings > General, "Look for new titles every" (1, 2 ou 5 minutos). |
 | Add-on 1.5.44 | A notificação de títulos novos fica 5 segundos no ecrã (eram 10 a 12) e a duração é configurável em Settings > General, "Show the notification for" (3, 5, 8 ou 12 segundos). |
+| Setup 1.5.47 | Aspeto do dashboard. "Continue watching" e "Up next" passam de tabelas a filas de posters (com o episódio no canto, barra de progresso e tempo que falta; no telemóvel desliza-se para o lado). A Library ganha a vista "Posters" (por omissão, a escolha fica guardada no browser) ao lado da lista, com os mesmos filtros e ordenação e marcas New / Watched / Playing. Em Statistics sai o cartão "Waiting to be watched", que repetia o banner. Os nomes das TVs já não partem em duas linhas. No telemóvel, o último cartão do topo ocupa a linha toda e a Library mostra 3 posters por linha. Os posters destas vistas são pedidos ao TMDB em 185 px (eram 92). |
 | Add-on e setup 1.5.46 | **TVs:** com a opção "Select the first unwatched..." desligada, o ajudante só verifica de 10 em 10 segundos se foi ligada (antes, 3 vezes por segundo), e a linha de estado no PC diz "first unwatched option off". Nova definição "Video buffer" (General): a memória com que o Kodi lê o vídeo à frente passa dos 20 MB do Kodi para 128 MB (opções: o valor do Kodi, 64, 128 ou 256 MB). **PC:** cartão "Up next" na página inicial (também no telemóvel): o próximo episódio na biblioteca de cada série vista nos últimos 60 dias. Em Statistics, "Last 7 days" (adicionados, vistos com horas e a série mais vista, removidos, variação do espaço livre) e "Disk space" por disco, com a previsão de quando enche. Tabela nova `kodi_shared.disk_space`, preenchida pelo agente. |
 | Setup 1.5.45 | O aviso de versão nova do dashboard só considera releases com setup do PC. O CI só junta o setup a uma release do add-on quando mudou algo que o setup instala desde a release anterior (`pc/`, `installer/`, o repositório Kodi, o logótipo); uma tag feita à mão (alterações do PC) tem sempre setup. |
 
@@ -297,6 +299,7 @@
   - o instalador aberto à frente do browser ao instalar a partir do dashboard (1.5.33; vê-se ao instalar a 1.5.34 ou seguinte);
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
   - o "Up next", o "Last 7 days" e o "Disk space" com o MariaDB real (1.5.46; o SQL só foi testado contra respostas simuladas), e a previsão ao fim de 7 dias;
+  - as filas de posters e a vista "Posters" da Library com os posters reais (1.5.47; na demo não há imagens);
   - o buffer de vídeo de 128 MB nas TVs (1.5.46): em Settings > Services > Caching (nível Expert) deve aparecer 128 MB;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.

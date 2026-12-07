@@ -222,7 +222,7 @@ function Get-Titles([string]$Kind) {
                       "LEFT JOIN $db.rating r ON r.rating_id = v.c04 ORDER BY v.c00") @('title', 'episodes', 'watched', 'seasons', 'added', 'id', 'poster', 'rating', 'year', 'last')
     }
     foreach ($r in $rows) {
-        $r.poster = Convert-ArtUrl $r.poster 'w92'
+        $r.poster = Convert-ArtUrl $r.poster 'w185'
         $v = ConvertTo-Num $r.rating; $r.rating = $(if ($v) { [math]::Round($v, 1) } else { $null })
     }
     return ,$rows
@@ -279,7 +279,7 @@ function Get-InProgress([string]$Db) {
         "IF(IFNULL(c00, '') = '', '', CONCAT(' - ', c00))), ROUND(resumeTimeInSeconds), ROUND(totalTimeInSeconds), " +
         "IFNULL(lastPlayed, ''), idShow FROM $Db.episode_view WHERE resumeTimeInSeconds > 0) p " +
         "ORDER BY last DESC LIMIT 20") @('kind', 'item', 'resume', 'total', 'last', 'id', 'poster')
-    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w185' }
     return ,$rows
 }
 
@@ -307,7 +307,7 @@ function Get-UpNextSql([string]$Db) {
 function Get-UpNext([string]$Db) {
     if (-not $Db -or -not (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'")) { return ,@() }
     $rows = Rows (Get-UpNextSql $Db) @('show', 'id', 'season', 'episode', 'title', 'last', 'left', 'poster')
-    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w185' }
     return ,$rows
 }
 

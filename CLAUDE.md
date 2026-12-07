@@ -119,7 +119,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.46 (add-on 1.5.46, setup 1.5.46).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.47 (add-on 1.5.46, setup 1.5.47).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -212,7 +212,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   - a marca "Playing" na biblioteca do PC (setup 1.5.11).
 - **Confirmar com o MariaDB real (1.5.46):** "Up next" (usa `REGEXP_REPLACE` e `ROW_NUMBER` sobre
   `kodi_shared.activity`), "Last 7 days" e "Disk space" (tabela `disk_space`, previsão ao fim de 7 dias).
-- **Revisão do aspeto do dashboard:** o utilizador pediu-a para depois da 1.5.46.
 - **Confirmar o trigger v3 numa base real** (só testado com o MySQL simulado): depois de ver algo numa TV com o
   add-on 1.5.21, `kodi_shared.activity` deve ter `genre` e `runtime` preenchidos nessa linha.
 - **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a

@@ -190,6 +190,28 @@
            display: inline-grid; place-items: center; color: var(--muted); font-weight: 700; font-size: 14px; flex: none; vertical-align: middle; }
   .t-cell { display: flex; align-items: center; gap: 12px; min-width: 0; }
   tr.open { cursor: pointer; }
+  /* Continue watching / Up next: posters in a row (swipe on a phone), like a streaming app. */
+  .shelf { display: flex; gap: 16px; overflow-x: auto; padding: 16px 20px 20px; scroll-snap-type: x proximity; }
+  .tile { flex: 0 0 136px; min-width: 0; cursor: pointer; scroll-snap-align: start; border-radius: 10px; outline: none; }
+  .tile:focus-visible .art { box-shadow: var(--focus); }
+  .tile .art { position: relative; aspect-ratio: 2 / 3; border-radius: 10px; overflow: hidden; background: var(--surface-2);
+               box-shadow: 0 6px 18px rgba(0, 0, 0, .25); transition: transform .15s ease; }
+  .tile:hover .art { transform: translateY(-3px); }
+  .tile .art .thumb { width: 100%; height: 100%; border: 0; border-radius: 0; font-size: 42px; }
+  .tile .tag { position: absolute; top: 8px; left: 8px; padding: 2px 7px; border-radius: 6px; font-size: 11px; font-weight: 700;
+               color: #fff; background: rgba(0, 0, 0, .62); backdrop-filter: blur(4px); }
+  .tile .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 5px; background: rgba(0, 0, 0, .55); }
+  .tile .bar > span { display: block; height: 100%; background: var(--brand); }
+  .tile .t { margin-top: 8px; font-weight: 650; font-size: 13px; line-height: 1.3; display: -webkit-box; -webkit-line-clamp: 2;
+             -webkit-box-orient: vertical; overflow: hidden; }
+  .tile .s { color: var(--muted); font-size: 12px; line-height: 1.35; margin-top: 2px; display: -webkit-box; -webkit-line-clamp: 2;
+             -webkit-box-orient: vertical; overflow: hidden; }
+  .kpis.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  /* Library as posters (the list stays a choice; remembered in this browser). */
+  .pgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 20px 16px; padding: 18px 20px 22px; }
+  .pgrid .tile { flex: none; }
+  .pgrid .empty { grid-column: 1 / -1; }
+  .tile .tag.ok { background: rgba(21, 128, 61, .85); } .tile .tag.brand { background: var(--brand); color: var(--brand-ink); }
   tr.open:focus-visible td { box-shadow: inset 0 0 0 2px var(--brand); outline: none; }
   .star { display: inline-flex; align-items: center; gap: 4px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   .star::before { content: "\2605"; color: var(--amber); }
@@ -342,6 +364,10 @@
     .appbar > div:not(.spacer) { min-width: 0; } .appbar h1 { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     main { padding: 16px 16px 40px; gap: 16px; }
     .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .kpis.three { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .kpis > .kpi:last-child:nth-child(odd) { grid-column: span 2; }
+    .shelf { padding: 14px 16px 16px; gap: 12px; } .tile { flex-basis: 116px; }
+    .pgrid { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); gap: 14px 10px; padding: 14px 16px 18px; }
     th, td { padding: 10px 12px; } .card-h, .card-b, .toolbar { padding-left: 16px; padding-right: 16px; }
     .hide-sm { display: none; }
     #continueTable .nowrap { white-space: normal; } .progress { width: 64px; }
@@ -422,11 +448,11 @@
       </div>
       <div class="card" id="continueCard" hidden>
         <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
-        <div class="card-b flush" style="overflow-x:auto"><table id="continueTable"></table></div>
+        <div class="shelf" id="continueShelf"></div>
       </div>
       <div class="card" id="upNextCard" hidden>
         <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-tv"/></svg></span><div><h2>Up next</h2><p>The next episode of each TV show watched in the last 60 days.</p></div></div>
-        <div class="card-b flush" style="overflow-x:auto"><table id="upNextTable"></table></div>
+        <div class="shelf" id="upNextShelf"></div>
       </div>
     </section>
 
@@ -487,7 +513,7 @@
       <div class="card-b">
         <div id="statWeek" hidden style="margin-bottom:24px"><p class="section-title">Last 7 days</p><div class="kpis four" id="weekKpis"></div></div>
         <div id="statBanner" hidden></div>
-        <div class="kpis four" id="statKpis" style="margin-bottom:20px"></div>
+        <div class="kpis three" id="statKpis" style="margin-bottom:20px"></div>
         <div class="two">
           <div><p class="section-title">Watched per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartWatched"></div></div>
           <div><p class="section-title">Added per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartAdded"></div></div>
@@ -558,8 +584,9 @@
         <select id="sortBy" aria-label="Sort by"></select>
         <select id="watchFilter" aria-label="Watched filter"><option value="all">All</option><option value="new">New (last 7 days)</option><option value="no">Not watched</option><option value="progress">In progress</option><option value="yes">Watched</option></select>
         <span class="muted nowrap" id="count"></span>
+        <div class="seg" role="tablist" aria-label="View"><button data-view="posters" role="tab">Posters</button><button data-view="list" role="tab">List</button></div>
       </div>
-      <div class="scroll" style="max-height:560px"><table id="titles"></table></div>
+      <div class="scroll" style="max-height:640px"><table id="titles"></table><div class="pgrid" id="titleGrid" hidden></div></div>
     </section>
     <section id="settings" class="card">
       <div class="card-h"><span class="ic solid"><svg class="i"><use href="#i-gear"/></svg></span><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
@@ -738,18 +765,16 @@ function render() {
   ].join('');
   const ip = d.in_progress || [];
   $('#continueCard').hidden = !ip.length;
-  $('#continueTable').innerHTML = `<thead><tr><th>Title</th><th>Progress</th><th class="hide-sm">Last played</th></tr></thead><tbody>` +
-    ip.map(r => { const p = pct(+r.resume, +r.total);
-      return `<tr class="open" tabindex="0" data-open="${r.kind === 'movie' ? 'movie' : 'tvshow'}:${esc(r.id)}"><td><div class="t-cell">${thumb(r.poster, r.item)}<span><span class="strong">${esc(r.item)}</span> <span class="badge">${r.kind === 'movie' ? 'Movie' : 'Episode'}</span></span></div></td>
-        <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
-        <span class="muted nowrap">${p}% · ${dur(r.resume)} of ${dur(r.total)}</span></div></td>
-        <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`; }).join('') + '</tbody>';
+  $('#continueShelf').innerHTML = ip.map(r => {
+    const p = pct(+r.resume, +r.total), ep = r.kind === 'movie' ? null : String(r.item).match(/^(.*) (S\d+E\d+)(?: - (.*))?$/);
+    const name = ep ? ep[1] : r.item, left = Math.max(0, +r.total - +r.resume);
+    return tile(`${r.kind === 'movie' ? 'movie' : 'tvshow'}:${r.id}`, r.poster, name, ep ? ep[2] : 'Movie', p,
+      (ep && ep[3] ? esc(ep[3]) + '<br>' : '') + (left ? `${dur(left)} left` : `${p}%`), `Last played ${String(r.last).slice(0, 16)}`); }).join('');
   const un = d.up_next || [];
   $('#upNextCard').hidden = !un.length;
-  $('#upNextTable').innerHTML = `<thead><tr><th>TV show</th><th>Next episode</th><th class="hide-sm">Last watched</th></tr></thead><tbody>` +
-    un.map(r => `<tr class="open" tabindex="0" data-open="tvshow:${esc(r.id)}"><td><div class="t-cell">${thumb(r.poster, r.show)}<span class="strong">${esc(r.show)}</span></div></td>
-      <td><span class="strong nowrap">S${esc(r.season)}E${esc(r.episode)}</span>${r.title ? ` <span class="muted">${esc(r.title)}</span>` : ''}${+r.left > 1 ? ` <span class="badge">${+r.left - 1} more after it</span>` : ''}</td>
-      <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`).join('') + '</tbody>';
+  $('#upNextShelf').innerHTML = un.map(r => tile(`tvshow:${r.id}`, r.poster, r.show, `S${r.season}E${r.episode}`, null,
+    (r.title ? esc(r.title) + '<br>' : '') + (+r.left > 1 ? `${+r.left - 1} more after it` : 'the last one in the library'),
+    `Last watched ${String(r.last).slice(0, 16)}`)).join('');
   $('#navTvs').textContent = `${on}/${d.clients.length}`;
   $('#navBk').textContent = b.copies.length;
   $('#navBk').className = 'badge' + (p.some(x => /backup/i.test(x[1])) ? ' bad' : '');
@@ -757,7 +782,7 @@ function render() {
   /* TVs */
   const majors = new Set(d.clients.map(c => String(c.kodi_version).split('.')[0]));
   $('#tvTable').innerHTML = d.clients.length ? `<thead><tr><th>TV</th><th>Status</th><th>Kodi</th><th class="hide-sm">Add-on</th><th class="hide-sm">IP address</th><th>Last check-in</th></tr></thead><tbody>` +
-    d.clients.map(c => `<tr><td><div class="t-cell"><span class="tv-ic ${isOn(c) ? 'on' : ''}"><svg class="i"><use href="#i-tv"/></svg></span><span class="strong">${esc(c.name)}</span></div></td>
+    d.clients.map(c => `<tr><td><div class="t-cell"><span class="tv-ic ${isOn(c) ? 'on' : ''}"><svg class="i"><use href="#i-tv"/></svg></span><span class="strong nowrap">${esc(c.name)}</span></div></td>
       <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}${playing(c)
         ? `<div class="np muted"${c.np_open ? ` data-open="${esc(c.np_open)}" style="cursor:pointer"` : ''} title="${esc(c.np_title)}">${thumb(c.np_poster, c.np_title)}<span class="t">${+c.np_paused ? 'Paused' : 'Playing'}: ${esc(c.np_title)}</span></div>` : ''}</td>
       <td class="nowrap">${esc(c.kodi_version)} ${majors.size > 1 ? '<span class="badge bad">differs</span>' : ''}</td>
@@ -848,6 +873,26 @@ function renderTitles() {
   rows.sort((a, b) => { const x = val(a), y = val(b); return (x < y ? -1 : x > y ? 1 : 0) * sd || (byTitle(a) < byTitle(b) ? -1 : byTitle(a) > byTitle(b) ? 1 : 0); });
   $('#count').textContent = `${rows.length} of ${list.length}`;
   const none = `<tr><td colspan="5" class="empty">Nothing matches.</td></tr>`;
+  // Posters view: the same titles, filter and order as the list.
+  const grid = libView === 'posters';
+  $('#titles').hidden = grid; $('#titleGrid').hidden = !grid;
+  document.querySelectorAll('[data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === libView));
+  if (grid) {
+    const kind = tab === 'movies' ? 'movie' : 'tvshow';
+    $('#titleGrid').innerHTML = rows.map(t => {
+      const rating = t.rating ? ` · ★ ${(+t.rating).toFixed(1)}` : '';
+      if (tab === 'movies') {
+        const tag = playingNow(t) ? ['Playing', 'brand'] : isNew(t) ? ['New', 'brand'] : +t.playcount ? ['Watched', 'ok'] : null;
+        return tile(`${kind}:${t.id}`, t.poster, t.title, tag, inProgress(t) && !+t.playcount ? pct(+t.resume, +t.total) : null,
+          `${esc(t.year)}${rating}`, `Added ${t.added}`);
+      }
+      const all = +t.episodes > 0 && +t.watched >= +t.episodes;
+      const tag = playingNow(t) ? ['Playing', 'brand'] : isNew(t) ? ['New episodes', 'brand'] : all ? ['Watched', 'ok'] : null;
+      return tile(`${kind}:${t.id}`, t.poster, t.title, tag, +t.watched > 0 && !all ? pct(+t.watched, +t.episodes) : null,
+        `${esc(t.year)}${rating}<br>${esc(t.watched)} / ${esc(t.episodes)} episodes`, `Added ${t.added}`);
+    }).join('') || '<p class="empty muted">Nothing matches.</p>';
+    return;
+  }
   const title = t => `<div class="t-cell">${thumb(t.poster, t.title)}<span class="strong">${esc(t.title)}</span>${isNew(t)
     ? `<span class="badge brand" title="Added ${esc(t.added)}">${tab === 'movies' ? 'New' : 'New episodes'}</span>` : ''}</div>`;
   const rate = t => t.rating ? `<span class="star">${(+t.rating).toFixed(1)}</span>` : '<span class="muted">–</span>';
@@ -919,6 +964,14 @@ function headerSort(e) {
 $('#titles').addEventListener('click', headerSort);
 $('#titles').addEventListener('keydown', headerSort);
 
+// Library view: posters (default) or list, remembered in this browser.
+let libView = 'posters';
+try { if (localStorage.getItem('ksl_view') === 'list') libView = 'list'; } catch (e) { }
+document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
+  libView = b.dataset.view;
+  try { localStorage.setItem('ksl_view', libView); } catch (e) { }
+  renderTitles();
+});
 async function loadTitles() { syncSortSelect(); if (!titles[tab]) titles[tab] = await api('/api/' + tab); renderTitles(); }
 async function load() { data = await api('/api/overview'); loadedAt = Date.now(); render(); renderNow(); if (titles[tab]) renderTitles(); }
 
@@ -990,8 +1043,7 @@ async function loadStats() {
   const kpi = (l, v, h, icon) => `<div class="card kpi"><div class="label"><svg class="i"><use href="#${icon}"/></svg>${l}</div><div class="value">${esc(v)}</div><div class="hint">${h}</div></div>`;
   const wm = (st.watched || []).reduce((a, r) => a + +r.movies, 0), we = (st.watched || []).reduce((a, r) => a + +r.episodes, 0);
   $('#statKpis').innerHTML = kpi('Hours watched', Math.round(st.movie_hours + st.episode_hours), `${Math.round(st.movie_hours)} h movies · ${Math.round(st.episode_hours)} h episodes`, 'i-clock')
-    + kpi('Movies watched (12 months)', wm, 'by last time watched', 'i-film') + kpi('Episodes watched (12 months)', we, 'by last time watched', 'i-tv')
-    + kpi('Waiting to be watched', (st.waiting || []).length ? ((st.waiting[0].days || 0) + ' days') : '–', 'the oldest unwatched movie', 'i-sparkle');
+    + kpi('Movies watched (12 months)', wm, 'by last time watched', 'i-film') + kpi('Episodes watched (12 months)', we, 'by last time watched', 'i-tv');
   // Banner: the movie waiting the longest, over its fanart (click: its details).
   const top = (st.waiting || [])[0], bn = $('#statBanner');
   bn.hidden = !top;
@@ -1297,6 +1349,12 @@ $('#rtRefresh').onclick = $('#rtNow').onclick = e => act(e.currentTarget, '/api/
 function thumb(url, name) {
   const l = esc(String(name || '?').trim()[0] || '?');
   return url ? `<img class="thumb" src="${esc(url)}" alt="" loading="lazy" data-l="${l}" onerror="noImg(this)">` : `<span class="thumb" aria-hidden="true">${l}</span>`;
+}
+// A poster tile for the Continue watching / Up next rows (opens the title's details). sub is HTML (already escaped).
+function tile(open, poster, title, tag, progress, sub, hint) {
+  return `<div class="tile" tabindex="0" data-open="${esc(open)}" title="${esc(title)} · ${esc(hint)}"><div class="art">${thumb(poster, title)}
+    ${tag ? `<span class="tag ${Array.isArray(tag) ? tag[1] : ''}">${esc(Array.isArray(tag) ? tag[0] : tag)}</span>` : ''}${progress !== null ? `<div class="bar"><span style="width:${progress}%"></span></div>` : ''}</div>
+    <div class="t">${esc(title)}</div><div class="s">${sub}</div></div>`;
 }
 function noImg(img) { const s = document.createElement('span'); s.className = img.className; s.textContent = img.dataset.l || ''; img.replaceWith(s); }
 const fmtVotes = v => !+v ? '' : +v >= 1e6 ? (v / 1e6).toFixed(1) + 'M votes' : +v >= 1e3 ? Math.round(v / 1e3) + 'k votes' : v + ' votes';
