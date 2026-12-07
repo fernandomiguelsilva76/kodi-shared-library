@@ -120,6 +120,8 @@ class Service(xbmc.Monitor):
                     self.np_supported = None   # check again hourly, in case the PC setup was updated
                 self.update_now_playing()
             except Exception as e:  # never let the service die
+                if self.stopping():
+                    break    # stopped mid-way (Kodi closing or updating the add-on): not an error
                 kodi.log('Service error: %r' % e, xbmc.LOGERROR)
             loops += 1
             if self.waitForAbort(LOOP_SECONDS):
@@ -240,6 +242,8 @@ class Service(xbmc.Monitor):
             conn = server.connect(cfg)
         except (MySQLError, OSError) as e:
             kodi.log('Cannot reach the server: %s' % e, xbmc.LOGWARNING)
+            if self.stopping():
+                return
             # Right after the TV is switched on the network often comes up a little after Kodi: wait for it
             # quietly instead of offering the local library at once.
             conn = self.wait_for_server(cfg) if self.first_tick and not self.waited_for_network else None
@@ -288,7 +292,8 @@ class Service(xbmc.Monitor):
                     kodi.log('Service step failed (startup / library tasks): %r' % e, xbmc.LOGERROR)
                     problems.append('startup / library tasks: %r' % e)
             finally:
-                self.report_status(conn, st, problems)
+                if not self.stopping():
+                    self.report_status(conn, st, problems)
 
     # -- coordinated scan / clean -------------------------------------------------
     def auto_tasks(self, conn, st):
@@ -484,8 +489,16 @@ class Service(xbmc.Monitor):
             return True   # Kodi answers with an error when its video library could not be opened
 
     # -- offline handling -----------------------------------------------------
+    def stopping(self):
+        """Kodi is stopping this service: when it closes, and also when it installs a new version of the add-on
+        (often right after Kodi starts, while the service is connecting). A connection cut then is not a server
+        problem, so nothing is shown or reported."""
+        return self.abortRequested()
+
     def server_unreachable(self, cfg):
         """At startup, offer the local library; later on, just warn once."""
+        if self.stopping():
+            return
         if self.first_tick and not kodi.is_playing():
             self.first_tick = False
             if kodi.yesno('The shared library server (%s) cannot be reached, so the library looks empty.\n\n'

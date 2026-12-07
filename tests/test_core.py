@@ -19,7 +19,17 @@ for name in ('xbmc', 'xbmcaddon', 'xbmcgui', 'xbmcvfs'):
 sys.modules['xbmc'].LOGINFO = 1
 sys.modules['xbmc'].LOGWARNING = 2
 sys.modules['xbmc'].LOGERROR = 3
-sys.modules['xbmc'].Monitor = object
+class _Monitor(object):
+    aborting = False      # set by a test: Kodi stopping the service (closing, or updating the add-on)
+
+    def abortRequested(self):
+        return _Monitor.aborting
+
+    def waitForAbort(self, timeout=0):
+        return _Monitor.aborting
+
+
+sys.modules['xbmc'].Monitor = _Monitor
 sys.modules['xbmcvfs'].translatePath = lambda p: p
 
 
@@ -746,6 +756,37 @@ class HelperOffTests(unittest.TestCase):
             self.assertGreaterEqual(firstunwatched.OFF_POLL, 5)
         finally:
             firstunwatched._stats.clear(); firstunwatched._stats.update(saved)
+
+
+class StoppingTests(unittest.TestCase):
+    def test_no_server_message_while_kodi_stops_the_service(self):
+        """Kodi installs a new add-on version right after it starts: the service is stopped while it connects."""
+        from sharedlib import actions, kodi, service_main
+        shown = []
+        saved = (actions.current_cfg, kodi.state, kodi.kodi_version, kodi.log, kodi.yesno, kodi.notify, server.connect)
+        try:
+            actions.current_cfg = lambda: {'host': 'pc'}
+            kodi.state = lambda: {'device_id': 'dev1'}
+            kodi.kodi_version = lambda: ('21.2', 21)
+            kodi.log = lambda *a, **k: None
+            kodi.yesno = lambda *a, **k: shown.append(('yesno', a)) or False
+            kodi.notify = lambda *a, **k: shown.append(('notify', a))
+
+            def refused(cfg, timeout=8.0):
+                raise OSError('connection reset')
+            server.connect = refused
+            _Monitor.aborting = True
+            svc = service_main.Service()
+            svc.tick()                                   # first tick, stopped
+            svc.first_tick = False
+            svc.tick()                                   # later tick, stopped
+            self.assertEqual(shown, [])
+            _Monitor.aborting = False                    # not stopping: the server problem is shown as before
+            svc.tick()
+            self.assertEqual([k for k, _ in shown], ['notify'])
+        finally:
+            _Monitor.aborting = False
+            actions.current_cfg, kodi.state, kodi.kodi_version, kodi.log, kodi.yesno, kodi.notify, server.connect = saved
 
 
 if __name__ == '__main__':
