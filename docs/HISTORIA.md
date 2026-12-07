@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.49)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.50)
 
 ### O que foi pedido
 
@@ -133,6 +133,7 @@
 34. Pediu a revisão do aspeto (proposta 8). Percorri todos os ecrãs na demo, no PC e no telemóvel, e mostrei capturas de antes e depois. Pediu que publicasse e que fizesse também a vista de posters da Library.
 35. Contou que, quando há uma versão nova do add-on e abre o Kodi, de vez em quando aparece um erro do servidor, porque o Kodi está a atualizar o add-on ao mesmo tempo.
 36. Achou que o dashboard obrigava a fazer muito scroll e pediu que fosse organizado por grupos. Depois mostrou a barra do topo e disse que também não a achava bonita.
+37. Com a 1.5.49 instalada, mostrou o ecrã largo do PC: muito espaço vazio dos lados (a página tinha largura máxima e ficava ao centro), o que obrigava a fazer scroll, e o cabeçalho parecia pequeno.
 
 ### O que foi feito, por versão
 
@@ -169,6 +170,7 @@
 | Add-on e setup 1.5.42 | A medição sai: o add-on deixa de medir e enviar os tempos das listas, o cartão "Opening speed" e o botão de gravar consultas lentas saem do dashboard, e a tabela `open_times` é apagada (com a permissão da conta das TVs). Fica a linha de estado das TVs ("OK" ou "Problems", e quando o ajudante olhou pela última vez) e a devolução do foco pelo add-on. O agente continua a repor o registo de consultas lentas se ainda estiver ligado. |
 | Add-on 1.5.43 | Os títulos novos são anunciados mais depressa: o add-on procura-os a cada minuto, com uma ligação curta só para isso, em vez de só no contacto de 5 em 5 minutos. Configurável em Settings > General, "Look for new titles every" (1, 2 ou 5 minutos). |
 | Add-on 1.5.44 | A notificação de títulos novos fica 5 segundos no ecrã (eram 10 a 12) e a duração é configurável em Settings > General, "Show the notification for" (3, 5, 8 ou 12 segundos). |
+| Setup 1.5.50 | O dashboard usa a largura toda do ecrã (até 2200 px): o menu fica encostado à esquerda e os cartões ocupam o resto. Em ecrãs largos (1400 px ou mais), "Continue watching" e "Up next" ficam lado a lado (o primeiro só com a largura dos seus posters, até metade); se só um existir, ocupa a linha toda. O cabeçalho fica maior (logótipo, nome e botões); no telemóvel cresce um pouco. |
 | Setup 1.5.49 | O dashboard deixa de ser uma página comprida: o menu da esquerda (no telemóvel, a barra de cima) mostra um grupo de cada vez. Grupos: Home, Library, Statistics, Downloads, Cleanup & files (limpeza e saúde dos ficheiros), TVs (TVs, atualizações da biblioteca e proteções), Backups, History e Settings. O endereço guarda o grupo (#library, #stats...), por isso atualizar a página ou um link abre o mesmo grupo, e os nomes antigos das secções continuam a funcionar. A barra do topo fica mais simples: logótipo, nome, botão "New version" discreto (só quando há versão nova), botão de atualizar com a hora da última atualização, e um menu "⋯" com "Check for updates" e "Stop the dashboard". |
 | Add-on 1.5.48 | Enquanto o Kodi para o serviço (ao fechar, ou para instalar uma versão nova do add-on, muitas vezes logo a seguir a arrancar), o add-on já não mostra "The shared library server cannot be reached" nem "No connection to the shared library server", não oferece a biblioteca local e não envia problemas ao PC: a ligação cortada nesse momento não é um problema do servidor. Só para as TVs (sem setup novo). |
 | Setup 1.5.47 | Aspeto do dashboard. "Continue watching" e "Up next" passam de tabelas a filas de posters (com o episódio no canto, barra de progresso e tempo que falta; no telemóvel desliza-se para o lado). A Library ganha a vista "Posters" (por omissão, a escolha fica guardada no browser) ao lado da lista, com os mesmos filtros e ordenação e marcas New / Watched / Playing. Em Statistics sai o cartão "Waiting to be watched", que repetia o banner. Os nomes das TVs já não partem em duas linhas. No telemóvel, o último cartão do topo ocupa a linha toda e a Library mostra 3 posters por linha. Os posters destas vistas são pedidos ao TMDB em 185 px (eram 92). |
