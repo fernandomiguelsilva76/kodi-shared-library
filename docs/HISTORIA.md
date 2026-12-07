@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.45)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.46)
 
 ### O que foi pedido
 
@@ -129,6 +129,7 @@
 30. Com a opção "Select the first unwatched..." do add-on desligada, o utilizador viu que o Kodi sozinho já funciona bem (o add-on, com a opção desligada, não mexe em nada). E pediu que a notificação de algo novo na biblioteca fosse mais rápida a sair, ou configurável.
 31. Esclareceu: a notificação fica tempo demais no ecrã e incomoda (eu tinha percebido "aparecer mais depressa" e fiz a 1.5.43, que o utilizador aceita mas não resolve o pedido).
 32. Perguntou se faz sentido atualizar sempre o setup do PC quando não tem alterações, só para a versão bater certo. Concordou com a proposta: setup só quando há alterações para o PC.
+33. Pediu sugestões de funcionalidades e melhorias. Da lista escolheu: o ajudante do primeiro episódio a descansar quando a opção está desligada, um buffer de vídeo maior nas TVs, "Up next" no dashboard (e no telemóvel), previsão de quando o disco enche e um resumo dos últimos 7 dias. Recusou o backup fora do PC (copia ele próprio) e as legendas com Bazarr (já tem legendas no Kodi). A revisão do aspeto do dashboard fica para depois destas.
 
 ### O que foi feito, por versão
 
@@ -165,6 +166,7 @@
 | Add-on e setup 1.5.42 | A medição sai: o add-on deixa de medir e enviar os tempos das listas, o cartão "Opening speed" e o botão de gravar consultas lentas saem do dashboard, e a tabela `open_times` é apagada (com a permissão da conta das TVs). Fica a linha de estado das TVs ("OK" ou "Problems", e quando o ajudante olhou pela última vez) e a devolução do foco pelo add-on. O agente continua a repor o registo de consultas lentas se ainda estiver ligado. |
 | Add-on 1.5.43 | Os títulos novos são anunciados mais depressa: o add-on procura-os a cada minuto, com uma ligação curta só para isso, em vez de só no contacto de 5 em 5 minutos. Configurável em Settings > General, "Look for new titles every" (1, 2 ou 5 minutos). |
 | Add-on 1.5.44 | A notificação de títulos novos fica 5 segundos no ecrã (eram 10 a 12) e a duração é configurável em Settings > General, "Show the notification for" (3, 5, 8 ou 12 segundos). |
+| Add-on e setup 1.5.46 | **TVs:** com a opção "Select the first unwatched..." desligada, o ajudante só verifica de 10 em 10 segundos se foi ligada (antes, 3 vezes por segundo), e a linha de estado no PC diz "first unwatched option off". Nova definição "Video buffer" (General): a memória com que o Kodi lê o vídeo à frente passa dos 20 MB do Kodi para 128 MB (opções: o valor do Kodi, 64, 128 ou 256 MB). **PC:** cartão "Up next" na página inicial (também no telemóvel): o próximo episódio na biblioteca de cada série vista nos últimos 60 dias. Em Statistics, "Last 7 days" (adicionados, vistos com horas e a série mais vista, removidos, variação do espaço livre) e "Disk space" por disco, com a previsão de quando enche. Tabela nova `kodi_shared.disk_space`, preenchida pelo agente. |
 | Setup 1.5.45 | O aviso de versão nova do dashboard só considera releases com setup do PC. O CI só junta o setup a uma release do add-on quando mudou algo que o setup instala desde a release anterior (`pc/`, `installer/`, o repositório Kodi, o logótipo); uma tag feita à mão (alterações do PC) tem sempre setup. |
 
 ### Decisões técnicas e porquê
@@ -267,6 +269,9 @@
 - **Teste com a encriptação desligada (6 de dezembro, à mão no PC, com cópias `.bak-tls` para voltar atrás).** O utilizador confirmou. Acrescentado `skip-ssl` ao my.ini e aos ficheiros de ligação do PC, MariaDB reiniciado. Medição seguinte na KODI SALA: 67 ligações, 0 encriptadas, 940 consultas em 30 segundos. Tempo total ligado: 17 s, contra 83 s para 36 ligações com encriptação, ou seja, cada ligação passou de cerca de 2,3 s para cerca de 0,25 s. O utilizador confirmou na TV: o "Loading" desapareceu e o cursor fica no episódio certo. **Causa do problema do foco encontrada e resolvida (setup 1.5.41):** a encriptação que o MariaDB faz por omissão em cada ligação. Decisão: sem encriptação na rede de casa (as ligações das TVs, incluindo a palavra-passe da conta do Kodi, passam sem encriptação, como antes do MariaDB 11.4). A devolução do foco pelo add-on fica como rede de segurança. A medição foi retirada na 1.5.42, a pedido do utilizador.
 - **Seleção do primeiro episódio por ver sem o add-on (6 de dezembro).** Com a encriptação desligada, o utilizador desligou a opção do add-on e o Kodi sozinho põe o cursor bem. Fica a opção (desligada nessa TV); retirar o ajudante do add-on só se o utilizador pedir.
 - **Versões do setup e do add-on deixam de coincidir (1.5.45).** O setup só traz o que corre no PC; o add-on chega às TVs pelo repositório Kodi. Um setup sem alterações só fazia aparecer o aviso no PC sem mudar nada. Decisão do utilizador: setup só quando há alterações para o PC. O número do setup fica atrás do do add-on (por exemplo setup 1.5.45 com add-on 1.5.47), e a tabela das TVs mostra a versão do add-on de cada TV.
+- **Buffer de vídeo (1.5.46).** No Kodi 21 o tamanho do buffer é uma definição normal (`filecache.memorysize`, Settings > Services > Caching), já não vem do advancedsettings.xml. Por omissão são 20 MB, cerca de 2 a 3 segundos de um ficheiro 4K; o modo por omissão já usa o buffer para ficheiros de rede (NFS incluído), por isso só o tamanho muda. 128 MB por omissão, a pensar nas Google TV com 2 GB de memória. O add-on só aplica o valor quando a escolha nas suas definições muda (ou na primeira vez), para não desfazer um valor posto à mão no Kodi; escolher "Kodi's own" volta a pôr os 20 MB.
+- **"Up next" a partir do histórico (1.5.46).** Os episódios vistos costumam ser apagados, por isso o último episódio visto de cada série vem de `kodi_shared.activity` (texto "Série S01E02 - Título") e o próximo é o primeiro episódio por ver da biblioteca depois desse. A série é identificada pelo nome, no próprio MariaDB (`REGEXP_REPLACE`, `ROW_NUMBER`), para não passar títulos com acentos pelo PowerShell. Séries cujo episódio seguinte já está a meio ficam de fora (estão em "Continue watching"). Se a consulta falhar, o cartão simplesmente não aparece e o erro fica no registo do dashboard. Só testado com dados simulados.
+- **Previsão do disco (1.5.46).** Não há tamanhos de ficheiros na base do Kodi, e o que é visto é apagado. Por isso a previsão usa o espaço livre medido todos os dias (agente e página Statistics, uma linha por dia e disco) e uma reta pelos últimos 60 dias. Aparece ao fim de 7 dias de medições. Mede o efeito líquido: entradas menos o que é apagado.
 - **Corrigido nesta sessão:** a HISTORIA dizia que, sem o add-on, nada ficava selecionado; o utilizador disse o contrário (ver a correção em "O que foi tentado e abandonado").
 
 ### O que foi tentado e abandonado
@@ -291,6 +296,8 @@
   - **foco ao abrir uma série:** instalar o setup 1.5.37 no PC e atualizar o add-on nas TVs, reabrir o Kodi, usar normalmente um dia e olhar para o cartão "Opening speed". Com isso decide-se a correção (afastar o trabalho pesado do PC, dar mais memória ao MariaDB, ou outra) e confirma-se com o utilizador antes de a fazer;
   - o instalador aberto à frente do browser ao instalar a partir do dashboard (1.5.33; vê-se ao instalar a 1.5.34 ou seguinte);
   - o instalador 1.5.26 no PC real: a lista de pastas (o código Pascal só é compilado no CI) e o dashboard a voltar logo com a versão nova;
+  - o "Up next", o "Last 7 days" e o "Disk space" com o MariaDB real (1.5.46; o SQL só foi testado contra respostas simuladas), e a previsão ao fim de 7 dias;
+  - o buffer de vídeo de 128 MB nas TVs (1.5.46): em Settings > Services > Caching (nível Expert) deve aparecer 128 MB;
   - continuam pendentes da sessão anterior: arranque sem rede (1.5.8), Refresh ratings com IMDb (1.5.10) e "Playing" na biblioteca do PC (1.5.11).
 - **Géneros e horas do que foi visto antes da 1.5.21** não se recuperam: esses títulos já foram apagados.
 - **Kodi 22:** como na sessão anterior.

@@ -698,5 +698,55 @@ class ServiceStatusTests(unittest.TestCase):
             actions.current_cfg, kodi.state, kodi.kodi_version, kodi.device_name, kodi.local_ip, kodi.log = saved
 
 
+class VideoBufferTests(unittest.TestCase):
+    def test_sets_kodis_buffer_only_when_the_choice_changes(self):
+        from sharedlib import kodi, service_main
+        value, store, choice = {'v': 20}, {}, {'i': 2}
+
+        def rpc(method, params=None):
+            if method == 'Settings.GetSettingValue':
+                return {'value': value['v']}
+            value['v'] = params['value']
+            return True
+        old = (kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json)
+        kodi.rpc, kodi.log = rpc, (lambda *a, **k: None)
+        kodi.setting_int = lambda key, default=0: choice['i']
+        kodi.load_json = lambda name, default=None: store.get(name, default)
+        kodi.save_json = lambda name, data: store.__setitem__(name, data)
+        try:
+            svc = service_main.Service.__new__(service_main.Service)
+            self.assertTrue(svc.ensure_video_buffer())             # default choice: 128 MB
+            self.assertEqual(value['v'], 128)
+            value['v'] = 48                                        # changed by hand in Kodi afterwards: stays
+            self.assertFalse(svc.ensure_video_buffer())
+            self.assertEqual(value['v'], 48)
+            choice['i'] = 3                                        # a new choice in the add-on: applied
+            self.assertTrue(svc.ensure_video_buffer())
+            self.assertEqual(value['v'], 256)
+            choice['i'] = 0                                        # "Kodi's own": back to Kodi's 20 MB
+            self.assertTrue(svc.ensure_video_buffer())
+            self.assertEqual(value['v'], 20)
+            self.assertFalse(svc.ensure_video_buffer())
+            store.clear(); value['v'] = 64                         # "Kodi's own" from the start: never touched
+            self.assertFalse(svc.ensure_video_buffer())
+            self.assertEqual(value['v'], 64)
+        finally:
+            kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json = old
+
+
+class HelperOffTests(unittest.TestCase):
+    def test_status_says_when_the_option_is_off(self):
+        from sharedlib import firstunwatched
+        saved = dict(firstunwatched._stats)
+        try:
+            firstunwatched._stats.update(alive='21:40:12', off=True)
+            self.assertEqual(firstunwatched.status(), 'first unwatched option off')
+            firstunwatched._stats['off'] = False
+            self.assertEqual(firstunwatched.status(), 'helper last looked 21:40:12')
+            self.assertGreaterEqual(firstunwatched.OFF_POLL, 5)
+        finally:
+            firstunwatched._stats.clear(); firstunwatched._stats.update(saved)
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -159,11 +159,15 @@ function Get-Overview {
     foreach ($r in (Q "SELECT k, v, IFNULL(TIMESTAMPDIFF(MINUTE, CAST(v AS DATETIME), NOW()), '') FROM kodi_shared.meta")) {
         $meta[$r[0]] = @{ v = $r[1]; mins = $r[2] }
     }
+    # Up next never stops the page: on an error (an older MariaDB, for one) the card just stays hidden.
+    $upNext = @()
+    try { $upNext = Get-UpNext $db } catch { Write-DashLog "up next failed: $($_.Exception.Message)" }
     $ov = (Q "SELECT IFNULL(DATE_FORMAT(allow_until, '%Y-%m-%d %H:%i'), ''), IF(allow_until > NOW(), 1, 0), IFNULL(set_by, '') FROM kodi_shared.guard_override WHERE id = 1")
     return [ordered]@{
         server   = [ordered]@{ computer = $env:COMPUTERNAME; now = (Get-Date -Format 'yyyy-MM-dd HH:mm'); demo = $false; version = $AppVersion }
         library  = $library
         in_progress = Get-InProgress $db
+        up_next  = $upNext
         clients  = Get-Clients
         tasks    = Rows ("SELECT t.task, IFNULL(t.last_by, ''), IFNULL(t.last_result, ''), " +
                          "IF(t.lease_until > NOW() AND IFNULL(c.last_seen > NOW() - INTERVAL 12 MINUTE, 0), 1, 0), " +
@@ -279,6 +283,34 @@ function Get-InProgress([string]$Db) {
     return ,$rows
 }
 
+# Up next: the next episode in the library of each TV show watched in the last 60 days, after the last episode
+# watched. That episode comes from the history (kodi_shared.activity), since watched episodes are often deleted at
+# once. Shows whose next episode is already part-way are left out (they are in "Continue watching").
+function Get-UpNextSql([string]$Db) {
+    $code = "REGEXP_SUBSTR(item, ' S[0-9]+E[0-9]+')"
+    $show = "REGEXP_REPLACE(item, ' S[0-9]+E[0-9]+( - .*)?`$', '')"
+    $num = 'CAST(IFNULL(NULLIF({0}, ''''), ''0'') AS UNSIGNED)'
+    $s = $num -f 'e.c12'; $e = $num -f 'e.c13'
+    $after = "e.idShow = t.idShow AND IFNULL(e.playCount, 0) = 0 AND ($s > w.s OR ($s = w.s AND $e > w.e))"
+    return ("SELECT t.c00, t.idShow, LPAD(x.c12, 2, '0'), LPAD(x.c13, 2, '0'), IFNULL(x.c00, ''), w.last, " +
+        "(SELECT COUNT(*) FROM $Db.episode_view e WHERE $after), " +
+        "IFNULL((SELECT a.url FROM $Db.art a WHERE a.media_id = t.idShow AND a.media_type = 'tvshow' AND a.type = 'poster' LIMIT 1), '') " +
+        "FROM (SELECT shw, s, e, last FROM (SELECT $show AS shw, CAST(SUBSTRING($code, 3) AS UNSIGNED) AS s, " +
+        "CAST(SUBSTRING_INDEX($code, 'E', -1) AS UNSIGNED) AS e, DATE_FORMAT(ts, '%Y-%m-%d %H:%i') AS last, " +
+        "ROW_NUMBER() OVER (PARTITION BY $show ORDER BY ts DESC) AS rn FROM kodi_shared.activity " +
+        "WHERE kind = 'watched' AND detail = 'episode' AND ts > NOW() - INTERVAL 60 DAY AND item REGEXP ' S[0-9]+E[0-9]+') h WHERE rn = 1) w " +
+        "JOIN $Db.tvshow t ON t.c00 = w.shw " +
+        "JOIN $Db.episode_view x ON x.idEpisode = (SELECT e.idEpisode FROM $Db.episode_view e WHERE $after ORDER BY $s, $e LIMIT 1) " +
+        "WHERE IFNULL(x.resumeTimeInSeconds, 0) = 0 ORDER BY w.last DESC LIMIT 12")
+}
+
+function Get-UpNext([string]$Db) {
+    if (-not $Db -or -not (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'")) { return ,@() }
+    $rows = Rows (Get-UpNextSql $Db) @('show', 'id', 'season', 'episode', 'title', 'last', 'left', 'poster')
+    foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    return ,$rows
+}
+
 function Invoke-Script([string]$Name, [string[]]$ScriptArgs) {
     $out = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $Root $Name) @ScriptArgs 2>&1
     return @{ ok = ($LASTEXITCODE -eq 0); output = (($out | ForEach-Object { "$_" }) -join "`n") }
@@ -303,6 +335,8 @@ function Get-DemoOverview {
         library = [ordered]@{ db = 'myvideos131'; movies = 18; tvshows = 22; episodes = 41; watched_movies = 7; watched_episodes = 19 }
         in_progress = @([pscustomobject]@{ kind = 'movie'; item = 'You Can See Everything (2026)'; resume = '2310'; total = '6120'; last = '2026-11-29 21:05:00'; id = '8'; poster = '/logo.png' },
                         [pscustomobject]@{ kind = 'episode'; item = 'Reacher S03E02 - Truckin'; resume = '1500'; total = '2880'; last = '2026-11-28 22:40:00'; id = '4'; poster = $null })
+        up_next = @([pscustomobject]@{ show = 'Dark Matter (2024)'; id = '2'; season = '01'; episode = '05'; title = 'Behind the Door'; last = '2026-11-29 22:10'; left = '5'; poster = '/logo.png' },
+                    [pscustomobject]@{ show = 'The Bear'; id = '5'; season = '04'; episode = '03'; title = 'Scallop'; last = '2026-11-26 21:30'; left = '8'; poster = $null })
         clients = @([pscustomobject]@{ name = 'KODI SALA'; ip = '192.168.1.216'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.6'; last_seen = (Get-Date -Format 'yyyy-MM-dd HH:mm'); mins = '2'
                                        np_title = 'You Can See Everything (2026)'; np_position = '3190'; np_total = '6120'; np_paused = '0'; np_age = '20'; np_open = 'movie:3'; np_poster = '/logo.png'; np_fanart = ''; addon_status = 'OK | helper last looked 21:40:12'; status_mins = '1' },
                     [pscustomobject]@{ name = 'KODI PAIS'; ip = '192.168.1.212'; kodi_version = '21.2'; db_name = 'myvideos131'; addon_version = '1.3.0'; last_seen = '2026-11-28 18:10'; mins = '190'; addon_status = "Problems: new titles: ValueError('example') | helper last looked 18:09:58"; status_mins = '190' })

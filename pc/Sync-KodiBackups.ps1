@@ -132,6 +132,10 @@ try {
     try { if (Get-Command Update-SlowLog -ErrorAction SilentlyContinue) { Update-SlowLog | Out-Null } }
     catch { Log "slow query log check failed: $($_.Exception.Message)" }
 
+    # Free space of the library's disks, for the forecast in the dashboard's Statistics.
+    try { if (Get-Command Save-DiskSnapshot -ErrorAction SilentlyContinue) { Save-DiskSnapshot | Out-Null } }
+    catch { Log "disk space check failed: $($_.Exception.Message)" }
+
     # Posters of the library's titles, kept so removed titles still show theirs in the dashboard.
     try { if (Get-Command Update-ArtCache -ErrorAction SilentlyContinue) { Update-ArtCache } }
     catch { Log "poster copy failed: $($_.Exception.Message)" }

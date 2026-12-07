@@ -424,6 +424,10 @@
         <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>Continue watching</h2><p>Stopped part-way. Any TV resumes from the same point.</p></div></div>
         <div class="card-b flush" style="overflow-x:auto"><table id="continueTable"></table></div>
       </div>
+      <div class="card" id="upNextCard" hidden>
+        <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-tv"/></svg></span><div><h2>Up next</h2><p>The next episode of each TV show watched in the last 60 days.</p></div></div>
+        <div class="card-b flush" style="overflow-x:auto"><table id="upNextTable"></table></div>
+      </div>
     </section>
 
     <section id="tvs" class="card">
@@ -481,6 +485,7 @@
     <section id="stats" class="card">
       <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-chart"/></svg></span><div><h2>Statistics</h2><p id="statsSub">What the house watches.</p></div></div>
       <div class="card-b">
+        <div id="statWeek" hidden style="margin-bottom:24px"><p class="section-title">Last 7 days</p><div class="kpis four" id="weekKpis"></div></div>
         <div id="statBanner" hidden></div>
         <div class="kpis four" id="statKpis" style="margin-bottom:20px"></div>
         <div class="two">
@@ -492,6 +497,7 @@
           <div><p class="section-title">Most watched genres</p><div id="statGenres"></div></div>
           <div><p class="section-title">Waiting longest to be watched</p><div id="statWaiting"></div></div>
         </div>
+        <div id="statDiskBox" hidden style="margin-top:24px"><p class="section-title">Disk space</p><div id="statDisks"></div></div>
       </div>
     </section>
 
@@ -738,6 +744,12 @@ function render() {
         <td><div style="display:flex;align-items:center;gap:10px"><div class="progress"><span style="width:${p}%;background:var(--brand)"></span></div>
         <span class="muted nowrap">${p}% · ${dur(r.resume)} of ${dur(r.total)}</span></div></td>
         <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`; }).join('') + '</tbody>';
+  const un = d.up_next || [];
+  $('#upNextCard').hidden = !un.length;
+  $('#upNextTable').innerHTML = `<thead><tr><th>TV show</th><th>Next episode</th><th class="hide-sm">Last watched</th></tr></thead><tbody>` +
+    un.map(r => `<tr class="open" tabindex="0" data-open="tvshow:${esc(r.id)}"><td><div class="t-cell">${thumb(r.poster, r.show)}<span class="strong">${esc(r.show)}</span></div></td>
+      <td><span class="strong nowrap">S${esc(r.season)}E${esc(r.episode)}</span>${r.title ? ` <span class="muted">${esc(r.title)}</span>` : ''}${+r.left > 1 ? ` <span class="badge">${+r.left - 1} more after it</span>` : ''}</td>
+      <td class="hide-sm muted nowrap">${esc(String(r.last).slice(0, 16))}</td></tr>`).join('') + '</tbody>';
   $('#navTvs').textContent = `${on}/${d.clients.length}`;
   $('#navBk').textContent = b.copies.length;
   $('#navBk').className = 'badge' + (p.some(x => /backup/i.test(x[1])) ? ' bad' : '');
@@ -991,6 +1003,38 @@ async function loadStats() {
       <div style="opacity:.85;font-size:13px">Added ${esc(top.added)}${(st.waiting || []).length > 1 ? ` · ${(st.waiting || []).length - 1} more below` : ''}</div></div>
       <div class="big">${esc(top.days)}<span>days waiting</span></div>`;
   }
+  // Last 7 days (from the history) and the disks with the forecast of when they are full.
+  const bytes = n => Math.abs(+n) >= 1099511627776 ? (Math.abs(+n) / 1099511627776).toFixed(1) + ' TB' : Math.round(Math.abs(+n) / 1073741824) + ' GB';
+  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+  const wk = st.week;
+  $('#statWeek').hidden = !wk;
+  if (wk) {
+    const sp = wk.space;
+    $('#weekKpis').innerHTML =
+      kpi('Added', wk.added_movies + wk.added_episodes, `${plural(wk.added_movies, 'movie', 'movies')} · ${plural(wk.added_episodes, 'episode', 'episodes')}`, 'i-sparkle')
+      + kpi('Watched', wk.watched_movies + wk.watched_episodes, `${plural(wk.watched_movies, 'movie', 'movies')} · ${plural(wk.watched_episodes, 'episode', 'episodes')}`
+            + (wk.hours ? ` · ${wk.hours} h` : '') + (wk.top_show ? `<br>most: ${esc(wk.top_show.show)} (${plural(wk.top_show.episodes, 'episode', 'episodes')})` : ''), 'i-play')
+      + kpi('Removed', wk.removed_movies + wk.removed_episodes, `${plural(wk.removed_movies, 'movie', 'movies')} · ${plural(wk.removed_episodes, 'episode', 'episodes')}`, 'i-broom')
+      + kpi('Free space', !sp ? '–' : (sp.change < 0 ? '−' : sp.change > 0 ? '+' : '') + bytes(sp.change),
+            !sp ? 'measured from setup 1.5.46' : sp.days >= 7 ? 'change in 7 days' : sp.days ? `change in ${plural(sp.days, 'day', 'days')} (measured since then)` : 'measured from today', 'i-db');
+  }
+  const disks = st.disks || [];
+  $('#statDiskBox').hidden = !disks.length;
+  $('#statDisks').innerHTML = disks.map(d => {
+    const used = pct(d.total - d.free, d.total);
+    let fc;
+    if (d.full_in_days !== null && d.full_in_days !== undefined) {
+      const when = new Date(Date.now() + d.full_in_days * 86400000).toLocaleDateString('en-GB', {month: 'long', year: 'numeric'});
+      fc = `<span class="${d.full_in_days < 30 ? 'bad-t' : ''}">Full in about ${plural(d.full_in_days, 'day', 'days')} (${when})</span> at the pace of the last ${d.days} days: ${bytes(d.per_week)} less a week.`;
+    } else if (d.per_week !== null && d.per_week !== undefined) {
+      fc = `Not filling up: ${d.per_week < 0 ? bytes(d.per_week) + ' more free a week' : 'free space steady'} over the last ${d.days} days.`;
+    } else {
+      fc = `The forecast appears after 7 days of measurements${d.since ? ` (measuring since ${esc(d.since)})` : ''}.`;
+    }
+    return `<div style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap"><span class="strong">${esc(d.drive)}</span>
+      <span class="muted">${bytes(d.free)} free of ${bytes(d.total)}</span></div>
+      <div class="meter" style="margin-top:6px;height:8px"><span style="width:${used}%;${used >= 90 ? 'background:var(--bad)' : ''}"></span></div>
+      <div class="muted" style="font-size:13px;margin-top:6px">${fc}</div></div>`; }).join('');
   chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
   $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvLabel(tvName(r.client)), r => (+r.movies) + (+r.episodes), true);
   $('#statGenres').innerHTML = (st.genres || []).length ? hbars(st.genres, r => r.genre, r => +r.count)

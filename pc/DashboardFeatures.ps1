@@ -140,9 +140,108 @@ function Get-Stats {
     if (Get-Command Convert-ArtUrl -ErrorAction SilentlyContinue) {
         foreach ($r in $waiting) { $r.poster = Convert-ArtUrl $r.poster 'w154'; $r.fanart = Convert-ArtUrl $r.fanart 'w1280' }
     }
-    return [ordered]@{ available = $true; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
+    # The last 7 days and the disks: each on its own, so a problem there does not hide the rest of the page.
+    $week = $null; $disks = @()
+    if ($act) { try { $week = Get-WeekSummary $details } catch { } }
+    try { $disks = Get-DiskForecast } catch { }
+    return [ordered]@{ available = $true; week = $week; disks = $disks; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
                        episode_hours = [math]::Round(([double]$h[1] + [double]$h[3]) / 3600, 1)
                        added = $added; watched = $watched; by_tv = $byTv; genres = $topGenres; waiting = $waiting }
+}
+
+# ---------------------------------------------------------------- disk space and the last 7 days
+# The disks that hold the library (the roots of the shares), with their free space now.
+function Get-MediaDrives {
+    $roots = @()
+    foreach ($s in (Get-Shares)) { try { $r = [IO.Path]::GetPathRoot($s); if ($r -and $roots -notcontains $r.ToUpper()) { $roots += $r.ToUpper() } } catch { } }
+    $out = @()
+    foreach ($r in $roots) {
+        try {
+            $d = New-Object IO.DriveInfo $r
+            if ($d.IsReady) { $out += [pscustomobject]@{ drive = $r.TrimEnd('\'); free = [int64]$d.AvailableFreeSpace; total = [int64]$d.TotalSize } }
+        } catch { }
+    }
+    return ,$out
+}
+
+# The free space of each disk, one row a day (the last measurement of the day), kept for a year. Written by the
+# agent and when the Statistics page opens.
+function Save-DiskSnapshot {
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'disk_space'")) { return 0 }
+    $n = 0
+    foreach ($d in (Get-MediaDrives)) {
+        Q ("REPLACE INTO kodi_shared.disk_space (day, drive, free_bytes, total_bytes) VALUES " +
+           "(CURDATE(), '$(ConvertTo-SqlText $d.drive 8)', $($d.free), $($d.total))") | Out-Null
+        $n++
+    }
+    if ($n) { Q "DELETE FROM kodi_shared.disk_space WHERE day < CURDATE() - INTERVAL 400 DAY" | Out-Null }
+    return $n
+}
+
+# Least squares over (day, free bytes): how many bytes a day the free space goes down (negative: it grows).
+function Get-DiskTrend($Points) {
+    $n = $Points.Count
+    if ($n -lt 2) { return $null }
+    $sx = 0.0; $sy = 0.0; $sxx = 0.0; $sxy = 0.0
+    foreach ($p in $Points) { $sx += $p[0]; $sy += $p[1]; $sxx += $p[0] * $p[0]; $sxy += $p[0] * $p[1] }
+    $den = $n * $sxx - $sx * $sx
+    if ($den -eq 0) { return $null }
+    return -(($n * $sxy - $sx * $sy) / $den)
+}
+
+# Per disk: free and total space, and when it is full at the pace of the last 60 days (needs 7 days of measurements).
+function Get-DiskForecast {
+    $hasTable = $false
+    try { $hasTable = (Save-DiskSnapshot) -gt 0 } catch { }
+    $res = @()
+    foreach ($d in (Get-MediaDrives)) {
+        $pts = @(); $since = ''
+        if ($hasTable) {
+            foreach ($r in (Q ("SELECT DATEDIFF(day, CURDATE()), free_bytes, day FROM kodi_shared.disk_space " +
+                               "WHERE drive = '$(ConvertTo-SqlText $d.drive 8)' AND day > CURDATE() - INTERVAL 60 DAY ORDER BY day"))) {
+                $pts += ,@([double]$r[0], [double]$r[1])
+                if (-not $since) { $since = $r[2] }
+            }
+        }
+        $span = if ($pts.Count) { [int](-$pts[0][0]) } else { 0 }
+        $perDay = $null; $fullIn = $null
+        if ($pts.Count -ge 3 -and $span -ge 7) {
+            $perDay = Get-DiskTrend $pts
+            if ($perDay -gt 0) { $fullIn = [int][math]::Floor($d.free / $perDay) }
+        }
+        $res += [pscustomobject]@{ drive = $d.drive; free = $d.free; total = $d.total; since = $since; days = $span
+                                   per_week = $(if ($null -ne $perDay) { [int64]($perDay * 7) } else { $null }); full_in_days = $fullIn }
+    }
+    return ,$res
+}
+
+# The last 7 days: added, watched and removed, hours watched, the show watched most and the change in free space.
+function Get-WeekSummary([bool]$Details) {
+    $w = "kind = 'watched' AND item NOT LIKE 'plugin://%'"
+    $r = (Q ("SELECT IFNULL(SUM(kind = 'added' AND detail = 'movie'), 0), IFNULL(SUM(kind = 'added' AND detail = 'episode'), 0), " +
+             "IFNULL(SUM($w AND detail = 'movie'), 0), IFNULL(SUM($w AND detail = 'episode'), 0), " +
+             $(if ($Details) { "IFNULL(SUM(IF($w, runtime, 0)), 0) " } else { "0 " }) +
+             "FROM kodi_shared.activity WHERE ts > NOW() - INTERVAL 7 DAY"))[0]
+    $rm = (Q ("SELECT IFNULL(SUM(tbl = 'movie'), 0), IFNULL(SUM(tbl = 'episode'), 0) FROM kodi_shared.delete_log " +
+              "WHERE blocked = 0 AND tbl IN ('movie', 'episode') AND ts > NOW() - INTERVAL 7 DAY"))[0]
+    $top = $null
+    try {
+        $t = Q ("SELECT REGEXP_REPLACE(item, ' S[0-9]+E[0-9]+( - .*)?`$', ''), COUNT(*) FROM kodi_shared.activity " +
+                "WHERE $w AND detail = 'episode' AND ts > NOW() - INTERVAL 7 DAY GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 1")
+        if ($t) { $top = [pscustomobject]@{ show = $t[0][0]; episodes = [int]$t[0][1] } }
+    } catch { }
+    $space = $null
+    try {
+        if (Q "SHOW TABLES FROM kodi_shared LIKE 'disk_space'") {
+            $s = Q ("SELECT SUM(n.free_bytes - o.free_bytes), DATEDIFF(CURDATE(), MIN(o.day)) FROM kodi_shared.disk_space n " +
+                    "JOIN kodi_shared.disk_space o ON o.drive = n.drive AND o.day = (SELECT MIN(day) FROM kodi_shared.disk_space " +
+                    "WHERE drive = n.drive AND day >= CURDATE() - INTERVAL 7 DAY) WHERE n.day = CURDATE()")
+            if ($s -and "$($s[0][0])" -match '^-?\d+$') { $space = [pscustomobject]@{ change = [int64]$s[0][0]; days = [int]$s[0][1] } }
+        }
+    } catch { }
+    return [ordered]@{ added_movies = [int]$r[0]; added_episodes = [int]$r[1]; watched_movies = [int]$r[2]; watched_episodes = [int]$r[3]
+                       hours = [math]::Round([double]$r[4] / 3600, 1); removed_movies = [int]$rm[0]; removed_episodes = [int]$rm[1]
+                       top_show = $top; space = $space }
 }
 
 # ---------------------------------------------------------------- suggested cleanup
@@ -467,6 +566,10 @@ function Get-DemoStats {
     $months = 0..11 | ForEach-Object { (Get-Date).AddMonths(-11 + $_).ToString('yyyy-MM') }
     $i = 0
     return [ordered]@{ available = $true; movie_hours = 41.5; episode_hours = 96.2
+        week = [ordered]@{ added_movies = 3; added_episodes = 11; watched_movies = 2; watched_episodes = 9; hours = 11.5; removed_movies = 1; removed_episodes = 6
+                           top_show = [pscustomobject]@{ show = 'Reacher'; episodes = 4 }; space = [pscustomobject]@{ change = -48318382080; days = 7 } }
+        disks = @([pscustomobject]@{ drive = 'G:'; free = 412316860416; total = 4000787030016; since = '2026-10-08'; days = 60; per_week = 21474836480; full_in_days = 134 },
+                  [pscustomobject]@{ drive = 'H:'; free = 1610612736000; total = 2000398934016; since = '2026-12-04'; days = 3; per_week = $null; full_in_days = $null })
         added = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 3) % 7 + 1); episodes = [string](($i * 5) % 11 + 2) } })
         watched = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 2) % 5); episodes = [string](($i * 7) % 13) } })
         by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' })

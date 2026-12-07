@@ -129,6 +129,16 @@ ALTER TABLE activity
   ADD COLUMN IF NOT EXISTS genre   VARCHAR(255) NULL,
   ADD COLUMN IF NOT EXISTS runtime INT NULL;
 
+-- Free space of each disk that holds the library, one row a day (written by the PC: agent and dashboard), for the
+-- forecast of when a disk is full and the change in the last 7 days (setup 1.5.46).
+CREATE TABLE IF NOT EXISTS disk_space (
+  day         DATE NOT NULL,
+  drive       VARCHAR(8) NOT NULL,
+  free_bytes  BIGINT NOT NULL,
+  total_bytes BIGINT NOT NULL,
+  PRIMARY KEY (day, drive)
+) ENGINE=InnoDB;
+
 -- Mass-delete guard limits (per library table, within a window of minutes).
 -- MyISAM on purpose: it ignores ROLLBACK, so the record of a blocked attempt survives.
 CREATE TABLE IF NOT EXISTS guard_config (

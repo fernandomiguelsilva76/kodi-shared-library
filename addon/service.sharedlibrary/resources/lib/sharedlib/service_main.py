@@ -22,6 +22,10 @@ STARTUP_RETRY_SECONDS = 5
 # the networks once, when it starts; if Android has none yet, the list is empty and Kodi skips the wait. It only
 # helps when the network is known but not connected yet.
 WAIT_FOR_NETWORK_SECONDS = 30
+# Setting 'video_buffer': the memory Kodi uses to read a video ahead (Kodi's "filecache.memorysize", Settings >
+# Services > Caching, in MB). Kodi's own 20 MB is 2-3 s of a 4K file over the network; 0 = leave Kodi's value.
+VIDEO_BUFFER_MB = (0, 64, 128, 256)
+KODI_DEFAULT_BUFFER_MB = 20
 
 
 class Service(xbmc.Monitor):
@@ -100,6 +104,10 @@ class Service(xbmc.Monitor):
             self.ensure_wait_for_network()
         except Exception as e:
             kodi.log('Could not check Kodi\'s "Wait for network": %r' % e, xbmc.LOGWARNING)
+        try:
+            self.ensure_video_buffer()
+        except Exception as e:
+            kodi.log('Could not set the video buffer: %r' % e, xbmc.LOGWARNING)
         loops = 0
         every = max(1, TICK_SECONDS // LOOP_SECONDS)
         while not self.abortRequested():
@@ -429,6 +437,29 @@ class Service(xbmc.Monitor):
         kodi.log('Kodi\'s "Wait for network" set from %d to %d s' % (current, WAIT_FOR_NETWORK_SECONDS))
         self.wait_for_network_set = True
         return True
+
+    def ensure_video_buffer(self):
+        """Sets Kodi's video buffer to the size chosen in the add-on settings. Only when the choice changes (or the
+        first time), so a value set by hand in Kodi's own settings afterwards stays. Returns True when it changed it."""
+        idx = kodi.setting_int('video_buffer', 2)
+        want = VIDEO_BUFFER_MB[idx] if 0 <= idx < len(VIDEO_BUFFER_MB) else VIDEO_BUFFER_MB[2]
+        applied = (kodi.load_json('video_buffer.json') or {}).get('applied')
+        if want == applied:
+            return False
+        if want == 0 and not applied:
+            kodi.save_json('video_buffer.json', {'applied': 0})
+            return False
+        target = want or KODI_DEFAULT_BUFFER_MB      # "Kodi's own": back to Kodi's default
+        try:
+            current = int((kodi.rpc('Settings.GetSettingValue', {'setting': 'filecache.memorysize'}) or {}).get('value'))
+        except (TypeError, ValueError, kodi.RpcError):
+            return False    # setting not there (other Kodi version): nothing to do
+        changed = current != target
+        if changed:
+            kodi.rpc('Settings.SetSettingValue', {'setting': 'filecache.memorysize', 'value': target})
+            kodi.log("Kodi's video buffer set from %d to %d MB" % (current, target))
+        kodi.save_json('video_buffer.json', {'applied': want})
+        return changed
 
     def missed_library_message(self):
         return ('The network came up a moment after Kodi started, so Kodi could not open the shared library and it '

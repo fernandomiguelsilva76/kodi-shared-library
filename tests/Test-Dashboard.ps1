@@ -361,6 +361,68 @@ Write-Host 'checked playing art'
     if (-not (Update-SlowLog) -or ($script:dgSql | Where-Object { $_ -like 'SET GLOBAL*' })) { Write-Host "FAIL Update-SlowLog set again while already on: $($script:dgSql -join ' ; ')"; $script:fail++ }
 }
 Write-Host 'checked slow query log'
+# ---------------------------------------------------------------- disk forecast, last 7 days, up next (setup 1.5.46)
+& {
+    # The trend: free space going down 100 bytes a day.
+    $t = Get-DiskTrend @(@(-10.0, 1000.0), @(-5.0, 500.0), @(0.0, 0.0))
+    if ([math]::Abs($t - 100) -gt 0.001) { Write-Host "FAIL Get-DiskTrend: $t"; $script:fail++ }
+    if ($null -ne (Get-DiskTrend @(,@(0.0, 5.0)))) { Write-Host 'FAIL Get-DiskTrend with one point'; $script:fail++ }
+
+    # 11 days of measurements, 10 GB less a day, 500 GB free now: full in 50 days. The snapshot is saved first.
+    $script:dkSql = @()
+    function Get-MediaDrives { return ,@([pscustomobject]@{ drive = 'G:'; free = [int64]500GB; total = [int64]4000GB }) }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:dkSql += $Sql
+        if ($Sql -like 'SHOW TABLES*disk_space*') { return ,@(,@('disk_space')) }
+        if ($Sql -like 'SELECT DATEDIFF(day, CURDATE())*') {
+            return ,@(-10..0 | ForEach-Object { ,@("$_", "$([int64]500GB - [int64]10GB * $_)", (Get-Date).AddDays($_).ToString('yyyy-MM-dd')) })
+        }
+        return ,@()
+    }
+    $f = Get-DiskForecast
+    if ($f.Count -ne 1 -or $f[0].full_in_days -ne 50 -or $f[0].days -ne 10 -or $f[0].per_week -ne [int64]70GB -or
+        -not ($script:dkSql | Where-Object { $_ -like "REPLACE INTO kodi_shared.disk_space*'G:', $([int64]500GB), $([int64]4000GB))" })) {
+        Write-Host "FAIL Get-DiskForecast: $(ConvertTo-Json $f -Compress) / $($script:dkSql -join ' ; ')"; $script:fail++
+    }
+    # Only 3 days measured: no forecast yet.
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like 'SHOW TABLES*disk_space*') { return ,@(,@('disk_space')) }
+        if ($Sql -like 'SELECT DATEDIFF(day, CURDATE())*') { return ,@(-3..0 | ForEach-Object { ,@("$_", '1000', (Get-Date '2026-12-04').AddDays($_).ToString('yyyy-MM-dd')) }) }
+        return ,@()
+    }
+    $f = Get-DiskForecast
+    if ($null -ne $f[0].full_in_days -or $null -ne $f[0].per_week -or $f[0].since -ne '2026-12-01') { Write-Host "FAIL Get-DiskForecast too soon: $(ConvertTo-Json $f -Compress)"; $script:fail++ }
+
+    # Last 7 days.
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like "SELECT IFNULL(SUM(kind = 'added'*") { return ,@(,@('3', '11', '2', '9', '41400')) }
+        if ($Sql -like 'SELECT IFNULL(SUM(tbl*') { return ,@(,@('1', '6')) }
+        if ($Sql -like 'SELECT REGEXP_REPLACE*') { return ,@(,@('Reacher', '4')) }
+        if ($Sql -like 'SHOW TABLES*disk_space*') { return ,@(,@('disk_space')) }
+        if ($Sql -like 'SELECT SUM(n.free_bytes*') { return ,@(,@('-48318382080', '7')) }
+        return ,@()
+    }
+    $w = Get-WeekSummary $true
+    if ($w.added_episodes -ne 11 -or $w.watched_episodes -ne 9 -or $w.hours -ne 11.5 -or $w.removed_episodes -ne 6 -or
+        $w.top_show.show -ne 'Reacher' -or $w.space.change -ne -48318382080 -or $w.space.days -ne 7) {
+        Write-Host "FAIL Get-WeekSummary: $(ConvertTo-Json $w -Compress -Depth 4)"; $script:fail++
+    }
+
+    # Up next: the regular expression reaches MariaDB intact, and one show is still a list in JSON.
+    $sql = Get-UpNextSql 'myvideos131'
+    if ($sql -notmatch [regex]::Escape("' S[0-9]+E[0-9]+( - .*)?$'") -or $sql -notmatch 'ROW_NUMBER\(\) OVER' -or $sql -notmatch 'INTERVAL 60 DAY') {
+        Write-Host "FAIL Get-UpNextSql: $sql"; $script:fail++
+    }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like 'SHOW TABLES*activity*') { return ,@(,@('activity')) }
+        if ($Sql -like 'SELECT t.c00*') { return ,@(,@('Reacher', '4', '03', '03', 'Ghosts', '2026-12-06 22:10', '5', '')) }
+        return ,@()
+    }
+    $un = Get-UpNext 'myvideos131'
+    $json = ConvertTo-Json @{ up_next = $un } -Compress
+    if ($json -notlike '{"up_next":`[{*"show":"Reacher"*}`]}') { Write-Host "FAIL Get-UpNext: $json"; $script:fail++ }
+}
+Write-Host 'checked disk forecast, last 7 days and up next'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

@@ -22,15 +22,18 @@ FOCUS_PROPERTY = 'sharedlibrary.firstunwatched.focus'   # what it saw (and did) 
 VIEW_IDS = (50, 51, 52, 53, 54, 55, 500, 501, 502)
 FOCUS_WINDOW = 5.0    # seconds after entering a folder in which a lost focus is given back to the list
 POLL = 0.3
+OFF_POLL = 10.0      # seconds between looks while the option is off (it only checks whether it was turned on)
 SETTLE = 0.4          # seconds after the list is shown, so Kodi's own selection comes first
 GIVE_UP = 3.0         # seconds after entering a folder: later, the cursor is the user's
 
 # Whether the helper runs (time of its last look), for the status the service reports to the PC.
-_stats = {'alive': ''}
+_stats = {'alive': '', 'off': False}
 
 
 def status():
-    return ('helper last looked %s' % _stats['alive']) if _stats['alive'] else 'helper not running'
+    if not _stats['alive']:
+        return 'helper not running'
+    return ('first unwatched option off' if _stats['off'] else 'helper last looked %s' % _stats['alive'])
 
 
 def _label(name):
@@ -80,11 +83,15 @@ class Helper(object):
 
     def run(self):
         last, entered, done, focus_done = None, 0.0, True, True
-        while not self.monitor.waitForAbort(POLL):
+        wait = POLL
+        while not self.monitor.waitForAbort(wait):
             try:
                 self.home.setProperty(ALIVE_PROPERTY, time.strftime('%H:%M:%S'))
                 _stats['alive'] = time.strftime('%H:%M:%S')
-                if not kodi.setting_bool('fix_first_unwatched', True) or self.home.getProperty(PAUSE_PROPERTY):
+                # Option off: only look every 10 s whether it was turned back on (no work 3 times a second).
+                _stats['off'] = not kodi.setting_bool('fix_first_unwatched', True)
+                wait = OFF_POLL if _stats['off'] else POLL
+                if _stats['off'] or self.home.getProperty(PAUSE_PROPERTY):
                     last = None
                     continue
                 if not xbmc.getCondVisibility('Window.IsActive(videos)'):
