@@ -80,7 +80,8 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Last 7 days* and *Disk space* (setup 1.5.46), in Statistics: what was added, watched and removed in the last week, the change in free space, and for each disk of the library when it is full at the current pace (measured every day; the forecast appears after 7 days).
 - *Up next* (setup 1.5.46), on the main page and the phone: the next episode in the library of each TV show watched in the last 60 days.
 - *Posters* (setup 1.5.47): *Continue watching* and *Up next* are rows of posters, and the *Library* can show posters or a list (the choice is remembered in the browser).
-- *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). To check now, use **Check for updates** at the top of the page.
+- *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). To check now, use **Check for updates** in the **⋯** menu at the top of the page.
+- *Groups* (setup 1.5.49): the menu shows one group of cards at a time (Home, Library, Statistics, Downloads, Cleanup & files, TVs, Backups, History, Settings) instead of one long page.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
   files), asks the TVs for a library clean and, optionally, stops monitoring them in Radarr/Sonarr.
@@ -118,7 +119,7 @@ them through the shared database.
 your browser (this PC only, `http://localhost:8790`) with the library (searchable), the TVs, the library updates,
 the safeguards and the backups, including **restore** with confirmation. It asks for administrator rights, needs no
 internet, and runs all the time: setup 1.5.13 starts it when you sign in to Windows (and again within 5 minutes
-if it ever stops), so the Start menu entry just opens the page. A copy started by hand stops with its Stop button or
+if it ever stops), so the Start menu entry just opens the page. A copy started by hand stops with *Stop the dashboard* (in the **⋯** menu) or
 an hour after its page was closed (an open page, even in a background
 tab, keeps it running). The phone version is restarted within 5 minutes if it ever stops. Both write when they
 start and stop, and why, to `dashboard.log` in `C:\ProgramData\KodiSharedLibrary`. Restore puts back the library only; the

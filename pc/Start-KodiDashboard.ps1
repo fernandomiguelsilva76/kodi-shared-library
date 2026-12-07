@@ -519,6 +519,8 @@ if ($ReadOnlyServer -and -not $Demo -and -not (Get-DashConfig).phone.enabled) { 
 $html = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'dashboard.html'), [Text.Encoding]::UTF8)
 $page = $html.Replace('__TOKEN__', $(if ($ReadOnlyServer) { '' } else { $Token })).Replace('__READONLY__', $(if ($ReadOnlyServer) { 'true' } else { 'false' })).Replace('__ALWAYSON__', $(if ($AlwaysOn) { 'true' } else { 'false' })).Replace('__APPVERSION__', $AppVersion)
 $logoPath = Join-Path $PSScriptRoot 'logo.png'
+# Run from the repository (demo / development): the add-on's copy of the logo.
+if (-not (Test-Path $logoPath)) { $logoPath = Join-Path $PSScriptRoot '..\addon\service.sharedlibrary\resources\logo.png' }
 $logo = $null   # assigned directly: an if-expression would unroll the byte[] into object[]
 if (Test-Path $logoPath) { $logo = [IO.File]::ReadAllBytes($logoPath) }
 

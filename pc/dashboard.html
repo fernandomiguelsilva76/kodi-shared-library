@@ -44,7 +44,14 @@
   .appbar h1 { font-size: 16px; font-weight: 650; margin: 0; line-height: 1.2; }
   .appbar .sub { color: var(--muted); font-size: 12px; }
   .appbar .spacer { flex: 1; }
-  .appbar .updated { color: var(--muted); font-size: 12px; }
+  .appbar .updated { color: var(--muted); font-size: 12px; font-weight: 500; }
+  .btn.soft { background: var(--brand-soft); border-color: transparent; color: var(--brand-strong); font-weight: 600; }
+  .btn.soft:hover { filter: brightness(1.12); }
+  .menu { position: relative; }
+  .menu > summary { list-style: none; } .menu > summary::-webkit-details-marker { display: none; }
+  .menu-pop { position: absolute; right: 0; top: calc(100% + 6px); min-width: 220px; padding: 6px; display: flex; flex-direction: column; gap: 2px;
+              background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 12px 32px rgba(0, 0, 0, .3); z-index: 20; }
+  .menu-pop .btn { justify-content: flex-start; width: 100%; }
 
   /* ---------- layout ---------- */
   .layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); max-width: 1320px; margin: 0 auto; }
@@ -399,6 +406,7 @@
   <symbol id="i-eyeoff" viewBox="0 0 24 24"><path d="M3 3l18 18"/><path d="M10.6 6.1A9.8 9.8 0 0 1 12 6c5 0 9 6 9 6a16 16 0 0 1-2.6 3.2M6.6 6.6C4.4 8.1 3 12 3 12s4 6 9 6c1.4 0 2.7-.4 3.9-1"/></symbol>
   <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14L4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
   <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1.1 6.2L12 17.3 6.4 20.2l1.1-6.2L3 9.6l6.2-.9z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.4"/><circle cx="12" cy="12" r="1.4"/><circle cx="19" cy="12" r="1.4"/></symbol>
   <symbol id="i-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2"/><path d="M11 18h2"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-pc" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M9 20h6M12 16v4"/></symbol>
@@ -406,39 +414,41 @@
 </svg>
 
 <header class="appbar">
-  <img src="/logo.png" alt="">
+  <img src="/logo.png" alt="" onerror="this.style.visibility='hidden'">
   <div>
     <h1>Kodi Shared Library</h1>
     <div class="sub" id="sub">Loading…</div>
   </div>
   <div class="spacer"></div>
   <span class="badge brand ro-badge">Read-only</span>
-  <span class="updated" id="updated"></span>
-  <button class="btn primary" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span class="hide-sm">New version</span></button>
-  <button class="btn ghost" id="checkUpd" title="Check for a new version of Kodi Shared Library"><svg class="i"><use href="#i-down"/></svg><span class="hide-sm">Check for updates</span></button>
-  <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="hide-sm">Refresh</span></button>
+  <button class="btn soft" id="newVersion" hidden title="A new version of Kodi Shared Library is available: see what changes and install it"><svg class="i"><use href="#i-down"/></svg><span class="txt hide-sm">New version</span></button>
+  <button class="btn ghost" id="refresh" title="Refresh now"><svg class="i"><use href="#i-refresh"/></svg><span class="updated" id="updated"></span></button>
   <a class="btn ro-badge" href="/logout">Sign out</a>
-  <button class="btn act" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg><span class="hide-sm">Stop</span></button>
+  <!-- Rarely used: in a small menu instead of the bar. -->
+  <details class="menu act" id="moreMenu">
+    <summary class="btn ghost" title="More" aria-label="More"><svg class="i"><use href="#i-more"/></svg></summary>
+    <div class="menu-pop">
+      <button class="btn ghost" id="checkUpd" title="Check for a new version of Kodi Shared Library"><svg class="i"><use href="#i-down"/></svg>Check for updates</button>
+      <button class="btn ghost" id="stop" title="Stops this dashboard. Open it again from the Start menu."><svg class="i"><use href="#i-power"/></svg>Stop the dashboard</button>
+    </div>
+  </details>
 </header>
 
 <div class="layout">
   <nav class="side" aria-label="Sections">
-    <a href="#overview" class="on"><svg class="i"><use href="#i-home"/></svg>Overview</a>
-    <a href="#tvs"><svg class="i"><use href="#i-tv"/></svg>TVs <span class="badge" id="navTvs"></span></a>
-    <a href="#updates"><svg class="i"><use href="#i-refresh"/></svg>Library updates</a>
-    <a href="#safeguards"><svg class="i"><use href="#i-shield"/></svg>Safeguards</a>
-    <a href="#backups"><svg class="i"><use href="#i-db"/></svg>Backups <span class="badge" id="navBk"></span></a>
+    <a href="#home" class="on"><svg class="i"><use href="#i-home"/></svg>Home</a>
+    <a href="#library"><svg class="i"><use href="#i-film"/></svg>Library</a>
     <a href="#stats"><svg class="i"><use href="#i-chart"/></svg>Statistics</a>
     <a href="#downloads"><svg class="i"><use href="#i-down"/></svg>Downloads</a>
-    <a href="#cleanup"><svg class="i"><use href="#i-broom"/></svg>Cleanup</a>
-    <a href="#filehealth"><svg class="i"><use href="#i-heart"/></svg>File health</a>
+    <a href="#cleanup"><svg class="i"><use href="#i-broom"/></svg>Cleanup &amp; files</a>
+    <a href="#tvs"><svg class="i"><use href="#i-tv"/></svg>TVs <span class="badge" id="navTvs"></span></a>
+    <a href="#backups"><svg class="i"><use href="#i-db"/></svg>Backups <span class="badge" id="navBk"></span></a>
     <a href="#history"><svg class="i"><use href="#i-clock"/></svg>History</a>
-    <a href="#library"><svg class="i"><use href="#i-film"/></svg>Library</a>
     <a href="#settings"><svg class="i"><use href="#i-gear"/></svg>Settings</a>
   </nav>
 
   <main>
-    <section id="overview" style="display:flex;flex-direction:column;gap:16px">
+    <section id="overview" data-page="home" style="display:flex;flex-direction:column;gap:16px">
       <div id="demo" class="demo" hidden>Demo data: nothing here is real and no action changes anything.</div>
       <div id="health" class="health ok"></div>
       <div class="kpis" id="kpis"></div>
@@ -456,12 +466,12 @@
       </div>
     </section>
 
-    <section id="tvs" class="card">
+    <section id="tvs" class="card" data-page="tvs">
       <div class="card-h"><span class="ic "><svg class="i"><use href="#i-tv"/></svg></span><div><h2>TVs</h2><p>Each TV checks in every 5 minutes while Kodi is open.</p></div></div>
       <div class="card-b flush scroll"><table id="tvTable"></table></div>
     </section>
 
-    <div class="two">
+    <div class="two" data-page="tvs">
       <section id="updates" class="card">
         <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-refresh"/></svg></span><div><h2>Library updates</h2><p>Whichever TV is on runs them, never two at once.</p></div></div>
         <div class="card-b">
@@ -490,7 +500,7 @@
       </section>
     </div>
 
-    <section id="backups" class="card">
+    <section id="backups" class="card" data-page="backups">
       <div class="card-h"><span class="ic violet"><svg class="i"><use href="#i-db"/></svg></span><div><h2>Backups</h2><p id="bkSub">Copies of the library kept on this PC.</p></div>
         <div class="actions"><span id="agentBadge"></span>
           <button class="btn primary act" id="bkNow"><svg class="i"><use href="#i-db"/></svg>Back up now</button></div></div>
@@ -508,7 +518,7 @@
       </div>
     </section>
 
-    <section id="stats" class="card">
+    <section id="stats" class="card" data-page="stats">
       <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-chart"/></svg></span><div><h2>Statistics</h2><p id="statsSub">What the house watches.</p></div></div>
       <div class="card-b">
         <div id="statWeek" hidden style="margin-bottom:24px"><p class="section-title">Last 7 days</p><div class="kpis four" id="weekKpis"></div></div>
@@ -527,7 +537,7 @@
       </div>
     </section>
 
-    <section id="downloads" class="card">
+    <section id="downloads" class="card" data-page="downloads">
       <div class="card-h"><span class="ic teal"><svg class="i"><use href="#i-down"/></svg></span><div><h2>Downloads</h2><p>From Radarr and Sonarr: coming soon and downloading now.</p></div>
         <div class="actions"><button class="btn ghost" id="arrRefresh"><svg class="i"><use href="#i-refresh"/></svg>Refresh</button></div></div>
       <div class="two" style="gap:0">
@@ -536,7 +546,7 @@
       </div>
     </section>
 
-    <section id="cleanup" class="card">
+    <section id="cleanup" class="card" data-page="cleanup">
       <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-broom"/></svg></span><div><h2>Suggested cleanup</h2><p>Watched a while ago and taking space. Removing moves the files to the Recycle Bin.</p></div></div>
       <div class="toolbar">
         <label>Watched more than <select id="clDays"><option value="30">30 days</option><option value="90" selected>90 days</option><option value="180">6 months</option><option value="365">1 year</option></select> ago</label>
@@ -548,7 +558,7 @@
       <div class="scroll" style="max-height:480px"><table id="clTable"></table></div>
     </section>
 
-    <section id="filehealth" class="card">
+    <section id="filehealth" class="card" data-page="cleanup">
       <div class="card-h"><span class="ic rose"><svg class="i"><use href="#i-heart"/></svg></span><div><h2>File health</h2><p id="hlSub">Missing files, duplicates, subtitles and files the library does not know.</p></div>
         <div class="actions"><button class="btn primary" id="hlRun">Check now</button></div></div>
       <div class="toolbar"><div class="seg" id="hlSeg">
@@ -557,7 +567,7 @@
       <div class="scroll" style="max-height:440px"><table id="hlTable"><tbody><tr><td class="empty">Press "Check now" (it reads every file, so it can take a minute on big libraries).</td></tr></tbody></table></div>
     </section>
 
-    <section id="history" class="card">
+    <section id="history" class="card" data-page="history">
       <div class="card-h"><span class="ic violet"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>History</h2><p>Everything that happened to the library in the last year.</p></div>
         <div class="actions"><div class="seg" role="tablist" id="histSeg">
           <button data-hist="all" class="on">All</button><button data-hist="added">Added</button><button data-hist="removed">Removed</button>
@@ -572,7 +582,7 @@
       <div class="scroll" style="max-height:520px"><table id="histTable"></table></div>
     </section>
 
-    <section id="library" class="card">
+    <section id="library" class="card" data-page="library">
       <div class="card-h"><span class="ic "><svg class="i"><use href="#i-film"/></svg></span><div><h2>Library</h2><p id="libSub"></p></div>
         <div class="actions"><button class="btn ghost act" id="rtRefresh" title="Update the ratings of every title from Radarr / TMDB"><svg class="i"><use href="#i-refresh"/></svg>Refresh ratings</button>
           <div class="seg" role="tablist">
@@ -588,7 +598,7 @@
       </div>
       <div class="scroll" style="max-height:640px"><table id="titles"></table><div class="pgrid" id="titleGrid" hidden></div></div>
     </section>
-    <section id="settings" class="card">
+    <section id="settings" class="card" data-page="settings">
       <div class="card-h"><span class="ic solid"><svg class="i"><use href="#i-gear"/></svg></span><div><h2>Settings</h2><p>Only on this PC. Keys and the PIN are kept in a folder only administrators can read.</p></div></div>
       <div class="svc-grid">
         <div class="svc">
@@ -744,7 +754,8 @@ function render() {
   document.title = `Kodi Shared Library${d.server.version ? ' ' + d.server.version : ''}`;
   $('#foot').textContent = `Kodi Shared Library ${d.server.version && d.server.version !== 'dev' ? 'v' + d.server.version : '(development)'} · ` +
     `${READONLY ? 'read-only view' : 'full dashboard on this PC'} · ${d.server.computer}`;
-  $('#updated').textContent = 'Updated ' + d.server.now.slice(11);
+  $('#updated').textContent = d.server.now.slice(11);
+  $('#refresh').title = `Updated at ${d.server.now.slice(11)}. Refresh now`;
   $('#demo').hidden = !d.server.demo;
 
   const p = problems(d), level = p.some(x => x[0] === 'bad') ? 'bad' : p.length ? 'warn' : 'ok';
@@ -1479,7 +1490,7 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => {
 });
 $('#filter').oninput = renderTitles; $('#watchFilter').onchange = renderTitles;
 
-/* highlight the section in view */
+/* the menu: which group of cards is shown */
 const links = [...document.querySelectorAll('nav.side a')];
 // Kodi names its library database MyVideos + schema number (131 = Kodi 21); show the Kodi version instead.
 const KODI_DB = {119: 19, 121: 20, 131: 21};
@@ -1489,13 +1500,21 @@ function libraryLabel(db) {
   return KODI_DB[m[1]] ? `Kodi ${KODI_DB[m[1]]} library` : 'Kodi library';
 }
 const nav = document.querySelector('nav.side');
-const spy = new IntersectionObserver(es => es.forEach(en => {
-  if (!en.isIntersecting) return;
-  links.forEach(a => a.classList.toggle('on', a.getAttribute('href') === '#' + en.target.id));
+// One group of cards at a time (the menu picks it), instead of one long page. The address keeps the group
+// (#library, #stats...), so a refresh or a link opens it; the old section names still work (#filehealth, #updates...).
+const PAGE_OF = {home: 'home', overview: 'home', library: 'library', stats: 'stats', downloads: 'downloads', cleanup: 'cleanup',
+  filehealth: 'cleanup', tvs: 'tvs', updates: 'tvs', safeguards: 'tvs', backups: 'backups', history: 'history', settings: 'settings'};
+function showPage() {
+  const id = location.hash.slice(1), page = PAGE_OF[id] || 'home';
+  document.querySelectorAll('main [data-page]').forEach(el => { el.hidden = el.dataset.page !== page; });
+  links.forEach(a => a.classList.toggle('on', PAGE_OF[a.getAttribute('href').slice(1)] === page));
+  const target = document.getElementById(id);
+  if (target && PAGE_OF[id] !== id) target.scrollIntoView({block: 'start', behavior: 'instant'}); else window.scrollTo({top: 0, behavior: 'instant'});
   const on = links.find(a => a.classList.contains('on'));
   if (on && nav.scrollWidth > nav.clientWidth) nav.scrollTo({left: on.offsetLeft - (nav.clientWidth - on.offsetWidth) / 2, behavior: 'smooth'});
-}), {rootMargin: '-30% 0px -60% 0px'});
-['overview', 'tvs', 'updates', 'safeguards', 'backups', 'stats', 'downloads', 'cleanup', 'filehealth', 'history', 'library', 'settings'].forEach(id => spy.observe(document.getElementById(id)));
+}
+window.addEventListener('hashchange', showPage);
+showPage();
 
 /* ---------- new version ---------- */
 let upd = null;
@@ -1504,7 +1523,7 @@ async function checkUpdate(force) {
   try { upd = await api('/api/update' + (force ? '?force=1' : '')); }
   catch (e) { if (force) toast('Could not check for a new version: ' + e.message); return; }
   $('#newVersion').hidden = !upd.available;
-  if (upd.available) $('#newVersion span').textContent = 'New version ' + upd.latest;
+  if (upd.available) $('#newVersion .txt').textContent = 'New version ' + upd.latest;
   $('#checkUpd').title = `Installed: ${upd.current && upd.current !== 'dev' ? 'v' + upd.current : 'development'}. ` +
     (!upd.ok ? 'Could not check (no internet?).' : upd.available ? `Version ${upd.latest} is available.` : 'This is the latest version.') +
     (upd.checked ? ` Last checked ${upd.checked}. ` : ' ') + 'Click to check now.';
@@ -1530,6 +1549,8 @@ function showUpdate() {
   $('#updDlg').showModal();
 }
 $('#newVersion').onclick = showUpdate;
+// The "More" menu closes after a choice or a click elsewhere.
+document.addEventListener('click', e => { const m = $('#moreMenu'); if (m.open && (!e.target.closest('#moreMenu') || e.target.closest('.menu-pop button'))) m.open = false; });
 if (READONLY) $('#checkUpd').hidden = true;
 $('#checkUpd').onclick = async e => {
   const b = e.currentTarget, label = b.innerHTML;
