@@ -428,7 +428,14 @@ Write-Host 'checked disk forecast, last 7 days and up next'
 & {
     function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
     function Get-VideoDb { 'myvideos131' }
-    function Get-Shares { @() }
+    # A library folder with a new movie Kodi has not added yet (N), one it has (M), an episode and an old file.
+    $lf = Join-Path $env:TEMP ('ksl-dh-' + [guid]::NewGuid().ToString('N'))
+    New-Item -ItemType Directory -Path "$lf\MOVIES\N (2026)", "$lf\MOVIES\M (2025)", "$lf\TV\S\Season 1", "$lf\MOVIES\Old (2001)" -Force | Out-Null
+    Set-Content "$lf\MOVIES\N (2026)\N.2026.2160p.mkv" 'x'; Set-Content "$lf\MOVIES\M (2025)\m.mkv" 'x'; Set-Content "$lf\TV\S\Season 1\S.S01E03.mkv" 'x'
+    Set-Content "$lf\MOVIES\Old (2001)\old.mkv" 'x'; foreach ($p in "$lf\MOVIES\Old (2001)\old.mkv", "$lf\MOVIES\Old (2001)") {
+        (Get-Item -LiteralPath $p).CreationTime = (Get-Date).AddDays(-90); (Get-Item -LiteralPath $p).LastWriteTime = (Get-Date).AddDays(-90) }
+    function Get-Shares { @($lf) }
+    function Update-ArtCache { }
     # Movies come from our record of what entered the library: M is still in it (poster, 1080p), G was removed.
     $when = { param($h) (Get-Date).AddHours(-$h).ToString('yyyy-MM-dd HH:mm') }
     function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
@@ -436,7 +443,9 @@ Write-Host 'checked disk forecast, last 7 days and up next'
             if ($Sql -notlike "*kind = 'added' AND detail = 'movie'*" -or $Sql -notlike '*INTERVAL 30 DAY*') { throw "unexpected $Sql" }
             return ,@(@((& $when 50), 'M (2025)'), @((& $when 120), 'G (2020)'))
         }
-        if ($Sql -like '*movie_view*') { return ,@(,@('M (2025)', 'C:\nowhere\', 'm.mkv', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fp.jpg/', '1080')) }
+        if ($Sql -like '*movie_view*') { return ,@(,@('M (2025)', "nfs://pc/$(Split-Path $lf -Leaf)/MOVIES/M (2025)/", 'm.mkv', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fp.jpg/', '1080')) }
+        if ($Sql -like '*episode_view*') { return ,@() }
+        if ($Sql -like '*art_cache*') { return ,@(,@('G (2020)', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fg.jpg/')) }
         throw "unexpected $Sql"
     }
     function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
@@ -459,8 +468,9 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     }
     $h = ConvertTo-Json -InputObject (Get-ArrHistory 30) -Depth 6 | ConvertFrom-Json
     $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.quality)|$($_.size)|$($_.ok)|$($_.reason)|$([bool]$_.poster)" }) -join ';'
-    $want = 'movie|M (2025)|Movie|1080p|0|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||False;movie|F (2024)||WEBDL-720p|0|False|bad|False'
+    $want = 'movie|N (2026)|Movie - not in the library yet (added at the next library update on a TV)|2160p|3|True||False;movie|M (2025)|Movie|1080p|3|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||True;movie|F (2024)||WEBDL-720p|0|False|bad|False'
     if ($got -ne $want) { Write-Host "FAIL Get-ArrHistory: $got"; $script:fail++ }
+    Remove-Item -LiteralPath $lf -Recurse -Force
     if ($h.radarr.error -or $h.sonarr.error -or $h.library_error) { Write-Host "FAIL Get-ArrHistory error: $($h.radarr.error) $($h.sonarr.error) $($h.library_error)"; $script:fail++ }
     $one = ConvertTo-Json -InputObject (Get-DemoArrHistory 1) -Depth 6 | ConvertFrom-Json
     Assert-List $one 'items' 'demo download history, 1 day'

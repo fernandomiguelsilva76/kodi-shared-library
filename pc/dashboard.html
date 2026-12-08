@@ -1149,7 +1149,10 @@ function arrBlock(x, name) {
 }
 
 // Download history: loaded the first time the Downloads page opens (it asks Radarr and Sonarr for their history).
-let dhData = null, dhKind = 'all';
+let dhData = null, dhKind = 'all', dhSort = {key: 'date', dir: -1};
+// Sort by a column: click its header (again to reverse). Text compares A-Z; numbers and dates by value.
+const DH_COLS = [['date', 'When'], ['title', 'Title'], ['quality', 'Quality', 'hide-sm'], ['size', 'Size', 'num hide-sm'], ['ok', 'Result']];
+const dhVal = (i, k) => k === 'size' ? +i.size || 0 : k === 'ok' ? (i.ok ? 1 : 0) : k === 'quality' ? (parseInt(i.quality) || 0) : String(i[k] || '').toLowerCase();
 async function loadDlHistory() { dhData = await api('/api/arr/history?days=' + $('#dhDays').value); renderDlHistory(); }
 function renderDlHistory() {
   const d = dhData; if (!d) return;
@@ -1157,10 +1160,12 @@ function renderDlHistory() {
     .concat(d.library_error ? [`Could not read the library: ${esc(d.library_error)}`] : []);
   const all = d.items || [];
   const none = !all.length && !(d.radarr && d.radarr.configured) && !(d.sonarr && d.sonarr.configured);
-  const rows = all.filter(i => dhKind === 'all' || (dhKind === 'failed' ? !i.ok : i.kind === dhKind));
+  const rows = all.filter(i => dhKind === 'all' || (dhKind === 'failed' ? !i.ok : i.kind === dhKind))
+    .sort((a, b) => { const x = dhVal(a, dhSort.key), y = dhVal(b, dhSort.key);
+      return (x < y ? -1 : x > y ? 1 : (a.date < b.date ? 1 : a.date > b.date ? -1 : 0) * -dhSort.dir) * dhSort.dir; });
   const ok = all.filter(i => i.ok), failed = all.length - ok.length;
   $('#dhSummary').textContent = all.length ? `${ok.length} downloaded · ${gb(ok.reduce((a, i) => a + +i.size, 0))}${failed ? ` · ${failed} failed` : ''}` : '';
-  $('#dhTable').innerHTML = `<thead><tr><th>When</th><th>Title</th><th class="hide-sm">Quality</th><th class="num hide-sm">Size</th><th>Result</th></tr></thead><tbody>` +
+  $('#dhTable').innerHTML = `<thead><tr>${DH_COLS.map(([k, t, c]) => `<th class="${c || ''} sortable" data-sort="${k}" title="Sort by ${t.toLowerCase()}" style="cursor:pointer;user-select:none">${t}${dhSort.key === k ? (dhSort.dir > 0 ? ' ▲' : ' ▼') : ''}</th>`).join('')}</tr></thead><tbody>` +
     errs.map(e => `<tr><td colspan="5"><span class="status bad">${e}</span></td></tr>`).join('') +
     (none ? `<tr><td colspan="5" class="empty">Radarr and Sonarr are not connected. ${READONLY ? '' : '<a href="#settings">Connect them</a> in Settings.'}</td></tr>` :
      rows.length ? rows.map(i => `<tr><td class="muted nowrap">${esc(i.date)}</td>
@@ -1170,6 +1175,8 @@ function renderDlHistory() {
       <td>${i.ok ? '<span class="badge ok">Downloaded</span>' : `<span class="badge bad" title="${esc(i.reason)}">Failed</span>`}</td></tr>`).join('')
      : `<tr><td colspan="5" class="empty">Nothing in this period.</td></tr>`) + '</tbody>';
 }
+$('#dhTable').addEventListener('click', e => { const th = e.target.closest('th[data-sort]'); if (!th) return;
+  const k = th.dataset.sort; dhSort = dhSort.key === k ? {key: k, dir: -dhSort.dir} : {key: k, dir: k === 'title' ? 1 : -1}; renderDlHistory(); });
 document.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => { dhKind = b.dataset.dh; document.querySelectorAll('[data-dh]').forEach(x => x.classList.toggle('on', x === b)); renderDlHistory(); });
 $('#dhDays').onchange = () => loadDlHistory().catch(e => toast('Error: ' + e.message));
 

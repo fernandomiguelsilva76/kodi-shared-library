@@ -592,20 +592,38 @@ function Get-DemoHealth {
         not_in_library = @([pscustomobject]@{ path = 'G:\MEDIA\MOVIES\Sinners 2025\Sinners.2025.2160p.mkv'; size = 18253611008; modified = '2026-11-27' }) }
 }
 
-# Movies that entered the library in the last $Days days, from kodi_shared.activity (written by the TVs' triggers when
-# Kodi adds a title): it survives the movie being removed from Radarr, and from the library after it is watched.
-# Poster, quality and file size come from the library while the movie is still there.
+# Movies downloaded in the last $Days days:
+# - what entered the library, from kodi_shared.activity (written by the TVs' triggers when Kodi adds a title): it
+#   survives the movie being removed from Radarr, and from the library after it is watched;
+# - new video files in the library folders that Kodi has not added yet (no TV has run the library update since).
+# Poster, quality and size come from the library while the movie is there; the poster afterwards from art_cache.
 function Get-AddedMovies([int]$Days) {
     $db = Get-VideoDb
-    $lib = @{}
+    $shares = Get-Shares
+    $lib = @{}; $known = @{}
     if ($db) {
+        # Keep the poster cache up to date first, so a movie removed soon after it arrives still has its poster.
+        if (-not $ReadOnlyServer) { try { Update-ArtCache } catch { } }
         $name = "CONCAT_WS(' ', m.c00, CONCAT('(', NULLIF(LEFT(m.premiered, 4), ''), ')'))"
         foreach ($r in (Q ("SELECT $name, m.strPath, m.strFileName, " +
                            "IFNULL((SELECT a.url FROM $db.art a WHERE a.media_id = m.idMovie AND a.media_type = 'movie' AND a.type = 'poster' LIMIT 1), ''), " +
                            "IFNULL((SELECT MAX(s.iVideoHeight) FROM $db.streamdetails s WHERE s.idFile = m.idFile AND s.iStreamType = 0), 0) " +
-                           "FROM $db.movie_view m"))) { if ($r) { $lib["$($r[0])"] = $r } }
+                           "FROM $db.movie_view m"))) {
+            if (-not $r) { continue }
+            $lib["$($r[0])"] = $r
+            $f = ConvertTo-LocalPath ("$($r[1])" + "$($r[2])") $shares
+            if ($f) { $known[$f.ToLower()] = $true }
+        }
+        foreach ($r in (Q "SELECT strPath, strFileName FROM $db.episode_view")) {
+            if ($r) { $f = ConvertTo-LocalPath ("$($r[0])" + "$($r[1])") $shares; if ($f) { $known[$f.ToLower()] = $true } }
+        }
     }
-    $shares = Get-Shares
+    $cached = @{}
+    try {
+        foreach ($r in (Q "SELECT title, poster FROM kodi_shared.art_cache WHERE kind = 'movie' AND IFNULL(poster, '') <> ''")) {
+            if ($r -and "$($r[1])" -ne 'NULL') { $cached["$($r[0])"] = "$($r[1])" }
+        }
+    } catch { }
     $out = New-Object System.Collections.ArrayList
     foreach ($r in (Q ("SELECT DATE_FORMAT(MAX(ts), '%Y-%m-%d %H:%i'), item FROM kodi_shared.activity WHERE kind = 'added' AND detail = 'movie' " +
                        "AND IFNULL(item, '') <> '' AND ts > NOW() - INTERVAL $Days DAY GROUP BY item, DATE(ts) ORDER BY 1 DESC LIMIT 500"))) {
@@ -620,9 +638,31 @@ function Get-AddedMovies([int]$Days) {
             $h = 0
             if ([int]::TryParse("$($m[4])", [ref]$h) -and $h -gt 0) { $quality = if ($h -ge 1600) { '2160p' } elseif ($h -ge 900) { '1080p' } elseif ($h -ge 600) { '720p' } else { "$($h)p" } }
         }
+        if (-not $poster -and $cached.ContainsKey("$($r[1])")) { $poster = Convert-ArtUrl $cached["$($r[1])"] 'w92' }
         [void]$out.Add([pscustomobject]@{ date = "$($r[0])"; kind = 'movie'; title = "$($r[1])"
             sub = $(if ($m) { 'Movie' } else { 'Movie - no longer in the library' }); quality = $quality; size = $size
             ok = $true; reason = ''; release = ''; poster = $poster })
+    }
+    # New files Kodi has not added yet. Only folders changed in the period are read (one or two levels below each
+    # library folder: G:\MEDIA\MOVIES\Title (Year)\ or G:\MEDIA\Title (Year)\), so this stays quick.
+    $cut = (Get-Date).AddDays(-$Days)
+    foreach ($s in $shares) {
+        if (-not (Test-Path -LiteralPath $s)) { continue }
+        $dirs = @(Get-ChildItem -LiteralPath $s -Directory -ErrorAction SilentlyContinue)
+        $dirs += @($dirs | Where-Object { $_.LastWriteTime -ge $cut } | ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Directory -ErrorAction SilentlyContinue })
+        foreach ($d in ($dirs | Where-Object { $_.LastWriteTime -ge $cut -or $_.CreationTime -ge $cut })) {
+            foreach ($f in @(Get-ChildItem -LiteralPath $d.FullName -File -ErrorAction SilentlyContinue)) {
+                $t = if ($f.CreationTime -gt $f.LastWriteTime) { $f.CreationTime } else { $f.LastWriteTime }
+                if ($t -lt $cut -or -not (Test-IsVideo $f) -or $known[$f.FullName.ToLower()]) { continue }
+                if ($f.Name -match '(?i)S\d{1,2}E\d{1,3}' -or $d.Name -match '(?i)^(season|specials|extras|featurettes|trailers|samples?)\b') { continue }
+                $title = if ($d.FullName -ne $s) { $d.Name } else { [IO.Path]::GetFileNameWithoutExtension($f.Name) }
+                $quality = if ($f.Name -match '(?i)\b(2160p|4k|uhd)\b') { '2160p' } elseif ($f.Name -match '(?i)\b1080p\b') { '1080p' } elseif ($f.Name -match '(?i)\b720p\b') { '720p' } else { '' }
+                $poster = $null; if ($cached.ContainsKey($title)) { $poster = Convert-ArtUrl $cached[$title] 'w92' }
+                [void]$out.Add([pscustomobject]@{ date = $t.ToString('yyyy-MM-dd HH:mm'); kind = 'movie'; title = $title
+                    sub = 'Movie - not in the library yet (added at the next library update on a TV)'; quality = $quality; size = $f.Length
+                    ok = $true; reason = ''; release = $f.Name; poster = $poster })
+            }
+        }
     }
     return $out.ToArray()    # one item each (the caller collects them with @())
 }
