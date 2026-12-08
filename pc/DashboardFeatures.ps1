@@ -607,9 +607,22 @@ function Get-ArrHistory([int]$Days = 30) {
                 # Radarr: its history pages (as its own Activity > History screen), newest first, without the movie in
                 # each event (that repeated the whole movie in every line); titles and posters come from its movie list.
                 # Its "since" query left movies out (setup 1.5.51).
+                # One event type per request (1 grabbed, 3 imported, 4 failed: the same numbers in every Radarr version),
+                # so renames, deletions and other events do not fill the page. 1.5.52 asked for all of them at once and
+                # showed no movie.
                 $cut = (Get-Date).AddDays(-$Days)
-                $page = Invoke-Arr 'radarr' '/api/v3/history?page=1&pageSize=1000&sortKey=date&sortDirection=descending' -TimeoutSec 30
-                $recs = @(@($page.records) | Where-Object { $_ -and $_.date -and ([datetime]$_.date) -ge $cut })
+                $all = New-Object System.Collections.ArrayList
+                foreach ($t in 3, 4, 1) {
+                    $page = Invoke-Arr 'radarr' "/api/v3/history?page=1&pageSize=1000&sortKey=date&sortDirection=descending&eventType=$t" -TimeoutSec 30
+                    foreach ($x in @($page.records)) { if ($x) { [void]$all.Add($x) } }
+                }
+                $recs = @($all | Where-Object { $_.date -and ([datetime]$_.date) -ge $cut })
+                # What Radarr answered, shown when no movie is listed (to tell "nothing downloaded" from a problem).
+                $types = @{}; foreach ($x in $all) { $types["$($x.eventType)"] = 1 + [int]$types["$($x.eventType)"] }
+                $newest = @($all | Where-Object { $_.date } | ForEach-Object { [datetime]$_.date } | Sort-Object -Descending | Select-Object -First 1)
+                $res.radarr.seen = [ordered]@{ events = $all.Count; in_period = $recs.Count
+                    types = (@($types.Keys | Sort-Object | ForEach-Object { "$_ $($types[$_])" }) -join ', ')
+                    newest = $(if ($newest) { $newest[0].ToString('yyyy-MM-dd HH:mm') } else { '' }) }
                 $movies = @{}
                 foreach ($m in @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 30)) { if ($m) { $movies["$($m.id)"] = $m } }
                 foreach ($r in $recs) { if (-not $r.movie -and $movies.ContainsKey("$($r.movieId)")) { $r | Add-Member -NotePropertyName movie -NotePropertyValue $movies["$($r.movieId)"] -Force } }

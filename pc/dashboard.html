@@ -1167,7 +1167,9 @@ function renderDlHistory() {
         <div class="muted" style="font-size:12px" title="${esc(i.release)}">${esc(i.sub || (i.kind === 'movie' ? 'Movie' : 'Episode'))}</div></div></div></td>
       <td class="hide-sm muted nowrap">${esc(i.quality)}</td><td class="num hide-sm nowrap">${+i.size ? gb(i.size) : '—'}</td>
       <td>${i.ok ? '<span class="badge ok">Downloaded</span>' : `<span class="badge bad" title="${esc(i.reason)}">Failed</span>`}</td></tr>`).join('')
-     : `<tr><td colspan="5" class="empty">Nothing in this period.</td></tr>`) + '</tbody>';
+     : `<tr><td colspan="5" class="empty">Nothing in this period.</td></tr>`) + '</tbody>' +
+    // No movie listed: say what Radarr answered, to tell "nothing downloaded" from a problem.
+    (d.radarr && d.radarr.seen && !all.some(i => i.kind === 'movie') && dhKind !== 'episode' ? `<tfoot><tr><td colspan="5" class="muted" style="font-size:12px">Radarr's history: ${+d.radarr.seen.events} events (${esc(d.radarr.seen.types || 'none')})${d.radarr.seen.newest ? ', newest ' + esc(d.radarr.seen.newest) : ''}; ${+d.radarr.seen.in_period} in this period.</td></tr></tfoot>` : '');
 }
 document.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => { dhKind = b.dataset.dh; document.querySelectorAll('[data-dh]').forEach(x => x.classList.toggle('on', x === b)); renderDlHistory(); });
 $('#dhDays').onchange = () => loadDlHistory().catch(e => toast('Error: ' + e.message));
