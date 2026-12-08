@@ -443,6 +443,7 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     # Movies come from our record of what entered the library: M is still in it (poster, 1080p), G was removed.
     $when = { param($h) (Get-Date).AddHours(-$h).ToString('yyyy-MM-dd HH:mm') }
     function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like "*FROM kodi_shared.activity WHERE kind = 'watched' AND detail = 'movie'*") { return ,@(,@('G (2020)', '2026-12-01')) }
         if ($Sql -like '*FROM kodi_shared.activity*') {
             if ($Sql -notlike "*kind = 'added' AND detail = 'movie'*" -or $Sql -notlike '*INTERVAL 30 DAY*') { throw "unexpected $Sql" }
             return ,@(@((& $when 50), 'M (2025)'), @((& $when 120), 'G (2020)'))
@@ -473,7 +474,7 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     }
     $h = ConvertTo-Json -InputObject (Get-ArrHistory 30) -Depth 6 | ConvertFrom-Json
     $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.quality)|$($_.size)|$($_.ok)|$($_.reason)|$([bool]$_.poster)" }) -join ';'
-    $want = 'movie|N (2026)|Movie - not in the library yet (added at the next library update on a TV)|2160p|3|True||True;movie|M (2025)|Movie|1080p|3|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||True;movie|F (2024)||WEBDL-720p|0|False|bad|False'
+    $want = 'movie|N (2026)|Movie - not in the library yet (added at the next library update on a TV)|2160p|3|True||True;movie|M (2025)|Movie|1080p|3|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - watched 2026-12-01, no longer in the library||0|True||True;movie|F (2024)||WEBDL-720p|0|False|bad|False'
     if ($got -ne $want) { Write-Host "FAIL Get-ArrHistory: $got"; $script:fail++ }
     Remove-Item -LiteralPath $lf -Recurse -Force
     if (($script:tmdbAsked -join ';') -ne '/search/movie?query=N&year=2026') { Write-Host "FAIL TMDB poster search: $($script:tmdbAsked -join ';')"; $script:fail++ }

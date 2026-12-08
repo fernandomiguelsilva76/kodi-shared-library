@@ -624,6 +624,12 @@ function Get-AddedMovies([int]$Days) {
             if ($r -and "$($r[1])" -ne 'NULL') { $cached["$($r[0])"] = "$($r[1])" }
         }
     } catch { }
+    # When each movie was last watched (the history keeps it after the movie is removed from the library).
+    $watched = @{}
+    try {
+        foreach ($r in (Q ("SELECT item, DATE_FORMAT(MAX(ts), '%Y-%m-%d') FROM kodi_shared.activity WHERE kind = 'watched' AND detail = 'movie' " +
+                           "AND IFNULL(item, '') <> '' GROUP BY item"))) { if ($r) { $watched["$($r[0])"] = "$($r[1])" } }
+    } catch { }
     $out = New-Object System.Collections.ArrayList
     foreach ($r in (Q ("SELECT DATE_FORMAT(MAX(ts), '%Y-%m-%d %H:%i'), item FROM kodi_shared.activity WHERE kind = 'added' AND detail = 'movie' " +
                        "AND IFNULL(item, '') <> '' AND ts > NOW() - INTERVAL $Days DAY GROUP BY item, DATE(ts) ORDER BY 1 DESC LIMIT 500"))) {
@@ -640,7 +646,8 @@ function Get-AddedMovies([int]$Days) {
         }
         if (-not $poster -and $cached.ContainsKey("$($r[1])")) { $poster = Convert-ArtUrl $cached["$($r[1])"] 'w92' }
         [void]$out.Add([pscustomobject]@{ date = "$($r[0])"; kind = 'movie'; title = "$($r[1])"
-            sub = $(if ($m) { 'Movie' } else { 'Movie - no longer in the library' }); quality = $quality; size = $size
+            sub = $(if ($m) { 'Movie' } elseif ($watched.ContainsKey("$($r[1])")) { "Movie - watched $($watched["$($r[1])"]), no longer in the library" } else { 'Movie - no longer in the library' })
+            quality = $quality; size = $size
             ok = $true; reason = ''; release = ''; poster = $poster })
     }
     # New files Kodi has not added yet. Only folders changed in the period are read (one or two levels below each
