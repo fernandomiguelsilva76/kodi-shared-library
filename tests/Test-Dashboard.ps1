@@ -429,7 +429,8 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
     function Get-VideoDb { 'myvideos131' }
     # A library folder with a new movie Kodi has not added yet (N), one it has (M), an episode and an old file.
-    $lf = Join-Path $env:TEMP ('ksl-dh-' + [guid]::NewGuid().ToString('N'))
+    # Inside the repository: the runner's TEMP has a short (8.3) name that file listings expand.
+    $lf = Join-Path $repo ('.ksl-dh-' + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path "$lf\MOVIES\N (2026)", "$lf\MOVIES\M (2025)", "$lf\TV\S\Season 1", "$lf\MOVIES\Old (2001)" -Force | Out-Null
     Set-Content "$lf\MOVIES\N (2026)\N.2026.2160p.mkv" 'x'; Set-Content "$lf\MOVIES\M (2025)\m.mkv" 'x'; Set-Content "$lf\TV\S\Season 1\S.S01E03.mkv" 'x'
     Set-Content "$lf\MOVIES\Old (2001)\old.mkv" 'x'; foreach ($p in "$lf\MOVIES\Old (2001)\old.mkv", "$lf\MOVIES\Old (2001)") {
