@@ -426,7 +426,10 @@ Write-Host 'checked disk forecast, last 7 days and up next'
 
 # ---------------------------------------------------------------- download history (setup 1.5.54)
 & {
-    function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
+    function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' }; tmdb = [pscustomobject]@{ key = 't' } } }
+    # A poster still missing (N, not in the library yet) is asked to TMDB by title and year, and kept in art_cache.
+    $script:tmdbAsked = @(); $script:artSql = @()
+    function Invoke-Tmdb([string]$Path) { $script:tmdbAsked += $Path; [pscustomobject]@{ results = @([pscustomobject]@{ poster_path = '/n.jpg' }) } }
     function Get-VideoDb { 'myvideos131' }
     # A library folder with a new movie Kodi has not added yet (N), one it has (M), an episode and an old file.
     # Inside the repository: the runner's TEMP has a short (8.3) name that file listings expand.
@@ -446,6 +449,7 @@ Write-Host 'checked disk forecast, last 7 days and up next'
         }
         if ($Sql -like '*movie_view*') { return ,@(,@('M (2025)', "nfs://pc/$(Split-Path $lf -Leaf)/MOVIES/M (2025)/", 'm.mkv', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fp.jpg/', '1080')) }
         if ($Sql -like '*episode_view*') { return ,@() }
+        if ($Sql -like 'INSERT INTO kodi_shared.art_cache*') { $script:artSql += $Sql; return ,@() }
         if ($Sql -like '*art_cache*') { return ,@(,@('G (2020)', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fg.jpg/')) }
         throw "unexpected $Sql"
     }
@@ -469,9 +473,11 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     }
     $h = ConvertTo-Json -InputObject (Get-ArrHistory 30) -Depth 6 | ConvertFrom-Json
     $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.quality)|$($_.size)|$($_.ok)|$($_.reason)|$([bool]$_.poster)" }) -join ';'
-    $want = 'movie|N (2026)|Movie - not in the library yet (added at the next library update on a TV)|2160p|3|True||False;movie|M (2025)|Movie|1080p|3|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||True;movie|F (2024)||WEBDL-720p|0|False|bad|False'
+    $want = 'movie|N (2026)|Movie - not in the library yet (added at the next library update on a TV)|2160p|3|True||True;movie|M (2025)|Movie|1080p|3|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||True;movie|F (2024)||WEBDL-720p|0|False|bad|False'
     if ($got -ne $want) { Write-Host "FAIL Get-ArrHistory: $got"; $script:fail++ }
     Remove-Item -LiteralPath $lf -Recurse -Force
+    if (($script:tmdbAsked -join ';') -ne '/search/movie?query=N&year=2026') { Write-Host "FAIL TMDB poster search: $($script:tmdbAsked -join ';')"; $script:fail++ }
+    if ($script:artSql.Count -ne 1 -or $script:artSql[0] -notlike "*'N (2026)'*'https://image.tmdb.org/t/p/original/n.jpg'*") { Write-Host "FAIL poster kept in art_cache: $($script:artSql -join ';')"; $script:fail++ }
     if ($h.radarr.error -or $h.sonarr.error -or $h.library_error) { Write-Host "FAIL Get-ArrHistory error: $($h.radarr.error) $($h.sonarr.error) $($h.library_error)"; $script:fail++ }
     $one = ConvertTo-Json -InputObject (Get-DemoArrHistory 1) -Depth 6 | ConvertFrom-Json
     Assert-List $one 'items' 'demo download history, 1 day'

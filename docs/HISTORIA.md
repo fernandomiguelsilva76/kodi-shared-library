@@ -90,7 +90,7 @@
   - a marca "Playing" na biblioteca do PC (1.5.11), que depende de o título enviado pela TV coincidir com o da biblioteca.
 - **Kodi 22.** Quando sair a versão final, acrescentar o número da nova base de dados ao add-on e à lista de esquemas aceites pelo refresh de ratings antes de atualizar as TVs. Até lá, convém desligar a atualização automática do Kodi na Play Store.
 
-## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.56)
+## Sessão de 2 a 4 de dezembro de 2026 (versões 1.5.12 a 1.5.57)
 
 ### O que foi pedido
 
@@ -139,6 +139,7 @@
 40. Com a 1.5.52, mostrou o cartão com o filtro Movies e "Last year": nenhum filme e nenhum erro (os episódios apareciam: 52 descarregados).
 41. A 1.5.53 mostrou "Radarr's history: 0 events". Disse que tinha descarregado um filme nesse dia e lembrou que apaga cada filme do Radarr depois do download, o que já tinha dito antes. Queixou-se, com razão, de perder tempo: devia ter partido disso logo na 1.5.51.
 42. Com a 1.5.54, os filmes apareceram, mas faltava o filme desse dia e os posters dos filmes já apagados. Pediu também que desse para ordenar.
+43. Perguntou se não dava para ir buscar os posters que faltavam.
 
 ### O que foi feito, por versão
 
@@ -175,6 +176,7 @@
 | Add-on e setup 1.5.42 | A medição sai: o add-on deixa de medir e enviar os tempos das listas, o cartão "Opening speed" e o botão de gravar consultas lentas saem do dashboard, e a tabela `open_times` é apagada (com a permissão da conta das TVs). Fica a linha de estado das TVs ("OK" ou "Problems", e quando o ajudante olhou pela última vez) e a devolução do foco pelo add-on. O agente continua a repor o registo de consultas lentas se ainda estiver ligado. |
 | Add-on 1.5.43 | Os títulos novos são anunciados mais depressa: o add-on procura-os a cada minuto, com uma ligação curta só para isso, em vez de só no contacto de 5 em 5 minutos. Configurável em Settings > General, "Look for new titles every" (1, 2 ou 5 minutos). |
 | Add-on 1.5.44 | A notificação de títulos novos fica 5 segundos no ecrã (eram 10 a 12) e a duração é configurável em Settings > General, "Show the notification for" (3, 5, 8 ou 12 segundos). |
+| Setup 1.5.57 | No histórico de downloads, os filmes que continuam sem poster (apagados antes de a cache de posters os ver, ou ainda fora da biblioteca) são procurados no TMDB pelo título e ano, com a chave TMDB já configurada no dashboard; no máximo 15 de cada vez, para a página não demorar. O poster encontrado fica em art_cache, por isso cada filme só é procurado uma vez (o servidor do telemóvel procura mas não grava). Sem chave TMDB, nada muda. |
 | Setup 1.5.56 | Histórico de downloads: (1) aparecem também os filmes novos nas pastas da biblioteca que o Kodi ainda não adicionou ("not in the library yet": nenhuma TV fez a atualização da biblioteca desde o download), com qualidade pelo nome do ficheiro e tamanho; (2) os filmes que já saíram da biblioteca usam o poster guardado em art_cache, que o dashboard atualiza antes de montar o histórico; (3) clicar no cabeçalho de uma coluna (When, Title, Quality, Size, Result) ordena por ela, e um segundo clique inverte. A tag v1.5.55 ficou sem release: o teste novo falhou no CI porque a pasta temporária do GitHub tem um nome curto (8.3); o teste passou a usar uma pasta dentro do repositório. |
 | Setup 1.5.54 | Os filmes do histórico de downloads passam a vir do nosso registo do que entra na biblioteca (kodi_shared.activity, escrito pelas TVs quando o Kodi adiciona um título), e não do Radarr. Enquanto o filme ainda está na biblioteca, mostram-se o poster, a qualidade (pela resolução do vídeo) e o tamanho do ficheiro; depois aparece "no longer in the library". Ao Radarr só se pedem os downloads falhados. Os episódios continuam a vir do Sonarr. Sai a linha de diagnóstico da 1.5.53. |
 | Setup 1.5.53 | O histórico de downloads pede ao Radarr um tipo de evento de cada vez (importados, falhados e "grabbed" para o tamanho), para que renomeações, apagados e outros eventos não encham a página. Quando não aparece nenhum filme, uma linha por baixo da tabela diz o que o Radarr respondeu: quantos eventos, de que tipos, o mais recente e quantos caem no período. |

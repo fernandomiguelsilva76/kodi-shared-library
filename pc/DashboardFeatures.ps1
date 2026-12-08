@@ -664,6 +664,29 @@ function Get-AddedMovies([int]$Days) {
             }
         }
     }
+    # Posters still missing (removed before the poster cache saw them, or not in the library yet): ask TMDB by title
+    # and year, at most 15 a time so the page stays quick, and keep them in art_cache so it is asked only once.
+    if ("$((Get-DashConfig).tmdb.key)") {
+        $n = 0
+        foreach ($it in $out) {
+            if ($it.poster -or $n -ge 15) { continue }
+            $n++
+            $t = $it.title -replace '[\._]', ' '; $y = ''
+            if ($t -match '^(.+?)\s*\(?((?:19|20)\d{2})\)?(\s|$)') { $t = $Matches[1].Trim(); $y = $Matches[2] }
+            try {
+                $found = Invoke-Tmdb ("/search/movie?query=$([uri]::EscapeDataString($t))" + $(if ($y) { "&year=$y" } else { '' }))
+                $hit = @($found.results) | Where-Object { "$($_.poster_path)" -match '^/[\w\-]+\.(jpg|png)$' } | Select-Object -First 1
+                if (-not $hit) { continue }
+                $url = "https://image.tmdb.org/t/p/original$($hit.poster_path)"
+                $it.poster = Convert-ArtUrl $url 'w92'
+                if (-not $ReadOnlyServer) {
+                    $k = $it.title.Replace('\', '\\').Replace("'", "''")
+                    Q ("INSERT INTO kodi_shared.art_cache (title, kind, poster, seen) VALUES (LEFT('$k', 255), 'movie', '$url', NOW()) " +
+                       "ON DUPLICATE KEY UPDATE poster = IF(IFNULL(poster, '') = '', VALUES(poster), poster)") | Out-Null
+                }
+            } catch { }
+        }
+    }
     return $out.ToArray()    # one item each (the caller collects them with @())
 }
 
