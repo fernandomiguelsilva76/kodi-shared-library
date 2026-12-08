@@ -428,16 +428,21 @@ Write-Host 'checked disk forecast, last 7 days and up next'
 & {
     function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
     function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
-        if ($Path -notlike '/api/v3/history/since?date=*') { throw "unexpected $Path" }
-        if ($Service -eq 'radarr') {
-            [pscustomobject]@{ eventType = 'grabbed'; downloadId = 'A'; date = '2026-12-01T10:00:00Z'; data = [pscustomobject]@{ size = '1000' } }
-            [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'A'; date = '2026-12-01T11:00:00Z'; sourceTitle = 'M.2025.1080p'
-                               quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'Bluray-1080p' } }; data = [pscustomobject]@{}
-                               movie = [pscustomobject]@{ title = 'M'; year = 2025; images = @() } }
-            [pscustomobject]@{ eventType = 'downloadFailed'; downloadId = 'B'; date = '2026-12-02T11:00:00Z'; sourceTitle = 'F.2024'
-                               quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-720p' } }; data = [pscustomobject]@{ message = 'bad' }; movie = $null }
-        } else {
-            [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'C'; date = '2026-12-03T11:00:00Z'; sourceTitle = 'S.S01E02'
+        $ago = { param($h) (Get-Date).AddHours(-$h).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
+        if ($Service -eq 'radarr' -and $Path -eq '/api/v3/movie') { return [pscustomobject]@{ id = 7; title = 'M'; year = 2025; images = @() } }
+        if ($Service -eq 'radarr' -and $Path -like '/api/v3/history?page=1*') {
+            # Radarr's history pages carry no movie: it comes from the movie list by movieId. One event is older than the period.
+            return [pscustomobject]@{ records = @(
+                [pscustomobject]@{ eventType = 'downloadFolderImported'; movieId = 7; downloadId = 'Z'; date = (& $ago 2000); sourceTitle = 'Old'; data = [pscustomobject]@{} }
+                [pscustomobject]@{ eventType = 'grabbed'; movieId = 7; downloadId = 'A'; date = (& $ago 170); data = [pscustomobject]@{ size = '1000' } }
+                [pscustomobject]@{ eventType = 'downloadFolderImported'; movieId = 7; downloadId = 'A'; date = (& $ago 168); sourceTitle = 'M.2025.1080p'
+                                   quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'Bluray-1080p' } }; data = [pscustomobject]@{} }
+                [pscustomobject]@{ eventType = 'downloadFailed'; movieId = 99; downloadId = 'B'; date = (& $ago 140); sourceTitle = 'F.2024'
+                                   quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-720p' } }; data = [pscustomobject]@{ message = 'bad' } }) }
+        }
+        if ($Service -ne 'sonarr' -or $Path -notlike '/api/v3/history/since?date=*') { throw "unexpected $Service $Path" }
+        & {
+            [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'C'; date = (& $ago 100); sourceTitle = 'S.S01E02'
                                quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-1080p' } }; data = [pscustomobject]@{}
                                series = [pscustomobject]@{ title = 'S'; images = @() }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2; title = 'Two' } }
         }

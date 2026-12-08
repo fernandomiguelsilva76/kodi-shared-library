@@ -603,8 +603,19 @@ function Get-ArrHistory([int]$Days = 30) {
     foreach ($svc in @('radarr', 'sonarr')) {
         if (-not $res.$svc.configured) { continue }
         try {
-            $path = if ($svc -eq 'radarr') { "/api/v3/history/since?date=$since&includeMovie=true" } else { "/api/v3/history/since?date=$since&includeSeries=true&includeEpisode=true" }
-            $recs = @(Invoke-Arr $svc $path -TimeoutSec 20)
+            if ($svc -eq 'radarr') {
+                # Radarr: its history pages (as its own Activity > History screen), newest first, without the movie in
+                # each event (that repeated the whole movie in every line); titles and posters come from its movie list.
+                # Its "since" query left movies out (setup 1.5.51).
+                $cut = (Get-Date).AddDays(-$Days)
+                $page = Invoke-Arr 'radarr' '/api/v3/history?page=1&pageSize=1000&sortKey=date&sortDirection=descending' -TimeoutSec 30
+                $recs = @(@($page.records) | Where-Object { $_ -and $_.date -and ([datetime]$_.date) -ge $cut })
+                $movies = @{}
+                foreach ($m in @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 30)) { if ($m) { $movies["$($m.id)"] = $m } }
+                foreach ($r in $recs) { if (-not $r.movie -and $movies.ContainsKey("$($r.movieId)")) { $r | Add-Member -NotePropertyName movie -NotePropertyValue $movies["$($r.movieId)"] -Force } }
+            } else {
+                $recs = @(Invoke-Arr $svc "/api/v3/history/since?date=$since&includeSeries=true&includeEpisode=true" -TimeoutSec 20)
+            }
             $sizes = @{}
             foreach ($r in $recs) { if ($r -and $r.eventType -eq 'grabbed' -and $r.downloadId -and $r.data.size) { $sizes["$($r.downloadId)"] = [long]$r.data.size } }
             foreach ($r in $recs) {
@@ -623,7 +634,7 @@ function Get-ArrHistory([int]$Days = 30) {
                     title = $title; sub = $sub; quality = "$($r.quality.quality.name)"; size = $size
                     ok = ($r.eventType -eq 'downloadFolderImported'); reason = "$($r.data.message)"; release = "$($r.sourceTitle)"; poster = $poster })
             }
-        } catch { $res.$svc.error = $_.Exception.Message }
+        } catch { $res.$svc.error = $_.Exception.Message; if (Get-Command Write-DashLog -ErrorAction SilentlyContinue) { Write-DashLog "Download history from ${svc}: $($_.Exception.Message)" } }
     }
     $res.items = @($items | Sort-Object date -Descending | Select-Object -First 500)
     return $res
