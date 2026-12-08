@@ -690,6 +690,10 @@ function Get-Data([string]$Path, $Req) {
         '/api/history'  { return ,@($(if ($Demo) { Get-DemoHistory } else { Get-History $q['group'] $q['q'] })) }
         '/api/stats'    { return $(if ($Demo) { Get-DemoStats } else { Get-Stats }) }
         '/api/arr'      { return $(if ($Demo) { Get-DemoArr } else { Get-ArrOverview }) }
+        '/api/arr/history' {
+            $d = [int]$q['days']; if ($d -lt 1 -or $d -gt 365) { $d = 30 }
+            return $(if ($Demo) { Get-DemoArrHistory $d } else { Get-ArrHistory $d })
+        }
         '/api/cleanup'  {
             $d = [int]$q['days']; if ($d -lt 0 -or $d -gt 3650) { $d = 90 }
             return ,@($(if ($Demo) { Get-DemoCleanup } else { Get-CleanupCandidates $d }) |

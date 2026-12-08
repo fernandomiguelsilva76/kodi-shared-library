@@ -561,6 +561,14 @@
       </div>
     </section>
 
+    <section id="dlhistory" class="card" data-page="downloads">
+      <div class="card-h"><span class="ic sky"><svg class="i"><use href="#i-clock"/></svg></span><div><h2>Download history</h2><p>What Radarr and Sonarr downloaded into the library, and the downloads that failed.</p></div>
+        <div class="actions"><select id="dhDays" aria-label="Period"><option value="7">Last 7 days</option><option value="30" selected>Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option></select></div></div>
+      <div class="toolbar"><div class="seg" id="dhSeg"><button data-dh="all" class="on">All</button><button data-dh="movie">Movies</button><button data-dh="episode">TV shows</button><button data-dh="failed">Failed</button></div>
+        <span style="flex:1"></span><span class="muted nowrap" id="dhSummary"></span></div>
+      <div class="scroll" style="max-height:560px"><table id="dhTable"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table></div>
+    </section>
+
     <section id="cleanup" class="card" data-page="cleanup">
       <div class="card-h"><span class="ic gold"><svg class="i"><use href="#i-broom"/></svg></span><div><h2>Suggested cleanup</h2><p>Watched a while ago and taking space. Removing moves the files to the Recycle Bin.</p></div></div>
       <div class="toolbar">
@@ -1140,6 +1148,30 @@ function arrBlock(x, name) {
     `<p class="section-title" style="margin-top:16px;font-size:11px">Coming soon</p>${u || '<p class="muted">Nothing scheduled.</p>'}`;
 }
 
+// Download history: loaded the first time the Downloads page opens (it asks Radarr and Sonarr for their history).
+let dhData = null, dhKind = 'all';
+async function loadDlHistory() { dhData = await api('/api/arr/history?days=' + $('#dhDays').value); renderDlHistory(); }
+function renderDlHistory() {
+  const d = dhData; if (!d) return;
+  const errs = ['radarr', 'sonarr'].filter(s => d[s] && d[s].error).map(s => `Could not reach ${s === 'radarr' ? 'Radarr' : 'Sonarr'}: ${esc(d[s].error)}`);
+  const none = !(d.radarr && d.radarr.configured) && !(d.sonarr && d.sonarr.configured);
+  const all = d.items || [];
+  const rows = all.filter(i => dhKind === 'all' || (dhKind === 'failed' ? !i.ok : i.kind === dhKind));
+  const ok = all.filter(i => i.ok), failed = all.length - ok.length;
+  $('#dhSummary').textContent = all.length ? `${ok.length} downloaded · ${gb(ok.reduce((a, i) => a + +i.size, 0))}${failed ? ` · ${failed} failed` : ''}` : '';
+  $('#dhTable').innerHTML = `<thead><tr><th>When</th><th>Title</th><th class="hide-sm">Quality</th><th class="num hide-sm">Size</th><th>Result</th></tr></thead><tbody>` +
+    errs.map(e => `<tr><td colspan="5"><span class="status bad">${e}</span></td></tr>`).join('') +
+    (none ? `<tr><td colspan="5" class="empty">Radarr and Sonarr are not connected. ${READONLY ? '' : '<a href="#settings">Connect them</a> in Settings.'}</td></tr>` :
+     rows.length ? rows.map(i => `<tr><td class="muted nowrap">${esc(i.date)}</td>
+      <td><div style="display:flex;gap:10px;align-items:center">${thumb(i.poster, i.title)}<div style="min-width:0"><div class="strong">${esc(i.title)}</div>
+        <div class="muted" style="font-size:12px" title="${esc(i.release)}">${esc(i.sub || (i.kind === 'movie' ? 'Movie' : 'Episode'))}</div></div></div></td>
+      <td class="hide-sm muted nowrap">${esc(i.quality)}</td><td class="num hide-sm nowrap">${+i.size ? gb(i.size) : '—'}</td>
+      <td>${i.ok ? '<span class="badge ok">Downloaded</span>' : `<span class="badge bad" title="${esc(i.reason)}">Failed</span>`}</td></tr>`).join('')
+     : `<tr><td colspan="5" class="empty">Nothing in this period.</td></tr>`) + '</tbody>';
+}
+document.querySelectorAll('[data-dh]').forEach(b => b.onclick = () => { dhKind = b.dataset.dh; document.querySelectorAll('[data-dh]').forEach(x => x.classList.toggle('on', x === b)); renderDlHistory(); });
+$('#dhDays').onchange = () => loadDlHistory().catch(e => toast('Error: ' + e.message));
+
 async function loadArr() { const a = await api('/api/arr'); $('#arrRadarr').innerHTML = arrBlock(a.radarr, 'Radarr'); $('#arrSonarr').innerHTML = arrBlock(a.sonarr, 'Sonarr'); }
 
 /* ---------- cleanup ---------- */
@@ -1359,7 +1391,7 @@ $('#clRemove').onclick = e => {
   if (!keys.length || !confirm(`Move ${keys.length} item(s) to the Recycle Bin? They disappear from every TV at the next library clean.${keys.length > 8 ? '\n\nThis also allows a mass removal for 30 minutes.' : ''}`)) return;
   act(e.currentTarget, '/api/cleanup/remove', {keys, days: +$('#clDays').value, unmonitor: $('#clUnmonitor').checked}, () => loadCleanup().catch(() => {}));
 };
-$('#arrRefresh').onclick = () => loadArr().catch(e => toast('Error: ' + e.message));
+$('#arrRefresh').onclick = () => { loadArr().catch(e => toast('Error: ' + e.message)); loadDlHistory().catch(() => {}); };
 $('#tmSave').onclick = e => {
   const key = $('#tmKey').value.trim();
   if (key) act(e.currentTarget, '/api/tmdb/save', {key}, () => loadConfig());
@@ -1518,9 +1550,10 @@ const nav = document.querySelector('nav.side');
 // One group of cards at a time (the menu picks it), instead of one long page. The address keeps the group
 // (#library, #stats...), so a refresh or a link opens it; the old section names still work (#filehealth, #updates...).
 const PAGE_OF = {home: 'home', overview: 'home', library: 'library', stats: 'stats', downloads: 'downloads', cleanup: 'cleanup',
-  filehealth: 'cleanup', tvs: 'tvs', updates: 'tvs', safeguards: 'tvs', backups: 'backups', history: 'history', settings: 'settings'};
+  filehealth: 'cleanup', dlhistory: 'downloads', tvs: 'tvs', updates: 'tvs', safeguards: 'tvs', backups: 'backups', history: 'history', settings: 'settings'};
 function showPage() {
   const id = location.hash.slice(1), page = PAGE_OF[id] || 'home';
+  if (page === 'downloads' && !dhData) loadDlHistory().catch(e => { $('#dhTable').innerHTML = `<tbody><tr><td class="empty">Error: ${esc(e.message)}</td></tr></tbody>`; });
   document.querySelectorAll('main [data-page]').forEach(el => { el.hidden = el.dataset.page !== page; });
   links.forEach(a => a.classList.toggle('on', PAGE_OF[a.getAttribute('href').slice(1)] === page));
   const target = document.getElementById(id);

@@ -592,6 +592,54 @@ function Get-DemoHealth {
         not_in_library = @([pscustomobject]@{ path = 'G:\MEDIA\MOVIES\Sinners 2025\Sinners.2025.2160p.mkv'; size = 18253611008; modified = '2026-11-27' }) }
 }
 
+# Download history: what Radarr and Sonarr imported into the library, and the downloads that failed, from their
+# own history (kept by them, so it covers the time before this dashboard too). The size comes from the matching
+# "grabbed" event (the import event does not carry it).
+function Get-ArrHistory([int]$Days = 30) {
+    $cfg = Get-DashConfig
+    $since = (Get-Date).AddDays(-$Days).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    $res = [ordered]@{ radarr = [ordered]@{ configured = [bool]($cfg.radarr.url) }; sonarr = [ordered]@{ configured = [bool]($cfg.sonarr.url) }; items = @() }
+    $items = New-Object System.Collections.ArrayList
+    foreach ($svc in @('radarr', 'sonarr')) {
+        if (-not $res.$svc.configured) { continue }
+        try {
+            $path = if ($svc -eq 'radarr') { "/api/v3/history/since?date=$since&includeMovie=true" } else { "/api/v3/history/since?date=$since&includeSeries=true&includeEpisode=true" }
+            $recs = @(Invoke-Arr $svc $path -TimeoutSec 20)
+            $sizes = @{}
+            foreach ($r in $recs) { if ($r -and $r.eventType -eq 'grabbed' -and $r.downloadId -and $r.data.size) { $sizes["$($r.downloadId)"] = [long]$r.data.size } }
+            foreach ($r in $recs) {
+                if (-not $r -or $r.eventType -notin @('downloadFolderImported', 'downloadFailed')) { continue }
+                if ($svc -eq 'radarr') {
+                    $title = if ($r.movie) { "$($r.movie.title) ($($r.movie.year))" } else { "$($r.sourceTitle)" }; $sub = ''
+                    $poster = if ($r.movie) { Get-ArrPoster $r.movie.images } else { $null }
+                } else {
+                    $title = if ($r.series) { "$($r.series.title)" } else { "$($r.sourceTitle)" }
+                    $sub = if ($r.episode) { 'S{0:00}E{1:00} - {2}' -f $r.episode.seasonNumber, $r.episode.episodeNumber, $r.episode.title } else { '' }
+                    $poster = if ($r.series) { Get-ArrPoster $r.series.images } else { $null }
+                }
+                $size = 0L; if ($r.downloadId -and $sizes.ContainsKey("$($r.downloadId)")) { $size = $sizes["$($r.downloadId)"] }
+                [void]$items.Add([pscustomobject]@{
+                    date = ([datetime]$r.date).ToString('yyyy-MM-dd HH:mm'); kind = $(if ($svc -eq 'radarr') { 'movie' } else { 'episode' })
+                    title = $title; sub = $sub; quality = "$($r.quality.quality.name)"; size = $size
+                    ok = ($r.eventType -eq 'downloadFolderImported'); reason = "$($r.data.message)"; release = "$($r.sourceTitle)"; poster = $poster })
+            }
+        } catch { $res.$svc.error = $_.Exception.Message }
+    }
+    $res.items = @($items | Sort-Object date -Descending | Select-Object -First 500)
+    return $res
+}
+function Get-DemoArrHistory([int]$Days = 30) {
+    $d = { param($n, $h) (Get-Date).Date.AddDays(-$n).AddHours($h).ToString('yyyy-MM-dd HH:mm') }
+    $all = @(
+        [pscustomobject]@{ date = (& $d 0 9); kind = 'episode'; title = 'Reacher'; sub = 'S03E02 - Truckin'''; quality = 'WEBDL-1080p'; size = 2147483648; ok = $true; reason = ''; release = 'Reacher.S03E02.1080p.WEB'; poster = $null }
+        [pscustomobject]@{ date = (& $d 1 22); kind = 'movie'; title = 'Sinners (2025)'; sub = ''; quality = 'Bluray-1080p'; size = 12253611008; ok = $true; reason = ''; release = 'Sinners.2025.1080p.BluRay'; poster = $null }
+        [pscustomobject]@{ date = (& $d 2 3); kind = 'movie'; title = 'Bugonia (2025)'; sub = ''; quality = 'WEBDL-2160p'; size = 0; ok = $false; reason = 'Download client removed the download'; release = 'Bugonia.2025.2160p.WEB'; poster = $null }
+        [pscustomobject]@{ date = (& $d 4 20); kind = 'episode'; title = 'Slow Horses'; sub = 'S05E01 - Missing'; quality = 'WEBDL-1080p'; size = 1610612736; ok = $true; reason = ''; release = 'Slow.Horses.S05E01.1080p.WEB'; poster = $null }
+        [pscustomobject]@{ date = (& $d 12 14); kind = 'movie'; title = 'The Accountant 2 (2025)'; sub = ''; quality = 'WEBDL-1080p'; size = 6442450944; ok = $true; reason = ''; release = 'The.Accountant.2.2025.1080p.WEB'; poster = $null }
+        [pscustomobject]@{ date = (& $d 45 10); kind = 'episode'; title = 'The Last of Us'; sub = 'S02E07 - Convergence'; quality = 'WEBDL-1080p'; size = 3221225472; ok = $true; reason = ''; release = 'The.Last.of.Us.S02E07.1080p.WEB'; poster = $null })
+    $cut = (Get-Date).AddDays(-$Days).ToString('yyyy-MM-dd HH:mm')
+    return [ordered]@{ radarr = [ordered]@{ configured = $true }; sonarr = [ordered]@{ configured = $true }; items = @($all | Where-Object { $_.date -ge $cut }) }
+}
 function Get-DemoArr {
     return [ordered]@{
         radarr = [ordered]@{ configured = $true

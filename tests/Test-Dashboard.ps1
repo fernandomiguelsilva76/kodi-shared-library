@@ -423,6 +423,34 @@ Write-Host 'checked slow query log'
     if ($json -notlike '{"up_next":`[{*"show":"Reacher"*}`]}') { Write-Host "FAIL Get-UpNext: $json"; $script:fail++ }
 }
 Write-Host 'checked disk forecast, last 7 days and up next'
+
+# ---------------------------------------------------------------- download history (setup 1.5.51)
+& {
+    function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
+    function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
+        if ($Path -notlike '/api/v3/history/since?date=*') { throw "unexpected $Path" }
+        if ($Service -eq 'radarr') {
+            [pscustomobject]@{ eventType = 'grabbed'; downloadId = 'A'; date = '2026-12-01T10:00:00Z'; data = [pscustomobject]@{ size = '1000' } }
+            [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'A'; date = '2026-12-01T11:00:00Z'; sourceTitle = 'M.2025.1080p'
+                               quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'Bluray-1080p' } }; data = [pscustomobject]@{}
+                               movie = [pscustomobject]@{ title = 'M'; year = 2025; images = @() } }
+            [pscustomobject]@{ eventType = 'downloadFailed'; downloadId = 'B'; date = '2026-12-02T11:00:00Z'; sourceTitle = 'F.2024'
+                               quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-720p' } }; data = [pscustomobject]@{ message = 'bad' }; movie = $null }
+        } else {
+            [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'C'; date = '2026-12-03T11:00:00Z'; sourceTitle = 'S.S01E02'
+                               quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-1080p' } }; data = [pscustomobject]@{}
+                               series = [pscustomobject]@{ title = 'S'; images = @() }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2; title = 'Two' } }
+        }
+    }
+    $h = ConvertTo-Json -InputObject (Get-ArrHistory 30) -Depth 6 | ConvertFrom-Json
+    $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.size)|$($_.ok)|$($_.reason)" }) -join ';'
+    $want = 'episode|S|S01E02 - Two|0|True|;movie|F.2024||0|False|bad;movie|M (2025)||1000|True|'
+    if ($got -ne $want) { Write-Host "FAIL Get-ArrHistory: $got"; $script:fail++ }
+    if ($h.radarr.error -or $h.sonarr.error) { Write-Host "FAIL Get-ArrHistory error: $($h.radarr.error) $($h.sonarr.error)"; $script:fail++ }
+    $one = ConvertTo-Json -InputObject (Get-DemoArrHistory 1) -Depth 6 | ConvertFrom-Json
+    Assert-List $one 'items' 'demo download history, 1 day'
+}
+Write-Host 'checked download history'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })
