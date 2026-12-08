@@ -592,9 +592,44 @@ function Get-DemoHealth {
         not_in_library = @([pscustomobject]@{ path = 'G:\MEDIA\MOVIES\Sinners 2025\Sinners.2025.2160p.mkv'; size = 18253611008; modified = '2026-11-27' }) }
 }
 
-# Download history: what Radarr and Sonarr imported into the library, and the downloads that failed, from their
-# own history (kept by them, so it covers the time before this dashboard too). The size comes from the matching
-# "grabbed" event (the import event does not carry it).
+# Movies that entered the library in the last $Days days, from kodi_shared.activity (written by the TVs' triggers when
+# Kodi adds a title): it survives the movie being removed from Radarr, and from the library after it is watched.
+# Poster, quality and file size come from the library while the movie is still there.
+function Get-AddedMovies([int]$Days) {
+    $db = Get-VideoDb
+    $lib = @{}
+    if ($db) {
+        $name = "CONCAT_WS(' ', m.c00, CONCAT('(', NULLIF(LEFT(m.premiered, 4), ''), ')'))"
+        foreach ($r in (Q ("SELECT $name, m.strPath, m.strFileName, " +
+                           "IFNULL((SELECT a.url FROM $db.art a WHERE a.media_id = m.idMovie AND a.media_type = 'movie' AND a.type = 'poster' LIMIT 1), ''), " +
+                           "IFNULL((SELECT MAX(s.iVideoHeight) FROM $db.streamdetails s WHERE s.idFile = m.idFile AND s.iStreamType = 0), 0) " +
+                           "FROM $db.movie_view m"))) { if ($r) { $lib["$($r[0])"] = $r } }
+    }
+    $shares = Get-Shares
+    $out = New-Object System.Collections.ArrayList
+    foreach ($r in (Q ("SELECT DATE_FORMAT(MAX(ts), '%Y-%m-%d %H:%i'), item FROM kodi_shared.activity WHERE kind = 'added' AND detail = 'movie' " +
+                       "AND IFNULL(item, '') <> '' AND ts > NOW() - INTERVAL $Days DAY GROUP BY item, DATE(ts) ORDER BY 1 DESC LIMIT 500"))) {
+        if (-not $r) { continue }
+        $m = $lib["$($r[1])"]; $size = 0L; $poster = $null; $quality = ''
+        if ($m) {
+            try {
+                $f = ConvertTo-LocalPath ("$($m[1])" + "$($m[2])") $shares
+                if ($f -and (Test-Path -LiteralPath $f -PathType Leaf)) { $size = (Get-Item -LiteralPath $f).Length }
+            } catch { }
+            if ("$($m[3])" -and "$($m[3])" -ne 'NULL') { $poster = Convert-ArtUrl "$($m[3])" 'w92' }
+            $h = 0
+            if ([int]::TryParse("$($m[4])", [ref]$h) -and $h -gt 0) { $quality = if ($h -ge 1600) { '2160p' } elseif ($h -ge 900) { '1080p' } elseif ($h -ge 600) { '720p' } else { "$($h)p" } }
+        }
+        [void]$out.Add([pscustomobject]@{ date = "$($r[0])"; kind = 'movie'; title = "$($r[1])"
+            sub = $(if ($m) { 'Movie' } else { 'Movie - no longer in the library' }); quality = $quality; size = $size
+            ok = $true; reason = ''; release = ''; poster = $poster })
+    }
+    return $out.ToArray()    # one item each (the caller collects them with @())
+}
+
+# Download history: the movies that entered the library (our own record: Radarr forgets a movie once it is removed
+# from it), the episodes Sonarr imported (its own history, size from the matching "grabbed" event) and the downloads
+# that failed in Radarr or Sonarr.
 function Get-ArrHistory([int]$Days = 30) {
     $cfg = Get-DashConfig
     $since = (Get-Date).AddDays(-$Days).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
@@ -604,27 +639,15 @@ function Get-ArrHistory([int]$Days = 30) {
         if (-not $res.$svc.configured) { continue }
         try {
             if ($svc -eq 'radarr') {
-                # Radarr: its history pages (as its own Activity > History screen), newest first, without the movie in
-                # each event (that repeated the whole movie in every line); titles and posters come from its movie list.
-                # Its "since" query left movies out (setup 1.5.51).
-                # One event type per request (1 grabbed, 3 imported, 4 failed: the same numbers in every Radarr version),
-                # so renames, deletions and other events do not fill the page. 1.5.52 asked for all of them at once and
-                # showed no movie.
+                # Movies are removed from Radarr once downloaded, and Radarr then deletes their history: the movies
+                # downloaded come from our own record of what entered the library (Get-AddedMovies, below). Radarr is
+                # asked only for failed downloads (they stay while the movie is still wanted). 1.5.51-1.5.53 read
+                # Radarr's history for the movies and showed none.
                 $cut = (Get-Date).AddDays(-$Days)
-                $all = New-Object System.Collections.ArrayList
-                foreach ($t in 3, 4, 1) {
-                    $page = Invoke-Arr 'radarr' "/api/v3/history?page=1&pageSize=1000&sortKey=date&sortDirection=descending&eventType=$t" -TimeoutSec 30
-                    foreach ($x in @($page.records)) { if ($x) { [void]$all.Add($x) } }
-                }
-                $recs = @($all | Where-Object { $_.date -and ([datetime]$_.date) -ge $cut })
-                # What Radarr answered, shown when no movie is listed (to tell "nothing downloaded" from a problem).
-                $types = @{}; foreach ($x in $all) { $types["$($x.eventType)"] = 1 + [int]$types["$($x.eventType)"] }
-                $newest = @($all | Where-Object { $_.date } | ForEach-Object { [datetime]$_.date } | Sort-Object -Descending | Select-Object -First 1)
-                $res.radarr.seen = [ordered]@{ events = $all.Count; in_period = $recs.Count
-                    types = (@($types.Keys | Sort-Object | ForEach-Object { "$_ $($types[$_])" }) -join ', ')
-                    newest = $(if ($newest) { $newest[0].ToString('yyyy-MM-dd HH:mm') } else { '' }) }
+                $page = Invoke-Arr 'radarr' '/api/v3/history?page=1&pageSize=1000&sortKey=date&sortDirection=descending&eventType=4' -TimeoutSec 30
+                $recs = @(@($page.records) | Where-Object { $_ -and $_.eventType -eq 'downloadFailed' -and $_.date -and ([datetime]$_.date) -ge $cut })
                 $movies = @{}
-                foreach ($m in @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 30)) { if ($m) { $movies["$($m.id)"] = $m } }
+                if ($recs) { foreach ($m in @(Invoke-Arr 'radarr' '/api/v3/movie' -TimeoutSec 30)) { if ($m) { $movies["$($m.id)"] = $m } } }
                 foreach ($r in $recs) { if (-not $r.movie -and $movies.ContainsKey("$($r.movieId)")) { $r | Add-Member -NotePropertyName movie -NotePropertyValue $movies["$($r.movieId)"] -Force } }
             } else {
                 $recs = @(Invoke-Arr $svc "/api/v3/history/since?date=$since&includeSeries=true&includeEpisode=true" -TimeoutSec 20)
@@ -649,6 +672,8 @@ function Get-ArrHistory([int]$Days = 30) {
             }
         } catch { $res.$svc.error = $_.Exception.Message; if (Get-Command Write-DashLog -ErrorAction SilentlyContinue) { Write-DashLog "Download history from ${svc}: $($_.Exception.Message)" } }
     }
+    try { foreach ($m in @(Get-AddedMovies $Days)) { if ($m) { [void]$items.Add($m) } } }
+    catch { $res.library_error = $_.Exception.Message; if (Get-Command Write-DashLog -ErrorAction SilentlyContinue) { Write-DashLog "Download history from the library: $($_.Exception.Message)" } }
     $res.items = @($items | Sort-Object date -Descending | Select-Object -First 500)
     return $res
 }

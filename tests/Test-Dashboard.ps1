@@ -424,38 +424,44 @@ Write-Host 'checked slow query log'
 }
 Write-Host 'checked disk forecast, last 7 days and up next'
 
-# ---------------------------------------------------------------- download history (setup 1.5.51)
+# ---------------------------------------------------------------- download history (setup 1.5.54)
 & {
     function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
+    function Get-VideoDb { 'myvideos131' }
+    function Get-Shares { @() }
+    # Movies come from our record of what entered the library: M is still in it (poster, 1080p), G was removed.
+    $when = { param($h) (Get-Date).AddHours(-$h).ToString('yyyy-MM-dd HH:mm') }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like '*FROM kodi_shared.activity*') {
+            if ($Sql -notlike "*kind = 'added' AND detail = 'movie'*" -or $Sql -notlike '*INTERVAL 30 DAY*') { throw "unexpected $Sql" }
+            return ,@(@((& $when 50), 'M (2025)'), @((& $when 120), 'G (2020)'))
+        }
+        if ($Sql -like '*movie_view*') { return ,@(,@('M (2025)', 'C:\nowhere\', 'm.mkv', 'image://https%3a%2f%2fimage.tmdb.org%2ft%2fp%2foriginal%2fp.jpg/', '1080')) }
+        throw "unexpected $Sql"
+    }
     function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
         $ago = { param($h) (Get-Date).AddHours(-$h).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') }
-        if ($Service -eq 'radarr' -and $Path -eq '/api/v3/movie') { return [pscustomobject]@{ id = 7; title = 'M'; year = 2025; images = @() } }
-        if ($Service -eq 'radarr' -and $Path -like '/api/v3/history?page=1*') {
-            # Radarr's history pages carry no movie: it comes from the movie list by movieId. One event is older than the
-            # period. One request per event type: each answers only its own type.
-            $t = @{ '1' = 'grabbed'; '3' = 'downloadFolderImported'; '4' = 'downloadFailed' }[($Path -replace '.*eventType=(\d+).*', '$1')]
-            if (-not $t) { throw "no event type in $Path" }
-            return [pscustomobject]@{ records = @(@(
-                [pscustomobject]@{ eventType = 'downloadFolderImported'; movieId = 7; downloadId = 'Z'; date = (& $ago 2000); sourceTitle = 'Old'; data = [pscustomobject]@{} }
-                [pscustomobject]@{ eventType = 'grabbed'; movieId = 7; downloadId = 'A'; date = (& $ago 170); data = [pscustomobject]@{ size = '1000' } }
-                [pscustomobject]@{ eventType = 'downloadFolderImported'; movieId = 7; downloadId = 'A'; date = (& $ago 168); sourceTitle = 'M.2025.1080p'
-                                   quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'Bluray-1080p' } }; data = [pscustomobject]@{} }
-                [pscustomobject]@{ eventType = 'downloadFailed'; movieId = 99; downloadId = 'B'; date = (& $ago 140); sourceTitle = 'F.2024'
-                                   quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-720p' } }; data = [pscustomobject]@{ message = 'bad' } }) | Where-Object { $_.eventType -eq $t }) }
+        if ($Service -eq 'radarr' -and $Path -eq '/api/v3/movie') { return [pscustomobject]@{ id = 7; title = 'F'; year = 2024; images = @() } }
+        if ($Service -eq 'radarr' -and $Path -like '/api/v3/history?page=1*eventType=4') {
+            # Radarr is asked only for failures; one is older than the period.
+            return [pscustomobject]@{ records = @(
+                [pscustomobject]@{ eventType = 'downloadFailed'; movieId = 7; date = (& $ago 140); sourceTitle = 'F.2024'
+                                   quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-720p' } }; data = [pscustomobject]@{ message = 'bad' } }
+                [pscustomobject]@{ eventType = 'downloadFailed'; movieId = 7; date = (& $ago 2000); sourceTitle = 'Old'; data = [pscustomobject]@{} }) }
         }
         if ($Service -ne 'sonarr' -or $Path -notlike '/api/v3/history/since?date=*') { throw "unexpected $Service $Path" }
         & {
+            [pscustomobject]@{ eventType = 'grabbed'; downloadId = 'C'; date = (& $ago 101); data = [pscustomobject]@{ size = '1000' } }
             [pscustomobject]@{ eventType = 'downloadFolderImported'; downloadId = 'C'; date = (& $ago 100); sourceTitle = 'S.S01E02'
                                quality = [pscustomobject]@{ quality = [pscustomobject]@{ name = 'WEBDL-1080p' } }; data = [pscustomobject]@{}
                                series = [pscustomobject]@{ title = 'S'; images = @() }; episode = [pscustomobject]@{ seasonNumber = 1; episodeNumber = 2; title = 'Two' } }
         }
     }
     $h = ConvertTo-Json -InputObject (Get-ArrHistory 30) -Depth 6 | ConvertFrom-Json
-    $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.size)|$($_.ok)|$($_.reason)" }) -join ';'
-    $want = 'episode|S|S01E02 - Two|0|True|;movie|F.2024||0|False|bad;movie|M (2025)||1000|True|'
+    $got = @($h.items | ForEach-Object { "$($_.kind)|$($_.title)|$($_.sub)|$($_.quality)|$($_.size)|$($_.ok)|$($_.reason)|$([bool]$_.poster)" }) -join ';'
+    $want = 'movie|M (2025)|Movie|1080p|0|True||True;episode|S|S01E02 - Two|WEBDL-1080p|1000|True||False;movie|G (2020)|Movie - no longer in the library||0|True||False;movie|F (2024)||WEBDL-720p|0|False|bad|False'
     if ($got -ne $want) { Write-Host "FAIL Get-ArrHistory: $got"; $script:fail++ }
-    if ($h.radarr.seen.events -ne 4 -or $h.radarr.seen.in_period -ne 3) { Write-Host "FAIL Get-ArrHistory seen: $(ConvertTo-Json $h.radarr.seen -Compress)"; $script:fail++ }
-    if ($h.radarr.error -or $h.sonarr.error) { Write-Host "FAIL Get-ArrHistory error: $($h.radarr.error) $($h.sonarr.error)"; $script:fail++ }
+    if ($h.radarr.error -or $h.sonarr.error -or $h.library_error) { Write-Host "FAIL Get-ArrHistory error: $($h.radarr.error) $($h.sonarr.error) $($h.library_error)"; $script:fail++ }
     $one = ConvertTo-Json -InputObject (Get-DemoArrHistory 1) -Depth 6 | ConvertFrom-Json
     Assert-List $one 'items' 'demo download history, 1 day'
 }

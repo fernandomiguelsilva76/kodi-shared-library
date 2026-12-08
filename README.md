@@ -81,7 +81,7 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Up next* (setup 1.5.46), on the main page and the phone: the next episode in the library of each TV show watched in the last 60 days.
 - *Posters* (setup 1.5.47): *Continue watching* and *Up next* are rows of posters, and the *Library* can show posters or a list (the choice is remembered in the browser).
 - *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). To check now, use **Check for updates** in the **⋯** menu at the top of the page.
-- *Download history* (setup 1.5.51), in Downloads: what Radarr and Sonarr downloaded into the library and the downloads that failed, for the last 7 days to a year, with movie / TV show / failed filters.
+- *Download history* (setup 1.5.51; movies from the library's own record since 1.5.54, as movies removed from Radarr lose their Radarr history), in Downloads: the movies and episodes that arrived in the library and the downloads that failed, for the last 7 days to a year, with movie / TV show / failed filters.
 - *Groups* (setup 1.5.49): the menu shows one group of cards at a time (Home, Library, Statistics, Downloads, Cleanup & files, TVs, Backups, History, Settings) instead of one long page.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
