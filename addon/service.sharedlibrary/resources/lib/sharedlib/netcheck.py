@@ -115,6 +115,16 @@ def summary(r):
     return '%s | network not measured (%s)' % (head, r.get('note') or 'no film found')
 
 
+def status_text(r, buffer_mb, auto):
+    """The 'Network: ...' part of the status sent to the PC (one segment, no '|', read by the dashboard)."""
+    buf = '%d MB %s' % (buffer_mb, 'auto' if auto else 'fixed') if buffer_mb else "Kodi's own buffer"
+    if r.get('read_bps') and r.get('need_bps'):
+        word = {'ok': 'OK', 'tight': 'tight', 'slow': 'too slow'}[r['verdict']]
+        return 'Network: %s, read %s, needs %s, buffer %s, checked %s' % (
+            word, mbs(r['read_bps']), mbs(r['need_bps']), buf, time.strftime('%Y-%m-%d %H:%M', time.localtime(r['ts'])))
+    return 'Network: not measured (%s), buffer %s' % ((r.get('note') or 'no film found').replace('|', '/'), buf)
+
+
 def details(r):
     """Longer text for the 'Check now' dialog."""
     if not r:

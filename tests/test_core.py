@@ -914,3 +914,32 @@ class MenuTests(unittest.TestCase):
             for n, f in saved_a.items():
                 setattr(actions, n, f)
             kodi.state, kodi.kodi_version, kodi.device_name = saved_k
+
+
+class NetworkStatusTests(unittest.TestCase):
+    def test_status_text_and_old_default_moves_to_automatic(self):
+        from sharedlib import kodi, netcheck, service_main
+        r = {'ts': 0, 'ram_mb': 1872, 'buffer_mb': 256, 'read_bps': 11.8e6, 'need_bps': 3.4e6, 'verdict': 'ok'}
+        t = netcheck.status_text(r, 256, True)
+        self.assertTrue(t.startswith('Network: OK, read 11.8 MB/s, needs 3.4 MB/s, buffer 256 MB auto, checked '), t)
+        self.assertNotIn('|', t)
+        self.assertEqual(netcheck.status_text({'note': 'a|b'}, 128, False),
+                         'Network: not measured (a/b), buffer 128 MB fixed')
+        store, setting = {'video_buffer.json': {'applied': 128}}, {'video_buffer': '2'}
+        had = getattr(kodi.ADDON, 'setSetting', None)
+        old = (kodi.load_json, kodi.save_json, kodi.setting_int, kodi.log)
+        kodi.load_json = lambda name, default=None: store.get(name, default)
+        kodi.save_json = lambda name, data: store.__setitem__(name, data)
+        kodi.setting_int = lambda key, default=0: int(setting.get(key, default))
+        kodi.ADDON.setSetting = lambda key, value: setting.__setitem__(key, value)
+        kodi.log = lambda *a, **k: None
+        try:
+            svc = service_main.Service.__new__(service_main.Service)
+            svc.migrate_buffer_choice()
+            self.assertEqual(setting['video_buffer'], '4')                 # old default: now Automatic
+            setting['video_buffer'] = '2'
+            svc.migrate_buffer_choice()
+            self.assertEqual(setting['video_buffer'], '2')                 # only once: a later 128 MB choice stays
+        finally:
+            kodi.load_json, kodi.save_json, kodi.setting_int, kodi.log = old
+            kodi.ADDON.setSetting = had

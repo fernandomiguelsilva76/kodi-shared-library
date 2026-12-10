@@ -814,13 +814,24 @@ function render() {
   $('#navBk').className = 'badge' + (p.some(x => /backup/i.test(x[1])) ? ' bad' : '');
 
   /* TVs */
+  // The add-on (1.5.61+) sends its network check as one "Network: ..." segment of its status; shown in its own column.
+  const netPart = c => ((c.addon_status || '').split(' | ').find(p => p.startsWith('Network: ')) || '').slice(9);
+  const addonText = c => (c.addon_status || '').split(' | ').filter(p => !p.startsWith('Network: ')).join(' | ');
+  const netCell = c => {
+    const t = netPart(c);
+    if (!t) return '<span class="muted" title="Measured by add-on 1.5.61 or newer, a minute after Kodi starts">—</span>';
+    const parts = t.split(', '), word = parts[0];
+    const cls = word === 'OK' ? 'ok' : word === 'tight' ? 'warn' : word === 'too slow' ? 'bad' : 'off';
+    const rest = parts.slice(1).filter(p => !p.startsWith('checked ')), when = (parts.find(p => p.startsWith('checked ')) || '').slice(8);
+    return `<span class="status ${cls}">${esc(word.charAt(0).toUpperCase() + word.slice(1))}</span><div style="font-size:12px;min-width:150px" class="muted nowrap" title="${when ? 'Checked ' + esc(when) : ''}">${rest.map(esc).join('<br>')}</div>`;
+  };
   const majors = new Set(d.clients.map(c => String(c.kodi_version).split('.')[0]));
-  $('#tvTable').innerHTML = d.clients.length ? `<thead><tr><th>TV</th><th>Status</th><th>Kodi</th><th class="hide-sm">Add-on</th><th class="hide-sm">IP address</th><th>Last check-in</th></tr></thead><tbody>` +
+  $('#tvTable').innerHTML = d.clients.length ? `<thead><tr><th>TV</th><th>Status</th><th>Kodi</th><th class="hide-sm">Add-on</th><th>Network</th><th class="hide-sm">IP address</th><th>Last check-in</th></tr></thead><tbody>` +
     d.clients.map(c => `<tr><td><div class="t-cell"><span class="tv-ic ${isOn(c) ? 'on' : ''}"><svg class="i"><use href="#i-tv"/></svg></span><span class="strong nowrap">${esc(c.name)}</span></div></td>
       <td>${isOn(c) ? '<span class="status ok">On</span>' : '<span class="status off">Off</span>'}${playing(c)
         ? `<div class="np muted"${c.np_open ? ` data-open="${esc(c.np_open)}" style="cursor:pointer"` : ''} title="${esc(c.np_title)}">${thumb(c.np_poster, c.np_title)}<span class="t">${+c.np_paused ? 'Paused' : 'Playing'}: ${esc(c.np_title)}</span></div>` : ''}</td>
       <td class="nowrap">${esc(c.kodi_version)} ${majors.size > 1 ? '<span class="badge bad">differs</span>' : ''}</td>
-      <td class="hide-sm">${esc(c.addon_version)}${c.addon_status ? `<div style="font-size:12px;max-width:340px;white-space:normal" class="${/^OK/.test(c.addon_status) ? 'muted' : 'bad-t'}" title="Reported by the add-on ${esc(c.status_mins)} min ago">${esc(c.addon_status)}</div>` : ''}</td><td class="hide-sm muted">${esc(c.ip || '—')}</td>
+      <td class="hide-sm">${esc(c.addon_version)}${addonText(c) ? `<div style="font-size:12px;max-width:340px;white-space:normal" class="${/^OK/.test(addonText(c)) ? 'muted' : 'bad-t'}" title="Reported by the add-on ${esc(c.status_mins)} min ago">${esc(addonText(c))}</div>` : ''}</td><td>${netCell(c)}</td><td class="hide-sm muted">${esc(c.ip || '—')}</td>
       <td class="muted">${when(c.last_seen, c.mins)}</td></tr>`).join('') + '</tbody>'
     : '<tbody><tr><td class="empty">No TVs registered yet. Install the add-on on a TV and choose "Set up this TV".</td></tr></tbody>';
 

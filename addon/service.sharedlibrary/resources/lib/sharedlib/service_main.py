@@ -46,6 +46,7 @@ class Service(xbmc.Monitor):
         self.waited_for_network = False
         self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
         self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
+        self.last_problems = []        # sent again with the status outside the 5-minute check-in
 
     # -- Kodi callbacks ---------------------------------------------------
     def onSettingsChanged(self):
@@ -112,6 +113,7 @@ class Service(xbmc.Monitor):
         except Exception as e:
             kodi.log('Could not check Kodi\'s "Wait for network": %r' % e, xbmc.LOGWARNING)
         try:
+            self.migrate_buffer_choice()
             self.ensure_video_buffer()
         except Exception as e:
             kodi.log('Could not set the video buffer: %r' % e, xbmc.LOGWARNING)
@@ -126,7 +128,7 @@ class Service(xbmc.Monitor):
                 if loops % 60 == 59 and self.np_supported is False:
                     self.np_supported = None   # check again hourly, in case the PC setup was updated
                 self.update_now_playing()
-                if loops >= 3:      # a few minutes after Kodi starts, then once a day, never during a video
+                if loops >= 1:      # a minute after Kodi starts, then once a day, never during a video
                     self.check_network()
             except Exception as e:  # never let the service die
                 if self.stopping():
@@ -137,19 +139,24 @@ class Service(xbmc.Monitor):
                 break
         self.release_task('interrupted: Kodi was closed')
         self.clear_now_playing()
+        self.send_status()      # Kodi is closing: the PC keeps the latest status (and network check)
 
     def report_status(self, conn, st, problems):
         """What the add-on is doing on this TV and the last problems, shown in the PC dashboard's TV list (so a
         problem on a TV no longer stays hidden in its log)."""
+        self.last_problems = list(problems)
         try:
             from . import firstunwatched
-            r = netcheck.last() if self.auto_buffer() else None
+            r = netcheck.last()
             if r and r.get('verdict') == 'slow':
                 problems = problems + ['network too slow for the heaviest films (read %s, they need %s)'
                                        % (netcheck.mbs(r['read_bps']), netcheck.mbs(r['need_bps']))]
             text = ('Problems: ' + '; '.join(problems)) if problems else 'OK'
             if r:
-                text = '%s | buffer %s' % (text, netcheck.summary(r))
+                auto = self.auto_buffer()
+                idx = kodi.setting_int('video_buffer', netcheck.AUTO_INDEX)
+                fixed = VIDEO_BUFFER_MB[idx] if 0 <= idx < len(VIDEO_BUFFER_MB) else 0
+                text = '%s | %s' % (text, netcheck.status_text(r, r['buffer_mb'] if auto else fixed, auto))
             text = '%s | %s' % (text, firstunwatched.status())
             if self.status_supported is None:
                 self.status_supported = server.status_supported(conn)
@@ -458,13 +465,34 @@ class Service(xbmc.Monitor):
         self.wait_for_network_set = True
         return True
 
+    def send_status(self):
+        """Sends the status now (after a network check, and when Kodi closes) instead of at the next check-in."""
+        cfg = actions.current_cfg()
+        if not cfg or self.status_supported is False:
+            return
+        try:
+            with server.connect(cfg, timeout=3) as conn:
+                self.report_status(conn, kodi.state(), self.last_problems)
+        except Exception as e:
+            kodi.log('Could not send the add-on status: %r' % e, xbmc.LOGWARNING)
+
+    def migrate_buffer_choice(self):
+        """Once: a TV still on the old default (128 MB, never changed in 1.5.46-1.5.58) moves to Automatic, the
+        new default. Kodi keeps the old saved value, so the new default alone did not reach these TVs."""
+        saved = kodi.load_json('video_buffer.json')
+        if saved and 'mode' not in saved and saved.get('applied') == 128 and kodi.setting_int('video_buffer', 2) == 2:
+            kodi.ADDON.setSetting('video_buffer', str(netcheck.AUTO_INDEX))
+            kodi.save_json('video_buffer.json', dict(saved, mode='manual'))
+            kodi.log('Video buffer: moved from the old default (128 MB) to Automatic')
+
     def auto_buffer(self):
         return kodi.setting_int('video_buffer', netcheck.AUTO_INDEX) == netcheck.AUTO_INDEX
 
     def check_network(self):
-        """Automatic buffer: measures the network when the last check is a day old (or missing), never during a
-        video, then applies the size it found. Warns once when the TV became too slow for the heaviest films."""
-        if not self.auto_buffer() or kodi.is_playing():
+        """Measures the network when the last check is a day old (or missing), never during a video; in Automatic,
+        applies the size it found. Sends the result to the PC at once. Warns once when the TV became too slow for
+        the heaviest films."""
+        if kodi.is_playing():
             return
         before = netcheck.last()
         if not netcheck.due(before):
@@ -473,6 +501,7 @@ class Service(xbmc.Monitor):
         if not r:
             return      # a video started meanwhile: next minute
         self.ensure_video_buffer()
+        self.send_status()
         if r['verdict'] == 'slow' and (before or {}).get('verdict') != 'slow':
             kodi.notify('This TV reads the shared folder slower than the heaviest films play (%s, they need %s): '
                         'they may stop to fill the buffer.' % (netcheck.mbs(r['read_bps']), netcheck.mbs(r['need_bps'])),

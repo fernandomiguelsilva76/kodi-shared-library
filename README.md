@@ -181,7 +181,7 @@ Just disabling the add-on is **not** enough: `advancedsettings.xml` would still 
 - Prefer wired Ethernet for the PC; Wi-Fi TVs are fine.
 - **Video buffer** (add-on Settings > Playback, or This TV > Check the video buffer and network): *Automatic* (the default) picks the size from the TV's memory and
   measures how fast the TV reads the heaviest film in the library from the shared folder. The result is shown there
-  (Last check, Check now) and in the PC dashboard's TV list; a TV that reads slower than that film plays is flagged,
+  (Last check, Check now) and in the Network column of the PC dashboard's TV list, sent after each check and when Kodi closes; a TV that reads slower than that film plays is flagged,
   because no buffer size fixes that (use a cable, or raise the NFS server's maximum transfer size, e.g. 32768 in
   haneWIN).
 
