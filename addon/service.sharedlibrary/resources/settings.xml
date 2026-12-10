@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <settings>
     <category label="General">
-        <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs)" default=""/>
+        <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs; empty: Kodi's device name)" default="" enable="false"/>
+        <setting type="action" label="Change the name of this TV" action="RunScript(service.sharedlibrary,rename)"/>
         <setting id="notify_new" type="bool" label="Show a notification when something new arrives in the library" default="true"/>
         <setting id="notify_seconds" type="enum" label="Show the notification for" values="3 seconds|5 seconds|8 seconds|12 seconds" default="1" visible="eq(-1,true)"/>
         <setting id="notify_every" type="enum" label="Look for new titles every" values="1 minute|2 minutes|5 minutes" default="0" visible="eq(-2,true)"/>

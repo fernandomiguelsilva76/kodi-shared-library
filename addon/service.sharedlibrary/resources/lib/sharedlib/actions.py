@@ -1252,3 +1252,16 @@ def network_check():
         service_main.Service.ensure_video_buffer()
         applied = '\n\nApplied to Kodi (Settings > Services > Caching).'
     _textview('Video buffer and network', netcheck.details(r) + applied)
+
+
+def rename_tv():
+    """Settings > General > Change the name of this TV. The name itself is shown read-only in the settings: an
+    editable text field there takes the focus when the settings open, and the remote's arrows then move its cursor."""
+    current = kodi.ADDON.getSetting('device_name')
+    name = xbmcgui.Dialog().input('Name of this TV (shown to the other TVs)', current).strip()
+    if name == current.strip():
+        return
+    if not name and not kodi.yesno("Use Kodi's own device name (%s) for this TV?" % kodi.device_name(), yes='Yes', no='No'):
+        return
+    kodi.ADDON.setSetting('device_name', name)
+    kodi.log('Name of this TV set to %r' % (name or "Kodi's device name"))
