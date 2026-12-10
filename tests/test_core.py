@@ -791,3 +791,83 @@ class StoppingTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class NetCheckTests(unittest.TestCase):
+    def test_memory_buffer_and_verdict(self):
+        from sharedlib import netcheck
+        self.assertEqual(netcheck.ram_mb('1872MB'), 1872)
+        self.assertEqual(netcheck.ram_mb('2.5GB'), 2560)
+        self.assertEqual(netcheck.ram_mb(''), 0)
+        self.assertEqual(netcheck.buffer_for(1872), 256)          # 2 GB TV, network unknown or tight: biggest
+        self.assertEqual(netcheck.buffer_for(1872, 1.2), 256)
+        self.assertEqual(netcheck.buffer_for(1872, 4.0), 128)     # plenty of network: smaller is enough
+        self.assertEqual(netcheck.buffer_for(1200), 128)
+        self.assertEqual(netcheck.buffer_for(800), 64)
+        self.assertEqual(netcheck.buffer_for(0), 128)             # memory unknown
+        self.assertEqual([netcheck.verdict(m) for m in (None, 3, 1.2, 0.8)], ['unknown', 'ok', 'tight', 'slow'])
+
+    def test_heaviest_film_and_read_speed(self):
+        from sharedlib import netcheck
+        movies = {'movies': [
+            {'file': 'nfs://pc/m/a.mkv', 'streamdetails': {'video': [{'width': 3840, 'duration': 1000}]}},
+            {'file': 'nfs://pc/m/b.mp4', 'streamdetails': {'video': [{'width': 3840, 'duration': 2000}]}},
+            {'file': 'nfs://pc/m/c.mkv', 'streamdetails': {'video': [{'width': 1920, 'duration': 100}]}},
+            {'file': 'stack://x', 'streamdetails': {'video': [{'width': 3840, 'duration': 10}]}},
+            {'file': 'nfs://pc/m/d.mkv', 'streamdetails': {'video': []}},
+        ]}
+        sizes = {'nfs://pc/m/a.mkv': 3000000000, 'nfs://pc/m/b.mp4': 8000000000, 'nfs://pc/m/c.mkv': 10 ** 8}
+        best = netcheck.heaviest_film(rpc=lambda m, p=None: movies, stat=lambda p: sizes[p])
+        self.assertEqual(best, ('nfs://pc/m/b.mp4', 4000000.0, 8000000000))
+
+        class F(object):
+            def __init__(self, path):
+                self.reads, self.pos = 0, None
+
+            def seek(self, pos, whence):
+                self.pos = pos
+
+            def readBytes(self, n):
+                self.reads += 1
+                return b'x' * n if self.reads <= 4 else b''
+
+            def close(self):
+                pass
+        t = {'now': 0.0}
+
+        def clock():
+            t['now'] += 0.5       # every look at the clock: half a second later
+            return t['now']
+        bps = netcheck.measure_read('f', 8000000000, playing=lambda: False, opener=F, clock=clock)
+        self.assertAlmostEqual(bps, 4 * netcheck.CHUNK / 3.0)   # 4 MB in 3 s (6 looks at the clock after the start)
+        self.assertIsNone(netcheck.measure_read('f', 10, playing=lambda: True, opener=F))   # a video started
+
+    def test_summary_and_auto_buffer_applied(self):
+        from sharedlib import kodi, netcheck, service_main
+        r = {'ts': 0, 'ram_mb': 1872, 'buffer_mb': 256, 'read_bps': 2.6e6, 'need_bps': 3.4e6, 'verdict': 'slow',
+             'film': 'b.mp4'}
+        self.assertEqual(netcheck.summary(r), '256 MB | read 2.6 MB/s, heaviest film needs 3.4 MB/s: TOO SLOW')
+        self.assertIn('Too slow', netcheck.details(r))
+        self.assertTrue(netcheck.due(None) and netcheck.due({'ts': 0}, now=86400) and not netcheck.due({'ts': 0}, now=3600))
+        value, store = {'v': 128}, {'video_buffer.json': {'applied': 128}}     # was on the old default, 128 MB
+
+        def rpc(method, params=None):
+            if method == 'Settings.GetSettingValue':
+                return {'value': value['v']}
+            value['v'] = params['value']
+            return True
+        old = (kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json, netcheck.last)
+        kodi.rpc, kodi.log = rpc, (lambda *a, **k: None)
+        kodi.setting_int = lambda key, default=0: default          # never changed: the new default, Automatic
+        kodi.load_json = lambda name, default=None: store.get(name, default)
+        kodi.save_json = lambda name, data: store.__setitem__(name, data)
+        netcheck.last = lambda: r
+        try:
+            self.assertTrue(service_main.Service.ensure_video_buffer())
+            self.assertEqual((value['v'], store['video_buffer.json']), (256, {'applied': 256, 'mode': 'auto'}))
+            self.assertFalse(service_main.Service.ensure_video_buffer())
+            r['buffer_mb'] = 128                                        # a new check found another size
+            self.assertTrue(service_main.Service.ensure_video_buffer())
+            self.assertEqual(value['v'], 128)
+        finally:
+            kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json, netcheck.last = old

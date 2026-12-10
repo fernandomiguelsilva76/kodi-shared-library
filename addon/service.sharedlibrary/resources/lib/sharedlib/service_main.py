@@ -6,7 +6,7 @@ import time
 import xbmc
 import xbmcvfs
 
-from . import actions, discovery, kodi, library, server, xmlfiles
+from . import actions, discovery, kodi, library, netcheck, server, xmlfiles
 from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
@@ -24,6 +24,7 @@ STARTUP_RETRY_SECONDS = 5
 WAIT_FOR_NETWORK_SECONDS = 30
 # Setting 'video_buffer': the memory Kodi uses to read a video ahead (Kodi's "filecache.memorysize", Settings >
 # Services > Caching, in MB). Kodi's own 20 MB is 2-3 s of a 4K file over the network; 0 = leave Kodi's value.
+# The last choice, Automatic (the default, 1.5.59), takes the size from netcheck.py (TV memory and network).
 VIDEO_BUFFER_MB = (0, 64, 128, 256)
 KODI_DEFAULT_BUFFER_MB = 20
 
@@ -47,6 +48,12 @@ class Service(xbmc.Monitor):
         self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
 
     # -- Kodi callbacks ---------------------------------------------------
+    def onSettingsChanged(self):
+        try:
+            self.ensure_video_buffer()
+        except Exception as e:
+            kodi.log('Could not set the video buffer: %r' % e, xbmc.LOGWARNING)
+
     def onScanFinished(self, library_name):
         if library_name == 'video':
             self.task_done('scan')
@@ -119,6 +126,8 @@ class Service(xbmc.Monitor):
                 if loops % 60 == 59 and self.np_supported is False:
                     self.np_supported = None   # check again hourly, in case the PC setup was updated
                 self.update_now_playing()
+                if loops >= 3:      # a few minutes after Kodi starts, then once a day, never during a video
+                    self.check_network()
             except Exception as e:  # never let the service die
                 if self.stopping():
                     break    # stopped mid-way (Kodi closing or updating the add-on): not an error
@@ -134,7 +143,13 @@ class Service(xbmc.Monitor):
         problem on a TV no longer stays hidden in its log)."""
         try:
             from . import firstunwatched
+            r = netcheck.last() if self.auto_buffer() else None
+            if r and r.get('verdict') == 'slow':
+                problems = problems + ['network too slow for the heaviest films (read %s, they need %s)'
+                                       % (netcheck.mbs(r['read_bps']), netcheck.mbs(r['need_bps']))]
             text = ('Problems: ' + '; '.join(problems)) if problems else 'OK'
+            if r:
+                text = '%s | buffer %s' % (text, netcheck.summary(r))
             text = '%s | %s' % (text, firstunwatched.status())
             if self.status_supported is None:
                 self.status_supported = server.status_supported(conn)
@@ -443,16 +458,44 @@ class Service(xbmc.Monitor):
         self.wait_for_network_set = True
         return True
 
-    def ensure_video_buffer(self):
-        """Sets Kodi's video buffer to the size chosen in the add-on settings. Only when the choice changes (or the
-        first time), so a value set by hand in Kodi's own settings afterwards stays. Returns True when it changed it."""
-        idx = kodi.setting_int('video_buffer', 2)
-        want = VIDEO_BUFFER_MB[idx] if 0 <= idx < len(VIDEO_BUFFER_MB) else VIDEO_BUFFER_MB[2]
-        applied = (kodi.load_json('video_buffer.json') or {}).get('applied')
-        if want == applied:
+    def auto_buffer(self):
+        return kodi.setting_int('video_buffer', netcheck.AUTO_INDEX) == netcheck.AUTO_INDEX
+
+    def check_network(self):
+        """Automatic buffer: measures the network when the last check is a day old (or missing), never during a
+        video, then applies the size it found. Warns once when the TV became too slow for the heaviest films."""
+        if not self.auto_buffer() or kodi.is_playing():
+            return
+        before = netcheck.last()
+        if not netcheck.due(before):
+            return
+        r = netcheck.run()
+        if not r:
+            return      # a video started meanwhile: next minute
+        self.ensure_video_buffer()
+        if r['verdict'] == 'slow' and (before or {}).get('verdict') != 'slow':
+            kodi.notify('This TV reads the shared folder slower than the heaviest films play (%s, they need %s): '
+                        'they may stop to fill the buffer.' % (netcheck.mbs(r['read_bps']), netcheck.mbs(r['need_bps'])),
+                        error=True, ms=15000)
+
+    @staticmethod
+    def ensure_video_buffer():
+        """Sets Kodi's video buffer to the size chosen in the add-on settings. Only when the choice (or, in
+        Automatic, the size it found) changes, or the first time, so a value set by hand in Kodi's own settings
+        afterwards stays. Returns True when it changed it."""
+        idx = kodi.setting_int('video_buffer', netcheck.AUTO_INDEX)
+        saved = kodi.load_json('video_buffer.json') or {}
+        applied, mode = saved.get('applied'), saved.get('mode', 'manual')
+        if idx == netcheck.AUTO_INDEX:
+            r = netcheck.last()
+            want, new_mode = (r['buffer_mb'] if r else netcheck.buffer_for(netcheck.ram_mb())), 'auto'
+        else:
+            want = VIDEO_BUFFER_MB[idx] if 0 <= idx < len(VIDEO_BUFFER_MB) else VIDEO_BUFFER_MB[2]
+            new_mode = 'manual'
+        if want == applied and new_mode == mode:
             return False
         if want == 0 and not applied:
-            kodi.save_json('video_buffer.json', {'applied': 0})
+            kodi.save_json('video_buffer.json', {'applied': 0, 'mode': new_mode})
             return False
         target = want or KODI_DEFAULT_BUFFER_MB      # "Kodi's own": back to Kodi's default
         try:
@@ -463,7 +506,7 @@ class Service(xbmc.Monitor):
         if changed:
             kodi.rpc('Settings.SetSettingValue', {'setting': 'filecache.memorysize', 'value': target})
             kodi.log("Kodi's video buffer set from %d to %d MB" % (current, target))
-        kodi.save_json('video_buffer.json', {'applied': want})
+        kodi.save_json('video_buffer.json', {'applied': want, 'mode': new_mode})
         return changed
 
     def missed_library_message(self):

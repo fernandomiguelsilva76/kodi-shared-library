@@ -15,7 +15,9 @@
         <setting id="notify_seconds" type="enum" label="Show the notification for" values="3 seconds|5 seconds|8 seconds|12 seconds" default="1" visible="eq(-1,true)"/>
         <setting id="notify_every" type="enum" label="Look for new titles every" values="1 minute|2 minutes|5 minutes" default="0" visible="eq(-2,true)"/>
         <setting id="wait_for_network" type="bool" label="Make Kodi wait for the network when it starts (up to 30 s), so it does not miss the shared library" default="true"/>
-        <setting id="video_buffer" type="enum" label="Video buffer (memory to read videos ahead, for smoother playback)" values="Kodi's own (20 MB)|64 MB|128 MB|256 MB" default="2"/>
+        <setting id="video_buffer" type="enum" label="Video buffer (memory to read videos ahead, for smoother playback)" values="Kodi's own (20 MB)|64 MB|128 MB|256 MB|Automatic (from this TV's memory and network)" default="4"/>
+        <setting id="video_buffer_info" type="text" label="Last check" default="Not checked yet" enable="false" visible="eq(-1,4)"/>
+        <setting type="action" label="Check now (memory and network speed)" action="RunScript(service.sharedlibrary,netcheck)" visible="eq(-2,4)"/>
         <setting id="fix_first_unwatched" type="bool" label="Select the first unwatched season/episode when opening a TV show (Kodi's setting, made to work when browsing)" default="true"/>
     </category>
 </settings>

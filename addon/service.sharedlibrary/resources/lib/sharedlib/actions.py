@@ -1194,3 +1194,26 @@ def menu():
         xbmcgui.Dialog().textviewer(kodi.ADDON_NAME + ' - unexpected error',
                                     'Nothing else was changed. Please send a photo of this screen.\n\n'
                                     '%s: %s\n\n%s' % (type(e).__name__, e, detail))
+
+
+def network_check():
+    """Settings > General > Check now: measures this TV's memory and network now, applies the automatic video
+    buffer (when chosen) and shows the result."""
+    from . import netcheck, service_main
+    if kodi.is_playing():
+        kodi.ok('Stop the video first: the check reads a film from the shared folder for a few seconds.')
+        return
+    progress = xbmcgui.DialogProgress()
+    progress.create(kodi.ADDON_NAME, 'Reading a film from the shared folder for a few seconds...')
+    try:
+        r = netcheck.run()
+    finally:
+        progress.close()
+    if not r:
+        kodi.ok('The check stopped because a video started.')
+        return
+    applied = ''
+    if kodi.setting_int('video_buffer', netcheck.AUTO_INDEX) == netcheck.AUTO_INDEX:
+        service_main.Service.ensure_video_buffer()
+        applied = '\n\nApplied to Kodi (Settings > Services > Caching).'
+    _textview('Video buffer and network', netcheck.details(r) + applied)
