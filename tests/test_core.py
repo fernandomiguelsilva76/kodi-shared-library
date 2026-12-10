@@ -871,3 +871,46 @@ class NetCheckTests(unittest.TestCase):
             self.assertEqual(value['v'], 128)
         finally:
             kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json, netcheck.last = old
+
+
+class MenuTests(unittest.TestCase):
+    def test_main_screen_order_and_tvs_summary(self):
+        from sharedlib import actions, kodi, server
+        clients = [
+            {'device_id': 'a', 'name': 'SALA', 'mins': 1, 'kodi_major': 21},
+            {'device_id': 'b', 'name': 'PAIS', 'mins': 2, 'kodi_major': 21},
+            {'device_id': 'c', 'name': 'OLD', 'mins': 900, 'kodi_major': 20},
+        ]
+        saved_s = {n: getattr(server, n) for n in ('all_clients', 'now_playing_supported', 'now_playing_all',
+                                                   'video_db_name', 'library_totals', 'guard_status', 'blocked_count')}
+        saved_a = {n: getattr(actions, n) for n in ('current_cfg', '_with_conn', '_updates_info', '_backup_summary',
+                                                    '_history_summary')}
+        saved_k = (kodi.state, kodi.kodi_version, kodi.device_name)
+        server.all_clients = lambda conn: clients
+        server.now_playing_supported = lambda conn: True
+        server.now_playing_all = lambda conn: {'b': {'title': 'Film (2025)'}}
+        server.video_db_name = lambda conn, major, versions: 'myvideos131'
+        server.library_totals = lambda conn, db: {'movies': 1, 'tvshows': 2, 'episodes': 3}
+        server.guard_status = lambda conn: ({}, {})
+        server.blocked_count = lambda conn: 0
+        actions.current_cfg = lambda: {'host': 'pc'}
+        actions._with_conn = lambda fn: fn(None)
+        actions._updates_info = lambda conn: ('u', [])
+        actions._backup_summary = actions._history_summary = lambda conn: 's'
+        kodi.state = lambda: {'device_id': 'a'}
+        kodi.kodi_version = lambda: ('21.2', 21)
+        kodi.device_name = lambda: 'SALA'
+        try:
+            rows = actions.dashboard_rows()
+            self.assertEqual([r[0] for r in rows],
+                             ['Library', 'History', 'TVs', 'Library updates', 'Backups', 'Safeguards', 'This TV'])
+            tvs = rows[2][1]
+            self.assertTrue(tvs.startswith('3 TVs  |  2 on now  |  '), tvs)
+            self.assertIn('Film (2025) on PAIS', tvs)
+            self.assertIn('different Kodi version: OLD', tvs)
+        finally:
+            for n, f in saved_s.items():
+                setattr(server, n, f)
+            for n, f in saved_a.items():
+                setattr(actions, n, f)
+            kodi.state, kodi.kodi_version, kodi.device_name = saved_k

@@ -1088,6 +1088,36 @@ def check_first_unwatched():
     xbmcgui.Dialog().textviewer('Select first unwatched - check', report)
 
 
+def _tvs_summary(conn):
+    """Main screen: how many TVs, which are on and what is playing; a different Kodi version shows in red."""
+    me = kodi.state()['device_id']
+    _, my_major = kodi.kodi_version()
+    clients = server.all_clients(conn)
+    on = [c for c in clients if c['mins'] is not None and int(c['mins']) <= server.ONLINE_MINUTES]
+    parts = ['%d TV%s' % (len(clients), '' if len(clients) == 1 else 's'), '%d on now' % len(on)]
+    playing = server.now_playing_all(conn) if server.now_playing_supported(conn) else {}
+    for c in on:
+        np = playing.get(c['device_id'])
+        if np:
+            parts.append(_c(GREEN, '%s on %s' % (np['title'], 'this TV' if c['device_id'] == me else c['name'])))
+    odd = [c['name'] for c in clients if c['kodi_major'] and int(c['kodi_major']) != my_major]
+    if odd:
+        parts.append(_c(RED, 'different Kodi version: %s' % ', '.join(odd)))
+    return '  |  '.join(parts)
+
+
+def tvs_screen():
+    while True:
+        rows = _with_conn(_tv_rows)
+        if not rows:
+            return
+        action = _pick('TVs (select one for its details)', rows)
+        if not action:
+            return
+        action()
+        xbmc.sleep(200)
+
+
 def this_tv_screen():
     st = kodi.state()
     configured = current_cfg() is not None
@@ -1095,11 +1125,16 @@ def this_tv_screen():
     if st.get('offline'):
         rows.append(('Switch back to the shared library', 'The server is reachable again?', 'DefaultAddonsUpdates.png',
                      back_online))
-    rows.append(('Set up again' if configured else 'Set up this TV', 'Find the server and connect this TV',
-                 'DefaultAddonService.png', setup))
-    rows.append(('Settings', 'Automatic updates, name of this TV', 'DefaultAddonProgram.png', kodi.ADDON.openSettings))
+    # Order: settings, then the checks, then setting up and leaving the shared library.
+    rows.append(('Settings', 'Name of this TV, notifications, video buffer, library updates', 'DefaultAddonProgram.png',
+                 kodi.ADDON.openSettings))
+    from . import netcheck
+    rows.append(('Check the video buffer and network', 'Last check: %s' % netcheck.summary(netcheck.last()),
+                 'DefaultNetwork.png', network_check))
     rows.append(('Check "Select first unwatched"', 'Opens a TV show and shows what Kodi selects, and why',
                  'DefaultTVShows.png', check_first_unwatched))
+    rows.append(('Set up again' if configured else 'Set up this TV', 'Find the server and connect this TV',
+                 'DefaultAddonService.png', setup))
     if configured:
         rows.append(('Restore saved watched state', 'Merge the watched state saved at setup', 'DefaultTVShows.png',
                      restore_watched))
@@ -1130,14 +1165,14 @@ def dashboard_rows():
             lib = '%d movies  |  %d TV shows  |  %d episodes' % (t['movies'], t['tvshows'], t['episodes'])
         else:
             lib = _c(ORANGE, 'Database not created yet')
+        # Order: what is used every day first, then what is shared by every TV, then this TV.
         rows.append(('Library', lib, 'DefaultMovies.png', library_screen))
+        rows.append(('History', _history_summary(conn), 'DefaultYear.png', history_screen))
+        rows.append(('TVs', _tvs_summary(conn), 'DefaultNetwork.png', tvs_screen))
 
         summary, _ = _updates_info(conn)
         rows.append(('Library updates', summary, 'DefaultAddonsUpdates.png', updates_screen))
         rows.append(('Backups', _backup_summary(conn), 'DefaultHardDisk.png', backups_screen))
-        rows.append(('History', _history_summary(conn), 'DefaultYear.png', history_screen))
-
-        rows.extend(_tv_rows(conn))
 
         _, ov = server.guard_status(conn)
         blocked = server.blocked_count(conn)
@@ -1197,7 +1232,7 @@ def menu():
 
 
 def network_check():
-    """Settings > General > Check now: measures this TV's memory and network now, applies the automatic video
+    """This TV > Check the video buffer and network (and Settings > Playback > Check now): measures this TV's memory and network now, applies the automatic video
     buffer (when chosen) and shows the result."""
     from . import netcheck, service_main
     if kodi.is_playing():

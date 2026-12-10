@@ -1,5 +1,18 @@
 <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <settings>
+    <category label="General">
+        <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs)" default=""/>
+        <setting id="notify_new" type="bool" label="Show a notification when something new arrives in the library" default="true"/>
+        <setting id="notify_seconds" type="enum" label="Show the notification for" values="3 seconds|5 seconds|8 seconds|12 seconds" default="1" visible="eq(-1,true)"/>
+        <setting id="notify_every" type="enum" label="Look for new titles every" values="1 minute|2 minutes|5 minutes" default="0" visible="eq(-2,true)"/>
+        <setting id="wait_for_network" type="bool" label="Make Kodi wait for the network when it starts (up to 30 s), so it does not miss the shared library" default="true"/>
+    </category>
+    <category label="Playback">
+        <setting id="video_buffer" type="enum" label="Video buffer (memory to read videos ahead, for smoother playback)" values="Kodi's own (20 MB)|64 MB|128 MB|256 MB|Automatic (from this TV's memory and network)" default="4"/>
+        <setting id="video_buffer_info" type="text" label="Last check" default="Not checked yet" enable="false" visible="eq(-1,4)"/>
+        <setting type="action" label="Check now (memory and network speed)" action="RunScript(service.sharedlibrary,netcheck)" visible="eq(-2,4)"/>
+        <setting id="fix_first_unwatched" type="bool" label="Select the first unwatched season/episode when opening a TV show (Kodi's setting, made to work when browsing)" default="true"/>
+    </category>
     <category label="Library updates">
         <setting type="lsep" label="Whichever TV is on does the job; never two at once."/>
         <setting id="scan_on_start" type="bool" label="Update the library when Kodi starts" default="true"/>
@@ -8,16 +21,5 @@
         <setting id="scan_interval" type="enum" label="Update every" values="1 hour|3 hours|6 hours|12 hours|24 hours" default="2" visible="eq(-1,true)"/>
         <setting id="auto_clean" type="bool" label="Clean the library regularly (removes entries whose files are gone)" default="true"/>
         <setting id="clean_interval" type="enum" label="Clean every" values="12 hours|24 hours|3 days|7 days" default="1" visible="eq(-1,true)"/>
-    </category>
-    <category label="General">
-        <setting id="device_name" type="text" label="Name of this TV (shown to the other TVs)" default=""/>
-        <setting id="notify_new" type="bool" label="Show a notification when something new arrives in the library" default="true"/>
-        <setting id="notify_seconds" type="enum" label="Show the notification for" values="3 seconds|5 seconds|8 seconds|12 seconds" default="1" visible="eq(-1,true)"/>
-        <setting id="notify_every" type="enum" label="Look for new titles every" values="1 minute|2 minutes|5 minutes" default="0" visible="eq(-2,true)"/>
-        <setting id="wait_for_network" type="bool" label="Make Kodi wait for the network when it starts (up to 30 s), so it does not miss the shared library" default="true"/>
-        <setting id="video_buffer" type="enum" label="Video buffer (memory to read videos ahead, for smoother playback)" values="Kodi's own (20 MB)|64 MB|128 MB|256 MB|Automatic (from this TV's memory and network)" default="4"/>
-        <setting id="video_buffer_info" type="text" label="Last check" default="Not checked yet" enable="false" visible="eq(-1,4)"/>
-        <setting type="action" label="Check now (memory and network speed)" action="RunScript(service.sharedlibrary,netcheck)" visible="eq(-2,4)"/>
-        <setting id="fix_first_unwatched" type="bool" label="Select the first unwatched season/episode when opening a TV show (Kodi's setting, made to work when browsing)" default="true"/>
     </category>
 </settings>
