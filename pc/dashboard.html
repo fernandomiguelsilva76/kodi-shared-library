@@ -569,7 +569,7 @@
           <span id="mdChosen" class="muted"></span>
           <span id="mdEpBox" hidden><label>Season <input type="text" id="mdSeason" inputmode="numeric" style="width:56px" value="1"></label>
             <label style="margin-left:8px">Episode <input type="text" id="mdEpisode" inputmode="numeric" style="width:56px" value="1"></label></span>
-          <label id="mdQualBox" hidden>Quality <select id="mdQuality"><option>2160p WEB-DL</option><option selected>1080p WEB-DL</option><option>1080p BluRay</option><option>720p WEB-DL</option><option>720p HDTV</option><option>SDTV</option></select></label>
+          <label id="mdQualBox" hidden>Quality <select id="mdQuality"><option>2160p WEB-DL</option><option>2160p BluRay</option><option selected>1080p WEB-DL</option><option>1080p BluRay</option><option>720p WEB-DL</option><option>720p HDTV</option><option>SDTV</option></select></label>
           <span style="flex:1"></span><button class="btn" id="mdGo">Download</button>
         </div>
         <div id="mdFolder" class="muted" style="font-size:13px;margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"></div>
@@ -1199,6 +1199,9 @@ function mdShow() {
   if (how === 'files' && !name.jdownloader) extra = ' <span class="bad-t">JDownloader 2 was not found on this PC: install it from jdownloader.org and turn on its Folder Watch extension.</span>';
   else if (how === 'files' && !name.jd_watch) extra = ' <span class="warn-t">Turn on JDownloader\'s Folder Watch extension (Settings &gt; Extension Modules).</span>';
   else if (how === 'video' && !name.ytdlp) extra = ' yt-dlp is fetched from its official releases the first time.';
+  // The same link already on its way (added twice by mistake).
+  const first = mdLinks()[0], dup = first && (mdData && mdData.jobs || []).find(j => j.link === first && ['sent', 'downloading', 'importing'].includes(j.state));
+  if (dup) extra += ` <span class="warn-t">Already in the list below: ${esc(dup.label)} (${esc((MD_STATE[dup.state] || [, dup.state])[1].toLowerCase())}).</span>`;
   $('#mdHow').innerHTML = how ? esc(MD_HOW[how]) + extra : '';
   $('#mdQualBox').hidden = how !== 'torrent';
   $('#mdEpBox').hidden = mdKind !== 'series';
@@ -1208,17 +1211,26 @@ function mdShow() {
 // The title guessed from a pasted link's file name ("The.Cycle.2026.2160p.WEB-DL.part1.rar" -> "The Cycle 2026";
 // "Ruido.S02E10..." -> TV episode "Ruido", season 2, episode 10), searched at once. Only while nothing is chosen
 // and the search box is empty or still holds the previous guess.
-let mdGuess = '';
+let mdGuess = '', mdGuessT = '', mdGuessY = 0;
+const mdNorm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '');
+// The quality written in a release name, for the torrent quality list (Radarr/Sonarr see it as the release's quality).
+function mdQualityOf(name) {
+  const res = (name.match(/\b(2160p|1080p|720p)\b/i) || [])[1], src = /blu-?ray|bdrip|remux/i.test(name) ? 'BluRay' : /hdtv/i.test(name) ? 'HDTV' : /web/i.test(name) ? 'WEB-DL' : '';
+  if (!res) return null;
+  const want = `${res.toLowerCase()} ${src || 'WEB-DL'}`;
+  return [...$('#mdQuality').options].some(o => o.value === want) ? want : `${res.toLowerCase()} WEB-DL`;
+}
 function mdFromLinks() {
   const first = $('#mdLinks').value.split(/[\r\n]+/).map(s => s.trim()).find(Boolean) || '';
   let name = '';
   try { const u = new URL(first); name = decodeURIComponent((u.searchParams.get('dn') || u.pathname.split('/').filter(Boolean).pop() || '')); } catch (e) { return; }
   name = name.replace(/\.(part\d+\.)?(rar|zip|7z|mkv|mp4|avi|torrent|html?)$/i, '').replace(/[._]+/g, ' ');
+  const qual = mdQualityOf(name); if (qual) $('#mdQuality').value = qual;
   const ep = name.match(/^(.+?)\s+S(\d{1,2})\s?E(\d{1,3})\b/i);
   const mv = name.match(/^(.+?)\s+\(?((?:19|20)\d{2})\)?(?:\s|$)/);
   let q = '', kind = null;
-  if (ep) { q = ep[1]; kind = 'series'; $('#mdSeason').value = +ep[2]; $('#mdEpisode').value = +ep[3]; }
-  else if (mv) { q = `${mv[1]} ${mv[2]}`; kind = 'movie'; }
+  if (ep) { q = ep[1]; kind = 'series'; $('#mdSeason').value = +ep[2]; $('#mdEpisode').value = +ep[3]; mdGuessT = ep[1]; mdGuessY = 0; }
+  else if (mv) { q = `${mv[1]} ${mv[2]}`; kind = 'movie'; mdGuessT = mv[1]; mdGuessY = +mv[2]; }
   else return;
   if (mdTarget || ($('#mdQ').value.trim() && $('#mdQ').value.trim() !== mdGuess)) return;
   if (kind !== mdKind) document.querySelector(`#mdKindSeg button[data-mk="${kind}"]`).click();
@@ -1241,6 +1253,11 @@ async function mdSearch() {
     const hits = await api(`/api/manual/lookup?kind=${mdKind}&q=${encodeURIComponent(q)}`);
     if (seq !== mdSeq) return;
     mdHits = hits; mdTarget = null; mdShow(); mdList();
+    // Searched from the link's file name and exactly one result has that title (and year): chosen at once.
+    if (mdGuess && q === mdGuess) {
+      const same = mdHits.map((h, i) => [h, i]).filter(([h]) => mdNorm(h.title) === mdNorm(mdGuessT) && (!mdGuessY || +h.year === mdGuessY));
+      if (same.length === 1) { const b = document.querySelector(`.md-hit[data-i="${same[0][1]}"]`); if (b) b.click(); }
+    }
   } catch (e) { if (seq === mdSeq) $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
 }
 // The search results; once one is chosen they give way to it (Change brings them back).
@@ -1261,7 +1278,7 @@ $('#mdGo').onclick = e => {
   act(e.currentTarget, '/api/manual/add', {links: mdLinks().join('\n'), target: {kind: mdKind, id: mdTarget.id, title: mdTarget.title, year: mdTarget.year, ext: mdTarget.ext},
       season: +$('#mdSeason').value, episode: +$('#mdEpisode').value, quality: $('#mdQuality').value}, r => {
     // Ready for the next one: link, search and chosen title cleared.
-    if (r.ok) { $('#mdLinks').value = ''; $('#mdQ').value = ''; mdGuess = ''; mdTarget = null; mdHits = []; $('#mdResults').innerHTML = '';
+    if (r.ok) { $('#mdLinks').value = ''; $('#mdQ').value = ''; mdGuess = ''; mdGuessT = ''; mdGuessY = 0; $('#mdQuality').value = '1080p WEB-DL'; mdTarget = null; mdHits = []; $('#mdResults').innerHTML = '';
                 $('#mdSeason').value = 1; $('#mdEpisode').value = 1; mdShow(); }
     loadManual().catch(() => {}); });
 };

@@ -9,6 +9,9 @@ sessões e o porquê das decisões estão em `docs/HISTORIA.md`.
   acrescentar na secção da sessão em curso o pedido, o que foi feito, a decisão e o porquê, o que foi abandonado e
   os pendentes, no mesmo commit ou logo a seguir. Uma sessão nova começa uma secção nova com a data; nunca apagar
   o que lá está.
+- **Usabilidade:** antes de publicar uma alteração de interface, percorrer o fluxo como o utilizador (primeira vez,
+  uso repetido, erros) e corrigir o que for incómodo sem esperar que ele peça: escolher em vez de escrever, limpar
+  depois de agir, preencher com o que já se sabe, menos cliques.
 - **Segredos:** nunca escrever chaves, palavras-passe, tokens, IPs ou dados de contas em ficheiros do repositório,
   commits ou documentação.
 
@@ -120,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.72 (add-on 1.5.62, setup 1.5.72).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.73 (add-on 1.5.62, setup 1.5.73).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

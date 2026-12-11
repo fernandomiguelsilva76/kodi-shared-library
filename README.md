@@ -85,7 +85,9 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Add a download* (setup 1.5.63), in Downloads, for what Radarr/Sonarr's indexers do not find. Paste a link, search
   and pick the movie or TV show (it is added to Radarr/Sonarr if missing; choose the season and episode) and press
   Download. The search runs as you type, and starts by itself from the file name in the link when it has one
-  ("The.Cycle.2026..." or "Show.S02E10...", which also fills in the season and episode). The list below shows each one
+  ("The.Cycle.2026..." or "Show.S02E10...", which also fills in the season and episode, and the quality of a
+  torrent); when exactly one result has that title and year it is chosen at once. A link already on its way is
+  pointed out. The list below shows each one
   until it is in the library.
   - **Magnet or .torrent link:** pushed to Radarr/Sonarr, which send it to their own download client and import it.
     The quality you pick is only the name Radarr/Sonarr see (their quality profile still decides).
