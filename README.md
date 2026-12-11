@@ -94,7 +94,14 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
   - **File hosts** (Rapidgator, Nitroflare, 1fichier, Mega and others; all the parts, one per line): handed to
     [JDownloader 2](https://jdownloader.org) through its Folder Watch extension (install JDownloader and turn the
     extension on; add your premium accounts there). JDownloader downloads and extracts; once the video has stopped
-    changing for 2 minutes, Radarr/Sonarr import it. Captchas, if any, are answered in JDownloader.
+    changing for 2 minutes, Radarr/Sonarr import it. Captchas, if any, are answered in JDownloader. A multi-host
+    account (Real-Debrid, AllDebrid and the like) added in JDownloader's Account Manager covers most hosts.
+  - **Managing them:** each one shows its progress and, in red as *Problem*, any error. The ✕ removes it here and
+    stops it: a torrent is removed from Radarr/Sonarr's queue and the download client, a file-host download from
+    JDownloader, a video download stops yt-dlp. Removing it in Radarr/Sonarr's queue or in JDownloader removes it
+    from the list too. For JDownloader this needs its local API: Settings > Advanced Settings, search
+    `deprecatedapi`, tick *RemoteAPI: Deprecated Api Enabled* (leave it for this PC only) and restart it.
+    Two links for the same title are two separate entries and never mix.
   - Downloads wait in `C:\ProgramData\KodiSharedLibrary\downloads` (Radarr/Sonarr must run on this PC to import
     from there). One that fails to import stays there, for Radarr/Sonarr's Manual Import.
 - *Groups* (setup 1.5.49): the menu shows one group of cards at a time (Home, Library, Statistics, Downloads, Cleanup & files, TVs, Backups, History, Settings) instead of one long page.

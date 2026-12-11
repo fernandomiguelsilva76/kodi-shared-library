@@ -555,6 +555,64 @@ Write-Host 'checked download history'
     $one = ConvertTo-Json -InputObject (Remove-ManualDownload ($jobs | Where-Object { $_.how -eq 'torrent' }).id) | ConvertFrom-Json
     if (@(Get-ManualJobList).Count -ne 1) { Write-Host 'FAIL remove'; $script:fail++ }
     Assert-List (ConvertTo-Json -InputObject (Get-DemoManualDownloads) -Depth 5 | ConvertFrom-Json) 'jobs' 'demo manual downloads'
+
+    # JDownloader's local API: the query string, its errors in the list, and removals kept in step both ways
+    function Invoke-RestMethod { param($Uri, $TimeoutSec) $script:jdUri = $Uri; return [pscustomobject]@{ data = @([pscustomobject]@{ uuid = 1 }) } }
+    $one = @(Invoke-JdApi 3128 'downloadsV2/removeLinks' @([long[]]@(), [long[]]@(7, 8)))
+    if ($script:jdUri -ne 'http://127.0.0.1:3128/downloadsV2/removeLinks?%5B%5D&%5B7%2C8%5D' -or $one.Count -ne 1) { Write-Host "FAIL JDownloader API call: $script:jdUri"; $script:fail++ }
+    Remove-Item Function:\Invoke-RestMethod
+    function Get-JDownloader { @{ dir = "$mdTmp\jd"; watch = "$mdTmp\jd\folderwatch"; watching = $true; api = 3128 } }
+    $script:jdLinks = @(); $script:jdPk = @(); $script:jdCalls = New-Object System.Collections.Generic.List[string]
+    function Invoke-JdApi([int]$Port, [string]$Path, [object[]]$Params = @()) {
+        $shown = foreach ($p in $Params) { if ($p -is [System.Array]) { '[' + (@($p) -join ',') + ']' } else { ConvertTo-Json -InputObject $p -Compress } }
+        $script:jdCalls.Add("$Path " + (@($shown) -join ' '))
+        switch ($Path) { 'downloadsV2/queryPackages' { $script:jdPk } 'downloadsV2/queryLinks' { $script:jdLinks } default { } }
+    }
+    Add-ManualDownload ([pscustomobject]@{ links = 'https://rapidgator.net/file/9/b.mkv'; target = [pscustomobject]@{ kind = 'series'; id = 3; title = 'Ruido'; year = 2025; ext = 77 }; season = 1; episode = 4 }) | Out-Null
+    $jobs = @(Get-ManualJobList); $fj = $jobs | Where-Object { $_.how -eq 'files' -and $_.state -eq 'downloading' }
+    $script:jdPk = @([pscustomobject]@{ uuid = 55; name = "KSL $($fj.id) Ruido" }, [pscustomobject]@{ uuid = 66; name = 'KSL 1-other Ruido' })
+    $script:jdLinks = @([pscustomobject]@{ status = 'Infringing file: Not downloadable via Real-Debrid'; finished = $false; running = $false; bytesLoaded = 0; bytesTotal = 100 })
+    Update-ManualJob $fj $jobs
+    if ($fj.problem -ne '1' -or $fj.message -notlike 'JDownloader: Infringing file*' -or $script:jdCalls[-1] -notmatch '"packageUUIDs":\[55\]') { Write-Host "FAIL JDownloader error: $($fj.problem) $($fj.message) $($script:jdCalls[-1])"; $script:fail++ }
+    $script:jdLinks = @([pscustomobject]@{ status = 'Downloading'; finished = $false; running = $true; bytesLoaded = 25; bytesTotal = 100; eta = 90 })
+    Update-ManualJob $fj $jobs
+    if ($fj.problem -or $fj.pct -ne '25' -or $fj.eta -ne '01:30') { Write-Host "FAIL JDownloader progress: $($fj.problem) $($fj.pct) $($fj.eta) $($fj.message)"; $script:fail++ }
+    Save-ManualJobList $jobs
+    $script:jdCalls.Clear()
+    $msg = Remove-ManualDownload $fj.id
+    if ($msg -ne 'Removed here and in JDownloader.' -or -not ($script:jdCalls | Where-Object { $_ -eq 'downloadsV2/removeLinks [] [55]' })) { Write-Host "FAIL remove in JDownloader: $msg $($script:jdCalls -join ' / ')"; $script:fail++ }
+    Add-ManualDownload ([pscustomobject]@{ links = 'https://rapidgator.net/file/9/b.mkv'; target = [pscustomobject]@{ kind = 'series'; id = 3; title = 'Ruido'; year = 2025; ext = 77 }; season = 1; episode = 4 }) | Out-Null
+    $jobs = @(Get-ManualJobList); $fj = $jobs | Where-Object { $_.how -eq 'files' -and $_.state -eq 'downloading' }
+    $fj.seen = '1'; $script:jdPk = @(); Save-ManualJobList $jobs
+    $list = Get-ManualDownloads
+    if (@($list.jobs | Where-Object { $_.id -eq $fj.id }).Count -or @(Get-ManualJobList | Where-Object { $_.id -eq $fj.id }).Count -or (Test-Path $fj.dir)) { Write-Host 'FAIL removed in JDownloader still listed'; $script:fail++ }
+
+    # two torrents for the same movie: each follows its own queue entry, and a removal deletes only its own
+    Remove-Item -LiteralPath $script:MdJobsFile -Force
+    $script:queue = @([pscustomobject]@{ id = 11; downloadId = 'AAA'; movieId = 9; title = 'Bugonia.2025.1080p.WEB-DL'; size = 1000; sizeleft = 250; status = 'downloading'; trackedDownloadStatus = 'ok'; timeleft = '00:10:00' },
+                      [pscustomobject]@{ id = 12; downloadId = 'BBB'; movieId = 9; title = 'Bugonia.2025.2160p.WEB-DL'; size = 2000; sizeleft = 2000; status = 'warning'; trackedDownloadStatus = 'warning'; statusMessages = @([pscustomobject]@{ title = 'x'; messages = @('No files found are eligible for import') }) })
+    $script:deleted = @()
+    function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
+        switch -Regex ($Path) {
+            '^/api/v3/movie/lookup' { return [pscustomobject]@{ id = 9; title = 'Bugonia'; year = 2025; tmdbId = 88; images = @() } }
+            '^/api/v3/movie/9$' { return [pscustomobject]@{ id = 9; hasFile = $false } }
+            '^/api/v3/release/push' { return [pscustomobject]@{ rejected = $false } }
+            '^/api/v3/queue\?' { return [pscustomobject]@{ records = $script:queue } }
+            '^/api/v3/queue/(\d+)' { $script:deleted += [int]$Matches[1]; return $null }
+            default { return $null }
+        }
+    }
+    foreach ($qual in '2160p WEB-DL', '1080p WEB-DL') {
+        Add-ManualDownload ([pscustomobject]@{ links = "magnet:?xt=urn:btih:$($qual -replace ' ')"; target = [pscustomobject]@{ kind = 'movie'; id = 9; title = 'Bugonia'; year = 2025; ext = 88 }; quality = $qual }) | Out-Null
+    }
+    $list = Get-ManualDownloads; $jobs = @(Get-ManualJobList)
+    $a = $jobs | Where-Object { $_.rel -eq 'Bugonia.2025.1080p.WEB-DL' }; $b = $jobs | Where-Object { $_.rel -eq 'Bugonia.2025.2160p.WEB-DL' }
+    if ($a.dl_id -ne 'AAA' -or $a.pct -ne '75' -or $a.problem -or $b.dl_id -ne 'BBB' -or $b.problem -ne '1' -or $b.message -notmatch 'No files found') { Write-Host "FAIL queue tracking: $($a.dl_id) $($a.pct) $($b.dl_id) $($b.problem) $($b.message)"; $script:fail++ }
+    $msg = Remove-ManualDownload $b.id
+    if ("$script:deleted" -ne '12' -or $msg -notlike "Removed here and from Radarr's queue*") { Write-Host "FAIL torrent removal: $script:deleted $msg"; $script:fail++ }
+    $script:queue = @()                                     # removed in Radarr (or the torrent client)
+    $list = Get-ManualDownloads
+    if (@($list.jobs).Count) { Write-Host 'FAIL torrent removed in Radarr still listed'; $script:fail++ }
     Remove-Item -LiteralPath $mdTmp -Recurse -Force
 }
 Write-Host 'checked downloads added by hand'

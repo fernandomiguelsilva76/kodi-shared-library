@@ -1,0 +1,13 @@
+[
+    {
+        "text":  "https://rapidgator.net/file/1/a.part1.rar\nhttps://rapidgator.net/file/2/a.part2.rar",
+        "packageName":  "KSL 20261211142051-70704a Ruido",
+        "downloadFolder":  "C:\\Users\\fmsilva\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\scratch-workspaces\\c7809c66-ed8b-4545-9082-bf735e18bd0f\\170f5da2-ab9e-4ac7-8ff7-feda70b04516\\scratch-2026-11-28-154482\\kodi-shared-library\\tests\\md-f3d05d\\downloads\\20261211142051-70704a",
+        "autoStart":  "TRUE",
+        "autoConfirm":  "TRUE",
+        "extractAfterDownload":  "TRUE",
+        "forcedStart":  "TRUE",
+        "enabled":  "TRUE",
+        "overwritePackagizerEnabled":  true
+    }
+]

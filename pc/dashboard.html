@@ -1235,15 +1235,20 @@ async function loadManual() {
   const jobs = mdData.jobs || [];
   $('#mdForm').hidden = READONLY;
   $('#mdTable').innerHTML = jobs.length ? '<thead><tr><th>Title</th><th>Status</th><th class="hide-sm">Added</th><th></th></tr></thead><tbody>' + jobs.map(j => {
-    const [cls, word] = MD_STATE[j.state] || ['off', j.state];
+    const [cls, word] = j.problem ? ['bad', 'Problem'] : (MD_STATE[j.state] || ['off', j.state]);
     const bar = j.pct ? `<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div class="progress" style="flex:1"><span style="width:${+j.pct}%;background:var(--brand)"></span></div><span class="muted nowrap">${esc(j.pct)}%${j.eta ? ' · ' + esc(j.eta) + ' left' : ''}</span></div>` : '';
     return `<tr><td><span class="strong">${esc(j.label)}</span><div class="muted" style="font-size:12px">${esc(MD_HOWNAME[j.how] || j.how)}${j.parts > 1 ? ` · ${j.parts} parts` : ''} · <span title="${esc(j.link)}">${esc(/^magnet:/i.test(j.link) ? 'magnet link' : (j.link.match(/^https?:\/\/([^/?]+)/i) || [, j.link])[1])}</span></div></td>
       <td style="min-width:220px"><span class="status ${cls}">${esc(word)}</span><div class="muted" style="font-size:12px;white-space:normal">${esc(j.message)}</div>${bar}</td>
       <td class="hide-sm muted nowrap">${esc((j.added || '').replace('T', ' ').slice(0, 16))}</td>
-      <td>${READONLY ? '' : `<button class="btn ghost" data-mdrm="${esc(j.id)}" title="Remove from this list${j.state === 'downloading' ? ' and stop it' : ''}">✕</button>`}</td></tr>`; }).join('') + '</tbody>'
+      <td>${READONLY ? '' : `<button class="btn ghost" data-mdrm="${esc(j.id)}" title="Remove from this list${['downloading', 'sent'].includes(j.state) ? ' and stop it (also in JDownloader or in Radarr/Sonarr\'s queue)' : ''}">✕</button>`}</td></tr>`; }).join('') + '</tbody>'
     : '<tbody><tr><td class="empty">Nothing added by hand yet.</td></tr></tbody>';
   document.querySelectorAll('[data-mdrm]').forEach(b => b.onclick = () => {
-    if (confirm('Remove this download from the list' + (b.closest('tr').textContent.includes('Downloading') ? ' and stop it' : '') + '?')) act(b, '/api/manual/remove', {id: b.dataset.mdrm}, () => loadManual().catch(() => {})); });
+    const j = jobs.find(x => x.id === b.dataset.mdrm) || {};
+    const stop = j.state === 'downloading' ? (j.how === 'files' ? ' and from JDownloader' : ' and stop it') : j.state === 'sent' ? ' and from Radarr/Sonarr\'s queue and download client' : '';
+    if (confirm('Remove this download from the list' + stop + '?' + (stop ? ' What was already downloaded is deleted.' : ''))) act(b, '/api/manual/remove', {id: b.dataset.mdrm}, () => loadManual().catch(() => {})); });
+  // Without JDownloader's local API the list only sees the files arrive: no errors, and removals are not kept in step.
+  $('#mdTools').innerHTML = !READONLY && mdData.tools && mdData.tools.jdownloader && !mdData.tools.jd_api && jobs.some(j => j.how === 'files')
+    ? 'To see JDownloader\'s errors here, and have a removal here or in JDownloader apply to both, turn on its local API: in JDownloader, Settings &gt; Advanced Settings, search <code>deprecatedapi</code>, tick <code>RemoteAPI: Deprecated Api Enabled</code> (leave "localhost only" on) and restart JDownloader.' : '';
   mdShow();
   clearTimeout(mdTimer);
   if (jobs.some(j => ['sent', 'downloading', 'importing'].includes(j.state)))

@@ -35,7 +35,10 @@ function Get-ManualLinkKind([string[]]$Links) {
 # ---- jobs file ----------------------------------------------------------------------------------------------------
 function Get-ManualJobList {
     if (-not (Test-Path -LiteralPath $script:MdJobsFile)) { return @() }
-    try { return @((Get-Content -LiteralPath $script:MdJobsFile -Raw -Encoding UTF8 | ConvertFrom-Json) | Where-Object { $_ }) } catch { return @() }
+    try { $list = @((Get-Content -LiteralPath $script:MdJobsFile -Raw -Encoding UTF8 | ConvertFrom-Json) | Where-Object { $_ }) } catch { return @() }
+    # Fields added after the first version, so older entries can be updated too.
+    foreach ($j in $list) { foreach ($f in 'rel', 'dl_id', 'seen', 'problem') { if (-not $j.PSObject.Properties[$f]) { $j | Add-Member -NotePropertyName $f -NotePropertyValue '' } } }
+    return $list
 }
 function Save-ManualJobList($Jobs) {
     # Finished ones are kept 7 days.
@@ -154,6 +157,8 @@ function Get-JDownloader {
     $cands = @((Join-Path $env:LOCALAPPDATA 'JDownloader 2.0'), (Join-Path $env:LOCALAPPDATA 'JDownloader 2'),
                (Join-Path $env:ProgramFiles 'JDownloader'), (Join-Path ${env:ProgramFiles(x86)} 'JDownloader'),
                (Join-Path $env:USERPROFILE 'JDownloader 2.0'), 'C:\JDownloader 2.0', 'C:\JDownloader')
+    # The PC agent runs as SYSTEM: look in each user's folder too.
+    $cands += @(Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName 'AppData\Local\JDownloader 2.0' })
     foreach ($c in $cands) {
         if ($c -and (Test-Path -LiteralPath (Join-Path $c 'JDownloader.jar'))) {
             # Folder Watch is on when its settings file says so (the folder alone proves nothing: this app creates it).
@@ -161,7 +166,15 @@ function Get-JDownloader {
             $on = $false
             $cfgFile = Join-Path $c 'cfg\org.jdownloader.extensions.folderwatchV2.FolderWatchExtension.json'
             if (Test-Path -LiteralPath $cfgFile) { try { $on = [bool]((Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json).enabled) } catch { } }
-            return @{ dir = $c; watch = $fw; watching = $on }
+            # Its local API (Settings > Advanced Settings > RemoteAPI: deprecatedapienabled, this PC only) lets the
+            # list show JDownloader's own status and errors, and keeps removals in step both ways.
+            $port = 0
+            $apiFile = Join-Path $c 'cfg\org.jdownloader.api.RemoteAPIConfig.json'
+            if (Test-Path -LiteralPath $apiFile) {
+                try { $a = Get-Content -LiteralPath $apiFile -Raw | ConvertFrom-Json
+                      if ($a.deprecatedapienabled) { $port = $(if ($a.deprecatedapiport) { [int]$a.deprecatedapiport } else { 3128 }) } } catch { }
+            }
+            return @{ dir = $c; watch = $fw; watching = $on; api = $port }
         }
     }
     return $null
@@ -195,12 +208,14 @@ function Add-ManualDownload($Body) {
     $plain = ConvertTo-PlainTitle $tgt.title
     $job = [ordered]@{ id = $id; how = $how; kind = $kind; svc = $svc; arr_id = $tgt.id; episode_id = $tgt.episodeId; label = $tgt.label
                        link = $links[0]; parts = $links.Count; state = 'downloading'; message = ''; added = (Get-Date -Format 's'); finished = ''
+                       rel = ''; dl_id = ''; seen = ''; problem = ''
                        dir = ''; crawl = ''; pid = 0; pstart = ''; cmd_id = 0; pct = ''; eta = ''; bytes = 0; stable = '' }
 
     if ($how -eq 'torrent') {
         $quality = "$($Body.quality)"; if ($quality -notmatch '^[A-Za-z0-9 .-]{2,30}$') { $quality = '1080p WEB-DL' }
         $name = if ($kind -eq 'movie') { "$plain $($tgt.year) $quality" } else { '{0} S{1:D2}E{2:D2} {3}' -f $plain, $season, $episode, $quality }
-        $rel = @{ title = ($name -replace ' ', '.'); downloadUrl = $links[0]; protocol = 'torrent'; publishDate = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
+        $job.rel = $name -replace ' ', '.'
+        $rel = @{ title = $job.rel; downloadUrl = $links[0]; protocol = 'torrent'; publishDate = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
         if ($links[0] -like 'magnet:*') { $rel.magnetUrl = $links[0] }
         if ($kind -eq 'movie') { $rel.tmdbId = [int]$T.ext; $rel.movieId = $tgt.id } else { $rel.tvdbId = [int]$T.ext; $rel.seriesId = $tgt.id; $rel.episodeIds = @($tgt.episodeId) }
         $res = @(Invoke-Arr $svc '/api/v3/release/push' 'POST' $rel -TimeoutSec 60) | Select-Object -First 1
@@ -276,14 +291,95 @@ function Get-YtDlpFailure([string]$Why, [string]$Link) {
     return "yt-dlp: $w"
 }
 
-function Update-ManualJob($J) {
+# ---- JDownloader's local API ---------------------------------------------------------------------------------------
+# Each parameter goes as JSON, in order, after the "?" (JDownloader's "deprecated" local API, 127.0.0.1 only).
+function Invoke-JdApi([int]$Port, [string]$Path, [object[]]$Params = @()) {
+    # Lists of ids are written by hand: Windows PowerShell 5.1 turns a wrapped array into {"value":...,"Count":...}.
+    $parts = foreach ($p in $Params) {
+        $json = if ($p -is [System.Array]) { '[' + ((@($p) | ForEach-Object { ([long]$_).ToString([Globalization.CultureInfo]::InvariantCulture) }) -join ',') + ']' } else { ConvertTo-Json -InputObject $p -Compress -Depth 4 }
+        [uri]::EscapeDataString($json)
+    }
+    $q = @($parts) -join '&'
+    $r = Invoke-RestMethod -Uri ("http://127.0.0.1:$Port/$Path" + $(if ($q) { "?$q" } else { '' })) -TimeoutSec 5
+    if ($r -and $r.PSObject.Properties['data']) { $r = $r.data }
+    if ($r -is [System.Array]) { foreach ($x in $r) { $x } } elseif ($null -ne $r) { $r }
+}
+
+# This job's packages in JDownloader (named "KSL <job id> ...", so two downloads of the same title never mix), in
+# Downloads or still in the LinkGrabber. $null when the API is off or JDownloader is closed.
+function Get-JdJob($J) {
+    $jd = Get-JDownloader
+    if (-not $jd -or -not $jd.api) { return $null }
+    try {
+        $mine = "KSL $($J.id) *"
+        $pk = @(Invoke-JdApi $jd.api 'downloadsV2/queryPackages' @(@{ saveTo = $true; childCount = $true }) | Where-Object { "$($_.name)" -like $mine })
+        if ($pk) {
+            $links = @(Invoke-JdApi $jd.api 'downloadsV2/queryLinks' @(@{ packageUUIDs = @($pk | ForEach-Object { [long]$_.uuid }); status = $true; finished = $true; running = $true
+                                                                          bytesLoaded = $true; bytesTotal = $true; enabled = $true; skipped = $true; eta = $true; extractionStatus = $true }))
+            return @{ where = 'downloads'; packages = $pk; links = $links; port = $jd.api }
+        }
+        $lg = @(Invoke-JdApi $jd.api 'linkgrabberv2/queryPackages' @(@{ saveTo = $true; childCount = $true }) | Where-Object { "$($_.name)" -like $mine })
+        if ($lg) { return @{ where = 'linkgrabber'; packages = $lg; links = @(); port = $jd.api } }
+        return @{ where = 'none'; packages = @(); links = @(); port = $jd.api }
+    } catch { return $null }
+}
+
+# A link JDownloader has given up on (file gone, blocked, host problem, skipped), as opposed to waiting or working.
+function Test-JdLinkProblem($L) {
+    if ($L.finished -or $L.running) { return $false }
+    if ($L.skipped) { return $true }
+    $s = "$($L.status)".Trim()
+    return [bool]($s -and $s -notmatch '^(wait|queued|connecting|download|starting|extract|finished|merg|moving|check|hash|crc|verif|unpack|ok\b)')
+}
+
+function Format-Eta([double]$Seconds) {
+    if ($Seconds -le 0) { return '' }
+    $t = [timespan]::FromSeconds($Seconds)
+    return $(if ($t.TotalHours -ge 1) { '{0}:{1:D2}:{2:D2}' -f [int][math]::Floor($t.TotalHours), $t.Minutes, $t.Seconds } else { '{0:D2}:{1:D2}' -f $t.Minutes, $t.Seconds })
+}
+
+# ---- Radarr / Sonarr queue -----------------------------------------------------------------------------------------
+# The queue entry of a pushed torrent. Once found, its download id is kept, so a second download of the same movie or
+# episode (another link added by hand, or one Radarr/Sonarr found) is never taken for this one. The first time, the
+# release name pushed decides; failing that, an entry for the same movie/episode that no other job has claimed.
+function Find-ArrQueueItem($J, $Others = @()) {
+    $extra = if ($J.svc -eq 'radarr') { 'includeUnknownMovieItems=false' } else { 'includeUnknownSeriesItems=false' }
+    $q = Invoke-Arr $J.svc "/api/v3/queue?page=1&pageSize=500&$extra"
+    $recs = @($q.records)
+    if ($J.dl_id) { return ($recs | Where-Object { "$($_.downloadId)" -eq $J.dl_id } | Select-Object -First 1) }
+    $taken = @($Others | Where-Object { $_.id -ne $J.id -and $_.dl_id } | ForEach-Object { "$($_.dl_id)" })
+    $mine = @($recs | Where-Object { "$($_.downloadId)" -notin $taken -and $(if ($J.svc -eq 'radarr') { [int]$_.movieId -eq [int]$J.arr_id } else { [int]$_.episodeId -eq [int]$J.episode_id }) })
+    $byName = $mine | Where-Object { $J.rel -and "$($_.title)" -eq $J.rel } | Select-Object -First 1
+    return $(if ($byName) { $byName } else { $mine | Select-Object -First 1 })
+}
+
+function Update-ManualJob($J, $All = @()) {
     $who = if ($J.svc -eq 'radarr') { 'Radarr' } else { 'Sonarr' }
     switch ($J.state) {
         'sent' {
             # Torrent: Radarr/Sonarr do the rest; done once the movie or episode has its file.
             $has = if ($J.svc -eq 'radarr') { (Invoke-Arr 'radarr' "/api/v3/movie/$($J.arr_id)").hasFile } else { (Invoke-Arr 'sonarr' "/api/v3/episode/$($J.episode_id)").hasFile }
-            if ($has) { Complete-Job $J 'done' "In the library ($who imported it)" }
-            elseif (((Get-Date) - [datetime]$J.added).TotalDays -gt 14) { Complete-Job $J 'failed' "Not imported after 14 days: see $who > Activity" }
+            if ($has) { Complete-Job $J 'done' "In the library ($who imported it)"; return }
+            $qi = Find-ArrQueueItem $J $All
+            if ($qi) {
+                $J.dl_id = "$($qi.downloadId)"; $J.seen = '1'
+                $size = [double]$qi.size; $left = [double]$qi.sizeleft
+                $J.pct = $(if ($size -gt 0) { [math]::Round(($size - $left) / $size * 100, 1).ToString([Globalization.CultureInfo]::InvariantCulture) } else { '' })
+                $J.eta = "$($qi.timeleft)"
+                $why = @(@($qi.statusMessages) | ForEach-Object { @($_.messages) } | Where-Object { $_ }) -join '; '
+                if (-not $why) { $why = "$($qi.errorMessage)" }
+                if ("$($qi.trackedDownloadStatus)" -in @('warning', 'error') -or "$($qi.status)" -match 'fail|warning') {
+                    $J.problem = '1'; $J.message = "${who}: $(if ($why) { $why } else { $qi.status }) (fix it in $who > Activity > Queue, or remove this)"
+                } else {
+                    $J.problem = ''
+                    $J.message = $(if ("$($qi.trackedDownloadState)" -match 'import') { "Downloaded; $who is importing it" }
+                                   elseif ($size -gt 0) { "{0}'s download client: {1:N1} of {2:N1} GB ({3})" -f $who, (($size - $left) / 1GB), ($size / 1GB), $qi.status }
+                                   else { "{0}'s download client: {1}" -f $who, $qi.status })
+                }
+                return
+            }
+            if ($J.seen) { $J.state = 'removed'; return }   # it was in the queue and was removed there (or in the client)
+            if (((Get-Date) - [datetime]$J.added).TotalDays -gt 14) { Complete-Job $J 'failed' "Not imported after 14 days: see $who > Activity" }
         }
         'downloading' {
             if ($J.how -eq 'video') {
@@ -304,6 +400,29 @@ function Update-ManualJob($J) {
                 $busy = @($files | Where-Object { $_.Name -match '\.part$' }).Count
                 $vids = @($files | Where-Object { $_.Name -match $script:MdVideoExt })
                 $J.message = $(if ($vids) { 'JDownloader: extracting / checking' } else { 'JDownloader: {0:N1} GB so far' -f ($J.bytes / 1GB) })
+                $J.problem = ''
+                $api = Get-JdJob $J
+                if ($api -and $api.where -eq 'linkgrabber') {
+                    $J.seen = '1'; $J.message = "Waiting in JDownloader's LinkGrabber: confirm it there (Start all downloads)"
+                } elseif ($api -and $api.where -eq 'downloads') {
+                    $J.seen = '1'
+                    $L = @($api.links); $open = @($L | Where-Object { -not $_.finished })
+                    # JDownloader leaves out the fields that have no value (no eta when not downloading, ...).
+                    $total = 0.0; $loaded = 0.0; $etaMax = 0.0
+                    foreach ($x in $L) { $total += [double]$x.bytesTotal; $loaded += [double]$x.bytesLoaded }
+                    foreach ($x in $open) { if ([double]$x.eta -gt $etaMax) { $etaMax = [double]$x.eta } }
+                    $bad = @($open | Where-Object { Test-JdLinkProblem $_ })
+                    if ($total -gt 0 -and -not $vids) { $J.pct = [math]::Round($loaded / $total * 100, 1).ToString([Globalization.CultureInfo]::InvariantCulture) }
+                    $J.eta = Format-Eta $etaMax
+                    if ($bad -and $bad.Count -eq $open.Count) {
+                        $J.problem = '1'; $J.pct = ''; $J.eta = ''
+                        $J.message = "JDownloader: $(@($bad | ForEach-Object { "$($_.status)".Trim() } | Where-Object { $_ } | Select-Object -Unique) -join '; ') (fix it in JDownloader, or remove this)"
+                    } elseif (-not $open) { $J.message = 'JDownloader: downloaded, extracting / checking' }
+                    elseif (-not @($open | Where-Object { $_.running })) { $J.message = 'JDownloader: waiting to start' + $(if ($bad) { " ($($bad.Count) part(s) with a problem: $("$($bad[0].status)".Trim()))" } else { '' }) }
+                    else { $J.message = ('JDownloader: {0:N1} of {1:N1} GB' -f ($loaded / 1GB), ($total / 1GB)) + $(if ($bad) { " ($($bad.Count) part(s) with a problem: $("$($bad[0].status)".Trim()))" } else { '' }) }
+                } elseif ($api -and $api.where -eq 'none' -and -not $vids -and ($J.seen -or ((-not $J.crawl -or -not (Test-Path -LiteralPath $J.crawl)) -and ((Get-Date) - [datetime]$J.added).TotalMinutes -ge 10))) {
+                    $J.state = 'removed'; return      # removed in JDownloader
+                }
                 # JDownloader moves a .crawljob it has read out of the watched folder: still there means it is not reading it.
                 if (-not $files -and $J.crawl -and (Test-Path -LiteralPath $J.crawl) -and ((Get-Date) - [datetime]$J.added).TotalMinutes -ge 1) {
                     $J.message = 'JDownloader has not taken the links: in JDownloader, Settings > Extension Modules > Folder Watch must be installed and on (then remove this and add it again)'
@@ -314,7 +433,7 @@ function Update-ManualJob($J) {
                         if (((Get-Date) - [datetime]($J.stable -split '@')[1]).TotalMinutes -ge 2) { Start-JobImport $J }
                     } else { $J.stable = "$sig@$(Get-Date -Format 's')" }
                 } else { $J.stable = '' }
-                if (((Get-Date) - [datetime]$J.added).TotalDays -gt 3 -and -not $vids) { Complete-Job $J 'failed' 'Nothing arrived from JDownloader in 3 days' }
+                if (((Get-Date) - [datetime]$J.added).TotalDays -gt 3 -and -not $vids -and -not $J.seen) { Complete-Job $J 'failed' 'Nothing arrived from JDownloader in 3 days' }
             }
         }
         'importing' {
@@ -332,17 +451,23 @@ function Get-ManualDownloads {
         $changed = $false
         foreach ($j in $jobs) {
             if ($j.state -in @('sent', 'downloading', 'importing')) {
-                $before = "$($j.state)|$($j.message)|$($j.pct)|$($j.bytes)|$($j.stable)"
-                try { Update-ManualJob $j } catch { $j.message = "Waiting: $($_.Exception.Message)" }
-                if ("$($j.state)|$($j.message)|$($j.pct)|$($j.bytes)|$($j.stable)" -ne $before) { $changed = $true }
+                $before = "$($j.state)|$($j.message)|$($j.pct)|$($j.bytes)|$($j.stable)|$($j.dl_id)|$($j.seen)|$($j.problem)"
+                try { Update-ManualJob $j $jobs } catch { $j.message = "Waiting: $($_.Exception.Message)" }
+                if ("$($j.state)|$($j.message)|$($j.pct)|$($j.bytes)|$($j.stable)|$($j.dl_id)|$($j.seen)|$($j.problem)" -ne $before) { $changed = $true }
             }
         }
+        # Removed in JDownloader or in Radarr/Sonarr's queue: gone from here too.
+        foreach ($j in @($jobs | Where-Object { $_.state -eq 'removed' })) {
+            if ($j.dir -and (Test-Path -LiteralPath $j.dir)) { Remove-Item -LiteralPath $j.dir -Recurse -Force -ErrorAction SilentlyContinue }
+            if (Get-Command Write-DashLog -ErrorAction SilentlyContinue) { Write-DashLog "manual download removed outside the app: $($j.label)" }
+        }
+        $jobs = @($jobs | Where-Object { $_.state -ne 'removed' })
         if ($changed) { Save-ManualJobList $jobs }
     }
     $jd = Get-JDownloader
     return [ordered]@{
-        jobs = @($jobs | Sort-Object added -Descending | Select-Object id, how, kind, label, link, parts, state, message, added, finished, pct, eta)
-        tools = [ordered]@{ jdownloader = [bool]$jd; jd_watch = [bool]($jd -and $jd.watching); ytdlp = (Test-Path (Join-Path $script:MdTools 'yt-dlp.exe')); ffmpeg = [bool](Get-FfmpegDir) }
+        jobs = @($jobs | Sort-Object added -Descending | Select-Object id, how, kind, label, link, parts, state, message, added, finished, pct, eta, problem)
+        tools = [ordered]@{ jdownloader = [bool]$jd; jd_watch = [bool]($jd -and $jd.watching); jd_api = [bool]($jd -and $jd.api); ytdlp = (Test-Path (Join-Path $script:MdTools 'yt-dlp.exe')); ffmpeg = [bool](Get-FfmpegDir) }
     }
 }
 
@@ -351,22 +476,46 @@ function Remove-ManualDownload([string]$Id) {
     $j = $jobs | Where-Object { $_.id -eq $Id } | Select-Object -First 1
     if (-not $j) { throw 'Not found' }
     if ($j.how -eq 'video' -and (Test-JobProcess $j)) { Stop-Process -Id ([int]$j.pid) -Force -ErrorAction SilentlyContinue; Start-Sleep -Milliseconds 500 }
+    $also = ''
     if ($j.how -eq 'files') {
         $jd = Get-JDownloader
         if ($jd) { Remove-Item -LiteralPath (Join-Path $jd.watch "ksl-$Id.crawljob") -Force -ErrorAction SilentlyContinue }
+        $api = if ($j.state -eq 'downloading') { Get-JdJob $j } else { $null }
+        if ($api -and $api.where -ne 'none') {
+            $ids = @($api.packages | ForEach-Object { [long]$_.uuid })
+            # removeLinks(linkIds, packageIds): whole packages, so no link ids.
+            $params = New-Object System.Collections.ArrayList
+            [void]$params.Add([long[]]@()); [void]$params.Add([long[]]$ids)
+            $path = if ($api.where -eq 'downloads') { 'downloadsV2/removeLinks' } else { 'linkgrabberv2/removeLinks' }
+            try { Invoke-JdApi $api.port $path $params.ToArray() | Out-Null; $also = 'jd' }
+            catch { $also = 'jd-failed' }
+            Start-Sleep -Milliseconds 500
+        } elseif ($j.state -eq 'downloading' -and -not $api) { $also = 'jd-unknown' }
+    }
+    if ($j.how -eq 'torrent' -and $j.state -eq 'sent') {
+        $also = 'arr-unknown'
+        try {
+            $qi = Find-ArrQueueItem $j $jobs
+            if ($qi) { Invoke-Arr $j.svc "/api/v3/queue/$($qi.id)?removeFromClient=true&blocklist=false" 'DELETE' | Out-Null; $also = 'arr' }
+        } catch { }
     }
     if ($j.dir -and $j.state -ne 'failed' -and (Test-Path -LiteralPath $j.dir)) { Remove-Item -LiteralPath $j.dir -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($f in "$Id.log", "$Id.err") { Remove-Item -LiteralPath (Join-Path $script:MdRoot $f) -Force -ErrorAction SilentlyContinue }
     Save-ManualJobList @($jobs | Where-Object { $_.id -ne $Id })
-    return $(if ($j.how -eq 'files' -and $j.state -eq 'downloading') { 'Removed here. If JDownloader already took it, remove it there too.' }
-             elseif ($j.how -eq 'torrent' -and $j.state -eq 'sent') { 'Removed from this list. The torrent stays in Radarr/Sonarr''s queue: remove it there to stop it.' }
-             else { 'Removed.' })
+    $who = if ($j.svc -eq 'radarr') { 'Radarr' } else { 'Sonarr' }
+    return $(switch ($also) {
+        'jd' { 'Removed here and in JDownloader.' }
+        'jd-failed' { 'Removed here. JDownloader did not take the removal: remove it there too.' }
+        'jd-unknown' { 'Removed here. If JDownloader already took it, remove it there too (turn on its local API so this happens by itself).' }
+        'arr' { "Removed here and from $who's queue and its download client." }
+        'arr-unknown' { "Removed here. It was not found in $who's queue: if it is still downloading, remove it there." }
+        default { 'Removed.' } })
 }
 
 function Get-DemoManualDownloads {
     return [ordered]@{
         jobs = @([pscustomobject]@{ id = 'd1'; how = 'video'; kind = 'episode'; label = 'Ruido S01E04'; link = 'https://www.rtp.pt/play/p0000/ruido'; parts = 1; state = 'downloading'; message = 'yt-dlp: 1.21GiB'; added = (Get-Date).AddMinutes(-6).ToString('s'); finished = ''; pct = '42.7'; eta = '03:12' },
-                 [pscustomobject]@{ id = 'd2'; how = 'files'; kind = 'movie'; label = 'The Cycle (2026)'; link = 'https://nitroflare.com/view/X/The.Cycle.part1.rar'; parts = 2; state = 'downloading'; message = 'JDownloader: 9.4 GB so far'; added = (Get-Date).AddMinutes(-40).ToString('s'); finished = ''; pct = ''; eta = '' },
+                 [pscustomobject]@{ id = 'd2'; how = 'files'; kind = 'movie'; label = 'The Cycle (2026)'; link = 'https://nitroflare.com/view/X/The.Cycle.part1.rar'; parts = 2; state = 'downloading'; message = 'JDownloader: Infringing file: Not downloadable via Real-Debrid (fix it in JDownloader, or remove this)'; added = (Get-Date).AddMinutes(-40).ToString('s'); finished = ''; pct = ''; eta = ''; problem = '1' },
                  [pscustomobject]@{ id = 'd3'; how = 'torrent'; kind = 'movie'; label = 'Bugonia (2025)'; link = 'magnet:?xt=urn:btih:demo'; parts = 1; state = 'sent'; message = "Sent to Radarr's download client; it shows in its queue below"; added = (Get-Date).AddHours(-2).ToString('s'); finished = ''; pct = ''; eta = '' },
                  [pscustomobject]@{ id = 'd4'; how = 'video'; kind = 'episode'; label = 'Ruido S01E03'; link = 'https://www.rtp.pt/play/p0000/ruido'; parts = 1; state = 'done'; message = 'In the library (Sonarr imported it)'; added = (Get-Date).AddDays(-1).ToString('s'); finished = (Get-Date).AddDays(-1).AddMinutes(20).ToString('s'); pct = ''; eta = '' })
         tools = [ordered]@{ jdownloader = $true; jd_watch = $true; ytdlp = $true; ffmpeg = $false }
