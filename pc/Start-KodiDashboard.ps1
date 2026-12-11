@@ -448,6 +448,7 @@ function Invoke-Action([string]$Path, $Body) {
             return @{ ok = $true; message = (Remove-CleanupItems $keys $days ([bool]$Body.unmonitor)) }
         }
         '/api/manual/add' { return @{ ok = $true; message = (Add-ManualDownload $Body) } }
+        '/api/manual/mkdir' { return @{ ok = $true; message = 'Folder made.'; path = (New-ManualFolder ([string]$Body.path) ([string]$Body.name)) } }
         '/api/manual/folder' { return @{ ok = $true; message = (Set-ManualFolder ([string]$Body.path)) } }
         '/api/manual/remove' { return @{ ok = $true; message = (Remove-ManualDownload ([string]$Body.id)) } }
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
@@ -695,6 +696,10 @@ function Get-Data([string]$Path, $Req) {
         '/api/stats'    { return $(if ($Demo) { Get-DemoStats } else { Get-Stats }) }
         '/api/arr'      { return $(if ($Demo) { Get-DemoArr } else { Get-ArrOverview }) }
         '/api/manual'   { return $(if ($Demo) { Get-DemoManualDownloads } else { Get-ManualDownloads }) }
+        '/api/manual/dirs' {
+            if ($ReadOnlyServer) { throw 'Read-only view' }
+            return $(if ($Demo) { Get-DemoManualFolders ([string]$q['path']) } else { Get-ManualFolders ([string]$q['path']) })
+        }
         '/api/manual/lookup' {
             if ($ReadOnlyServer) { throw 'Read-only view' }
             $k = if ($q['kind'] -eq 'movie') { 'movie' } else { 'series' }

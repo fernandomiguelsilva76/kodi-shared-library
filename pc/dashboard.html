@@ -717,6 +717,17 @@
   </div>
   <div class="d-f"><a class="btn" id="upPage" target="_blank" rel="noopener">Release page</a><span style="flex:1"></span><button class="btn" id="upClose">Later</button><button class="btn primary" id="upGo">Install now</button></div>
 </dialog>
+<dialog id="mdDirDlg" aria-labelledby="mdDirTitle" style="width:min(640px,94vw)">
+  <div class="d-b">
+    <h3 id="mdDirTitle" style="color:var(--ink)">Folder for downloads added by hand</h3>
+    <p class="muted" style="margin-top:0">A <b>Kodi Shared Library</b> folder is made inside the one you choose, with one folder per download.</p>
+    <div id="mdDirShort" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <div style="display:flex;gap:8px;align-items:center;margin-bottom:8px"><button class="btn ghost" id="mdDirUp" title="Up one folder">&uarr; Up</button>
+      <code id="mdDirPath" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></code><button class="btn ghost" id="mdDirNew">New folder</button></div>
+    <div id="mdDirList" style="height:min(46vh,360px);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px"></div>
+  </div>
+  <div class="d-f"><button class="btn" id="mdDirDefault">Use the default</button><span style="flex:1"></span><button class="btn" id="mdDirCancel">Cancel</button><button class="btn primary" id="mdDirUse">Use this folder</button></div>
+</dialog>
 <dialog id="detailDlg" class="detail" aria-labelledby="dtTitle"><div id="detailBody"></div></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 
@@ -1273,9 +1284,9 @@ async function loadManual() {
   // Where they are saved (a "Kodi Shared Library" folder inside the folder chosen here, one subfolder per download).
   $('#mdFolder').innerHTML = READONLY ? '' : `<span>Saved in <code>${esc(mdData.folder || '')}</code>, one folder per download${mdData.folder_set ? '' : ' (default)'}.</span><button class="btn ghost" id="mdFolderBtn">Change folder</button>`;
   if ($('#mdFolderBtn')) $('#mdFolderBtn').onclick = () => {
-    const cur = mdData.folder_set ? (mdData.folder || '').replace(/\\Kodi Shared Library$/, '') : '';
-    const p = prompt('Folder for downloads added by hand (a folder on a disk of this PC, like D:\\Downloads). A "Kodi Shared Library" folder is made inside it, with one folder per download. Leave empty for the default.', cur);
-    if (p !== null) act($('#mdFolderBtn'), '/api/manual/folder', {path: p}, () => loadManual().catch(() => {}));
+    $('#mdDirDefault').hidden = !mdData.folder_set;
+    $('#mdDirDlg').showModal();
+    mdDirOpen(mdData.folder_set ? (mdData.folder || '').replace(/\\Kodi Shared Library$/, '') : '');
   };
   // Without JDownloader's local API the list only sees the files arrive: no errors, and removals are not kept in step.
   $('#mdTools').innerHTML = !READONLY && mdData.tools && mdData.tools.jdownloader && !mdData.tools.jd_api && jobs.some(j => j.how === 'files')
@@ -1285,6 +1296,30 @@ async function loadManual() {
   if (jobs.some(j => ['sent', 'downloading', 'importing'].includes(j.state)))
     mdTimer = setTimeout(() => { if (!document.hidden && PAGE_OF[location.hash.slice(1)] === 'downloads') loadManual().catch(() => {}); else mdTimer = setTimeout(loadManual, 30000); }, 5000);
 }
+
+// Folder picker: the disks, then the folders inside each one (asked from the PC), with shortcuts.
+let mdDir = null;
+async function mdDirOpen(path) {
+  $('#mdDirList').innerHTML = '<p class="muted" style="padding:8px">Loading…</p>';
+  try { mdDir = await api('/api/manual/dirs?path=' + encodeURIComponent(path || '')); }
+  catch (e) { if (path) return mdDirOpen(''); $('#mdDirList').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; return; }
+  $('#mdDirPath').textContent = mdDir.path ? mdDir.path + (mdDir.free_gb !== undefined ? `  (${mdDir.free_gb} GB free)` : '') : 'This PC';
+  $('#mdDirUp').disabled = mdDir.parent === null;
+  $('#mdDirNew').disabled = $('#mdDirUse').disabled = !mdDir.path;
+  $('#mdDirShort').innerHTML = (mdDir.shortcuts || []).map((s, i) => `<button class="btn ghost" data-mds="${i}" title="${esc(s.path)}">${esc(s.name)}</button>`).join('');
+  document.querySelectorAll('[data-mds]').forEach(b => b.onclick = () => mdDirOpen(mdDir.shortcuts[+b.dataset.mds].path));
+  $('#mdDirList').innerHTML = (mdDir.dirs || []).length ? mdDir.dirs.map((d, i) => `<button class="md-hit" data-mdd="${i}" style="padding:7px 10px"><svg class="i"><use href="#i-folder"/></svg><span>${esc(d.name)}</span></button>`).join('')
+    : '<p class="muted" style="padding:8px">No folders here. Use this folder, or make a new one.</p>';
+  document.querySelectorAll('[data-mdd]').forEach(b => b.onclick = () => mdDirOpen(mdDir.dirs[+b.dataset.mdd].path));
+}
+$('#mdDirUp').onclick = () => mdDir && mdDir.parent !== null && mdDirOpen(mdDir.parent);
+$('#mdDirCancel').onclick = () => $('#mdDirDlg').close();
+$('#mdDirNew').onclick = async () => {
+  const n = prompt('Name of the new folder'); if (!n) return;
+  try { const r = await api('/api/manual/mkdir', {path: mdDir.path, name: n}); mdDirOpen(r.path || mdDir.path); } catch (e) { toast('Error: ' + e.message); }
+};
+$('#mdDirUse').onclick = () => { $('#mdDirDlg').close(); act($('#mdFolderBtn'), '/api/manual/folder', {path: mdDir.path}, () => loadManual().catch(() => {})); };
+$('#mdDirDefault').onclick = () => { $('#mdDirDlg').close(); act($('#mdFolderBtn'), '/api/manual/folder', {path: ''}, () => loadManual().catch(() => {})); };
 
 /* ---------- downloads (Radarr / Sonarr) ---------- */
 const etaText = e => { if (!e) return ''; const p = String(e).split(':'); return p.length >= 3 ? (+p[0] ? `${+p[0]} h ${p[1]} min` : `${+p[1]} min`) : e; };

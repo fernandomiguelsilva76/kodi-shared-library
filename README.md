@@ -104,7 +104,8 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
     from the list too. For JDownloader this needs its local API: Settings > Advanced Settings, search
     `deprecatedapi`, tick *RemoteAPI: Deprecated Api Enabled* (leave it for this PC only) and restart it.
     Two links for the same title are two separate entries and never mix.
-  - **Where they are saved:** *Change folder*, under the box, picks a folder on a disk of this PC (for example
+  - **Where they are saved:** *Change folder*, under the box, opens a folder picker (the disks of this PC, their
+    folders, *New folder*, and shortcuts to JDownloader's download folder and Downloads). The choice is kept. Pick a folder on a disk of this PC (for example
     `D:\Downloads`); the app makes a `Kodi Shared Library` folder inside it, with one folder per download named after
     the title (`The Cycle (2026) - 27e2ef`). Without a choice they go to `C:\ProgramData\KodiSharedLibrary\downloads`.
     Do not change a download's folder in JDownloader: the app would not see it arrive. Radarr/Sonarr must run on this

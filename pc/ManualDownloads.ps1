@@ -212,6 +212,56 @@ function Set-ManualFolder([string]$Path) {
     return "New downloads added by hand go to $(Join-Path $full 'Kodi Shared Library'), each in its own folder. Ones already started stay where they are."
 }
 
+# Folder picker for Change folder: the fixed disks, or the folders inside one folder, plus shortcuts (JDownloader's
+# download folder, the user's Downloads, the current choice). Only folders on this PC's disks.
+function Test-LocalFolderPath([string]$P) { return [bool]($P -match '^[A-Za-z]:\\[^<>"|?*]*$') }
+
+function Get-ManualFolders([string]$Path) {
+    $short = @()
+    $jd = Get-JDownloader
+    if ($jd) {
+        $g = Join-Path $jd.dir 'cfg\org.jdownloader.settings.GeneralSettings.json'
+        if (Test-Path -LiteralPath $g) { try { $f = "$((Get-Content -LiteralPath $g -Raw | ConvertFrom-Json).defaultdownloadfolder)"; if ((Test-LocalFolderPath $f) -and (Test-Path -LiteralPath $f)) { $short += [ordered]@{ name = "JDownloader's download folder"; path = $f } } } catch { } }
+    }
+    $dl = Join-Path $env:USERPROFILE 'Downloads'
+    if ((Test-LocalFolderPath $dl) -and (Test-Path -LiteralPath $dl)) { $short += [ordered]@{ name = 'Downloads'; path = $dl } }
+    $c = Get-DashConfig
+    if ($c -and $c.PSObject.Properties['manual_dir'] -and "$($c.manual_dir)") { $short += [ordered]@{ name = 'Current choice'; path = "$($c.manual_dir)" } }
+
+    $p = "$Path".Trim()
+    if (-not $p) {
+        $drives = @([IO.DriveInfo]::GetDrives() | Where-Object { $_.DriveType -eq 'Fixed' -and $_.IsReady } | ForEach-Object {
+            [ordered]@{ name = ('{0} {1}({2:N0} GB free)' -f $_.Name.TrimEnd('\'), $(if ($_.VolumeLabel) { "$($_.VolumeLabel) " } else { '' }), ($_.AvailableFreeSpace / 1GB)); path = $_.Name } })
+        return [ordered]@{ path = ''; parent = $null; dirs = $drives; shortcuts = $short }
+    }
+    if ($p -match '^[A-Za-z]:$') { $p += '\' }
+    if (-not (Test-LocalFolderPath $p) -or -not (Test-Path -LiteralPath $p -PathType Container)) { throw 'That folder is not on a disk of this PC.' }
+    $full = (Resolve-Path -LiteralPath $p).ProviderPath
+    $dirs = @(Get-ChildItem -LiteralPath $full -Directory -Force -ErrorAction SilentlyContinue |
+              Where-Object { -not ($_.Attributes -band [IO.FileAttributes]::Hidden) -and -not ($_.Attributes -band [IO.FileAttributes]::System) } |
+              Sort-Object Name | Select-Object -First 500 | ForEach-Object { [ordered]@{ name = $_.Name; path = $_.FullName } })
+    $parent = Split-Path $full -Parent
+    $drive = New-Object IO.DriveInfo ($full.Substring(0, 1))
+    return [ordered]@{ path = $full; parent = $(if ($parent) { $parent } else { '' }); dirs = $dirs; shortcuts = $short; free_gb = [math]::Round($drive.AvailableFreeSpace / 1GB) }
+}
+
+function New-ManualFolder([string]$Path, [string]$Name) {
+    $n = "$Name".Trim()
+    if (-not $n -or $n -match '[\\/:*?"<>|]' -or $n -in @('.', '..')) { throw 'Not a valid folder name.' }
+    if (-not (Test-LocalFolderPath $Path) -or -not (Test-Path -LiteralPath $Path -PathType Container)) { throw 'That folder is not on a disk of this PC.' }
+    $new = Join-Path $Path $n
+    New-Item -ItemType Directory -Path $new -Force -ErrorAction Stop | Out-Null
+    return $new
+}
+
+function Get-DemoManualFolders([string]$Path) {
+    $short = @([ordered]@{ name = "JDownloader's download folder"; path = 'D:\Downloads' }, [ordered]@{ name = 'Downloads'; path = 'C:\Users\you\Downloads' })
+    if (-not $Path) { return [ordered]@{ path = ''; parent = $null; dirs = @([ordered]@{ name = 'C: Windows (120 GB free)'; path = 'C:\' }, [ordered]@{ name = 'D: Data (1,830 GB free)'; path = 'D:\' }); shortcuts = $short } }
+    $base = $Path.TrimEnd('\')
+    return [ordered]@{ path = $Path; parent = $(if ($base.Length -le 2) { '' } else { Split-Path $Path -Parent }); free_gb = 1830; shortcuts = $short
+                       dirs = @('Downloads', 'Movies', 'TV Shows') | ForEach-Object { [ordered]@{ name = $_; path = "$base\$_" } } }
+}
+
 function New-JobFolder([string]$Id, [string]$Name = '') {
     $root = Get-MdRoot
     if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Path $root -Force | Out-Null; Grant-MdAccess $root }

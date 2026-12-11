@@ -610,6 +610,12 @@ Write-Host 'checked download history'
     if ((Get-MdRoot) -ne (Join-Path $mine 'Kodi Shared Library')) { Write-Host "FAIL chosen folder: $(Get-MdRoot)"; $script:fail++ }
     $d = New-JobFolder '20260101000000-abcdef' 'The Cycle (2026)'
     if ($d -ne (Join-Path $mine 'Kodi Shared Library\The Cycle (2026) - abcdef')) { Write-Host "FAIL folder in chosen place: $d"; $script:fail++ }
+    $made = New-ManualFolder $mine 'Films'
+    $view = Get-ManualFolders $mine
+    if (@($view.dirs | Where-Object { $_.name -eq 'Films' }).Count -ne 1 -or $view.path -ne $mine -or -not @($view.shortcuts | Where-Object { $_.name -eq 'Current choice' }).Count) { Write-Host "FAIL folder picker: $($view | ConvertTo-Json -Compress -Depth 4)"; $script:fail++ }
+    $threw = $false; try { New-ManualFolder $mine 'a:b' | Out-Null } catch { $threw = $true }
+    if (-not $threw) { Write-Host 'FAIL bad folder name accepted'; $script:fail++ }
+    if (-not @((Get-ManualFolders '').dirs).Count) { Write-Host 'FAIL no disks listed'; $script:fail++ }
     Set-ManualFolder '' | Out-Null
     if ((Get-MdRoot) -ne $script:MdRoot) { Write-Host 'FAIL back to default folder'; $script:fail++ }
 
