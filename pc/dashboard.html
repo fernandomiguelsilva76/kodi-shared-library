@@ -572,6 +572,7 @@
           <label id="mdQualBox" hidden>Quality <select id="mdQuality"><option>2160p WEB-DL</option><option selected>1080p WEB-DL</option><option>1080p BluRay</option><option>720p WEB-DL</option><option>720p HDTV</option><option>SDTV</option></select></label>
           <span style="flex:1"></span><button class="btn" id="mdGo">Download</button>
         </div>
+        <div id="mdFolder" class="muted" style="font-size:13px;margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"></div>
         <div id="mdTools" class="muted" style="font-size:13px;margin-top:10px"></div>
       </div>
       <div class="scroll" style="max-height:420px"><table id="mdTable"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table></div>
@@ -1269,6 +1270,13 @@ async function loadManual() {
     const j = jobs.find(x => x.id === b.dataset.mdrm) || {};
     const stop = j.state === 'downloading' ? (j.how === 'files' ? ' and from JDownloader' : ' and stop it') : j.state === 'sent' ? ' and from Radarr/Sonarr\'s queue and download client' : '';
     if (confirm('Remove this download from the list' + stop + '?' + (stop ? ' What was already downloaded is deleted.' : ''))) act(b, '/api/manual/remove', {id: b.dataset.mdrm}, () => loadManual().catch(() => {})); });
+  // Where they are saved (a "Kodi Shared Library" folder inside the folder chosen here, one subfolder per download).
+  $('#mdFolder').innerHTML = READONLY ? '' : `<span>Saved in <code>${esc(mdData.folder || '')}</code>, one folder per download${mdData.folder_set ? '' : ' (default)'}.</span><button class="btn ghost" id="mdFolderBtn">Change folder</button>`;
+  if ($('#mdFolderBtn')) $('#mdFolderBtn').onclick = () => {
+    const cur = mdData.folder_set ? (mdData.folder || '').replace(/\\Kodi Shared Library$/, '') : '';
+    const p = prompt('Folder for downloads added by hand (a folder on a disk of this PC, like D:\\Downloads). A "Kodi Shared Library" folder is made inside it, with one folder per download. Leave empty for the default.', cur);
+    if (p !== null) act($('#mdFolderBtn'), '/api/manual/folder', {path: p}, () => loadManual().catch(() => {}));
+  };
   // Without JDownloader's local API the list only sees the files arrive: no errors, and removals are not kept in step.
   $('#mdTools').innerHTML = !READONLY && mdData.tools && mdData.tools.jdownloader && !mdData.tools.jd_api && jobs.some(j => j.how === 'files')
     ? 'To see JDownloader\'s errors here, and have a removal here or in JDownloader apply to both, turn on its local API: in JDownloader, Settings &gt; Advanced Settings, search <code>deprecatedapi</code>, tick <code>RemoteAPI: Deprecated Api Enabled</code> (leave "localhost only" on) and restart JDownloader.' : '';

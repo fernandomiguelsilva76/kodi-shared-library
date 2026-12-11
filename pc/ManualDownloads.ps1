@@ -11,6 +11,7 @@
 
 $script:MdRoot = Join-Path $script:KslRoot 'downloads'
 $script:MdTools = Join-Path $script:KslRoot 'tools'
+$script:MdLogs = Join-Path $script:KslRoot 'manual-logs'     # yt-dlp's output, never in the user's folder
 $script:MdJobsFile = Join-Path $script:KslRoot 'manual-downloads.json'
 $script:MdVideoExt = '\.(mkv|mp4|m4v|avi|ts|webm|mov|wmv)$'
 # File hosts handled by JDownloader (any other http link is tried as a video page with yt-dlp).
@@ -180,13 +181,42 @@ function Get-JDownloader {
     return $null
 }
 
-function New-JobFolder([string]$Id) {
-    if (-not (Test-Path $script:MdRoot)) {
-        New-Item -ItemType Directory -Path $script:MdRoot | Out-Null
-        # Radarr/Sonarr (often a service account) must be able to read and move the files out of here.
-        & icacls.exe $script:MdRoot /grant '*S-1-5-32-545:(OI)(CI)M' /grant '*S-1-5-18:(OI)(CI)F' 2>&1 | Out-Null
+# Where downloads added by hand go: a "Kodi Shared Library" folder inside the folder chosen in the dashboard
+# (dashboard.json, manual_dir), else the default. Each download gets its own subfolder there, named after the title,
+# so the app knows when it is complete and tells Radarr/Sonarr exactly what to import.
+function Get-MdRoot {
+    $c = Get-DashConfig
+    if ($c -and $c.PSObject.Properties['manual_dir'] -and "$($c.manual_dir)") { return (Join-Path "$($c.manual_dir)" 'Kodi Shared Library') }
+    return $script:MdRoot
+}
+
+function Grant-MdAccess([string]$Dir) {
+    # Radarr/Sonarr (often a service account) must be able to read and move the files out of here.
+    & icacls.exe $Dir /grant '*S-1-5-32-545:(OI)(CI)M' /grant '*S-1-5-18:(OI)(CI)F' 2>&1 | Out-Null
+}
+
+function Set-ManualFolder([string]$Path) {
+    $p = "$Path".Trim().Trim('"').TrimEnd('\')
+    if (-not $p) {
+        $c = Get-DashConfig; Set-Prop $c 'manual_dir' ''; Save-DashConfig $c
+        return "Downloads added by hand go to $($script:MdRoot) again."
     }
-    $dir = Join-Path $script:MdRoot $Id
+    # A folder on a disk of this PC: the PC agent (SYSTEM) and Radarr/Sonarr cannot rely on mapped network drives.
+    if ($p -match '^[A-Za-z]:$') { $p += '\' }
+    if ($p -notmatch '^[A-Za-z]:\\[^<>"|?*]*$') { throw 'Use a folder on a disk of this PC, like D:\Downloads (not a network or relative path).' }
+    if (-not (Test-Path -LiteralPath $p)) { New-Item -ItemType Directory -Path $p -Force -ErrorAction Stop | Out-Null }
+    $probe = Join-Path $p ('.ksl-write-test-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    try { [IO.File]::WriteAllText($probe, 'x'); Remove-Item -LiteralPath $probe -Force } catch { throw "Cannot write in $p." }
+    $full = (Resolve-Path -LiteralPath $p).ProviderPath
+    $c = Get-DashConfig; Set-Prop $c 'manual_dir' $full; Save-DashConfig $c
+    return "New downloads added by hand go to $(Join-Path $full 'Kodi Shared Library'), each in its own folder. Ones already started stay where they are."
+}
+
+function New-JobFolder([string]$Id, [string]$Name = '') {
+    $root = Get-MdRoot
+    if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Path $root -Force | Out-Null; Grant-MdAccess $root }
+    $leaf = if ($Name) { ($Name -replace '[\\/:*?"<>|]', '' -replace '\s+', ' ').Trim() + ' - ' + $Id.Substring($Id.Length - 6) } else { $Id }   # no [ ]: PowerShell reads them as wildcards
+    $dir = Join-Path $root $leaf
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
     return $dir
 }
@@ -227,21 +257,22 @@ function Add-ManualDownload($Body) {
         }
     } elseif ($how -eq 'video') {
         $exe = Get-YtDlp
-        $dir = New-JobFolder $id
+        if (-not (Test-Path -LiteralPath $script:MdLogs)) { New-Item -ItemType Directory -Path $script:MdLogs | Out-Null }
+        $dir = New-JobFolder $id $tgt.label
         $name = if ($kind -eq 'movie') { "$plain ($($tgt.year)) WEBDL-%(height)sp.%(ext)s" } else { '{0} - S{1:D2}E{2:D2} - WEBDL-%(height)sp.%(ext)s' -f $plain, $season, $episode }
         $ff = Get-FfmpegDir
         $ytArgs = @('--newline', '--no-playlist', '--no-mtime', '-o', (Join-Path $dir $name))
         if ($ff) { $ytArgs += @('--ffmpeg-location', $ff, '-f', 'bv*+ba/b', '--merge-output-format', 'mkv') } else { $ytArgs += @('-f', 'b') }
         $ytArgs += @('--', $links[0])
         $p = Start-Process -FilePath $exe -ArgumentList (($ytArgs | ForEach-Object { Format-Arg $_ }) -join ' ') -WindowStyle Hidden -PassThru `
-                           -RedirectStandardOutput (Join-Path $script:MdRoot "$id.log") -RedirectStandardError (Join-Path $script:MdRoot "$id.err")
+                           -RedirectStandardOutput (Join-Path $script:MdLogs "$id.log") -RedirectStandardError (Join-Path $script:MdLogs "$id.err")
         $job.dir = $dir; $job.pid = $p.Id; $job.pstart = $p.StartTime.ToString('o')
         $job.message = 'yt-dlp is starting'
     } else {
         $jd = Get-JDownloader
         if (-not $jd) { throw 'JDownloader 2 was not found on this PC. Install it from jdownloader.org (and its Folder Watch extension), then try again.' }
         if (-not (Test-Path -LiteralPath $jd.watch)) { New-Item -ItemType Directory -Path $jd.watch | Out-Null }
-        $dir = New-JobFolder $id
+        $dir = New-JobFolder $id $tgt.label
         $crawl = @([ordered]@{ text = ($links -join "`n"); packageName = "KSL $id $plain"; downloadFolder = $dir; autoStart = 'TRUE'
                                autoConfirm = 'TRUE'; extractAfterDownload = 'TRUE'; forcedStart = 'TRUE'; enabled = 'TRUE'; overwritePackagizerEnabled = $true })
         $job.crawl = Join-Path $jd.watch "ksl-$id.crawljob"
@@ -270,7 +301,7 @@ function Get-JobVideos([string]$Dir) {
 function Complete-Job($J, [string]$State, [string]$Message) {
     $J.state = $State; $J.message = $Message; $J.finished = (Get-Date -Format 's'); $J.pct = ''; $J.eta = ''
     if ($State -eq 'done' -and $J.dir -and (Test-Path -LiteralPath $J.dir)) { Remove-Item -LiteralPath $J.dir -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($f in "$($J.id).log", "$($J.id).err") { Remove-Item -LiteralPath (Join-Path $script:MdRoot $f) -Force -ErrorAction SilentlyContinue }
+    foreach ($f in "$($J.id).log", "$($J.id).err") { Remove-Item -LiteralPath (Join-Path $script:MdLogs $f) -Force -ErrorAction SilentlyContinue }
 }
 
 function Start-JobImport($J) {
@@ -384,13 +415,13 @@ function Update-ManualJob($J, $All = @()) {
         }
         'downloading' {
             if ($J.how -eq 'video') {
-                $log = Join-Path $script:MdRoot "$($J.id).log"
+                $log = Join-Path $script:MdLogs "$($J.id).log"
                 $tail = if (Test-Path -LiteralPath $log) { @(Get-Content -LiteralPath $log -Tail 30 -ErrorAction SilentlyContinue) } else { @() }
                 $m = $tail | Select-String -Pattern '\[download\]\s+([\d.]+)%(?:\s+of\s+~?\s*([\d.]+\s*\w+))?(?:.*ETA\s+(\S+))?' | Select-Object -Last 1
                 if ($m) { $J.pct = $m.Matches[0].Groups[1].Value; $J.eta = $m.Matches[0].Groups[3].Value; $J.message = "yt-dlp: $($m.Matches[0].Groups[2].Value)".TrimEnd(': ') }
                 if (Test-JobProcess $J) { return }
                 if (@(Get-JobVideos $J.dir).Count) { Start-JobImport $J; return }
-                $err = Join-Path $script:MdRoot "$($J.id).err"
+                $err = Join-Path $script:MdLogs "$($J.id).err"
                 $why = if (Test-Path -LiteralPath $err) { @(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR' } | Select-Object -Last 1) -join '' } else { '' }
                 Complete-Job $J 'failed' (Get-YtDlpFailure $why $J.link)
             } else {
@@ -418,7 +449,16 @@ function Update-ManualJob($J, $All = @()) {
                     if ($bad -and $bad.Count -eq $open.Count) {
                         $J.problem = '1'; $J.pct = ''; $J.eta = ''
                         $J.message = "JDownloader: $(@($bad | ForEach-Object { "$($_.status)".Trim() } | Where-Object { $_ } | Select-Object -Unique) -join '; ') (fix it in JDownloader, or remove this)"
-                    } elseif (-not $open) { $J.message = 'JDownloader: downloaded, extracting / checking' }
+                    } elseif (-not $open) {
+                        # Archives (.rar/.zip/.7z, in parts or not) are extracted by JDownloader's Archive Extractor
+                        # into this same folder; nothing is imported while it runs, and a failed extraction is shown.
+                        $ex = @($L | ForEach-Object { "$($_.extractionStatus)" } | Where-Object { $_ })
+                        if ($ex -match 'RUNNING') { $J.message = 'JDownloader: extracting'; $J.stable = ''; $J.pct = '' }
+                        elseif ($ex -match 'ERR') {
+                            $J.problem = '1'; $J.pct = ''
+                            $J.message = "JDownloader could not extract it ($(@($ex | Where-Object { $_ -match 'ERR' } | Select-Object -Unique) -join ', ')). If the archive has a password, enter it in JDownloader (package > Archive Password) and right-click > Archive(s) > Extract; or remove this"
+                        } else { $J.message = 'JDownloader: downloaded' + $(if ($ex -match 'SUCCESSFUL') { ' and extracted' } else { '' }) + ', checking the video' }
+                    }
                     elseif (-not @($open | Where-Object { $_.running })) {
                         $J.pct = ''
                         $why = @($open | Where-Object { -not (Test-JdLinkProblem $_) } | ForEach-Object { "$($_.status)".Trim() } | Where-Object { $_ } | Select-Object -Unique) -join '; '
@@ -435,7 +475,7 @@ function Update-ManualJob($J, $All = @()) {
                     $J.message = 'JDownloader has not taken the links: in JDownloader, Settings > Extension Modules > Folder Watch must be installed and on (then remove this and add it again)'
                 }
                 $sig = "$($J.bytes)|$busy|$($vids.Count)"
-                if ($vids -and -not $busy) {
+                if ($vids -and -not $busy -and $J.message -ne 'JDownloader: extracting' -and -not $J.problem) {
                     if ($J.stable -and ($J.stable -split '@')[0] -eq $sig) {
                         if (((Get-Date) - [datetime]($J.stable -split '@')[1]).TotalMinutes -ge 2) { Start-JobImport $J }
                     } else { $J.stable = "$sig@$(Get-Date -Format 's')" }
@@ -474,6 +514,7 @@ function Get-ManualDownloads {
     $jd = Get-JDownloader
     return [ordered]@{
         jobs = @($jobs | Sort-Object added -Descending | Select-Object id, how, kind, label, link, parts, state, message, added, finished, pct, eta, problem)
+        folder = (Get-MdRoot); folder_set = [bool]((Get-DashConfig).manual_dir)
         tools = [ordered]@{ jdownloader = [bool]$jd; jd_watch = [bool]($jd -and $jd.watching); jd_api = [bool]($jd -and $jd.api); ytdlp = (Test-Path (Join-Path $script:MdTools 'yt-dlp.exe')); ffmpeg = [bool](Get-FfmpegDir) }
     }
 }
@@ -507,7 +548,7 @@ function Remove-ManualDownload([string]$Id) {
         } catch { }
     }
     if ($j.dir -and $j.state -ne 'failed' -and (Test-Path -LiteralPath $j.dir)) { Remove-Item -LiteralPath $j.dir -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($f in "$Id.log", "$Id.err") { Remove-Item -LiteralPath (Join-Path $script:MdRoot $f) -Force -ErrorAction SilentlyContinue }
+    foreach ($f in "$Id.log", "$Id.err") { Remove-Item -LiteralPath (Join-Path $script:MdLogs $f) -Force -ErrorAction SilentlyContinue }
     Save-ManualJobList @($jobs | Where-Object { $_.id -ne $Id })
     $who = if ($j.svc -eq 'radarr') { 'Radarr' } else { 'Sonarr' }
     return $(switch ($also) {
@@ -525,6 +566,7 @@ function Get-DemoManualDownloads {
                  [pscustomobject]@{ id = 'd2'; how = 'files'; kind = 'movie'; label = 'The Cycle (2026)'; link = 'https://nitroflare.com/view/X/The.Cycle.part1.rar'; parts = 2; state = 'downloading'; message = 'JDownloader: Infringing file: Not downloadable via Real-Debrid (fix it in JDownloader, or remove this)'; added = (Get-Date).AddMinutes(-40).ToString('s'); finished = ''; pct = ''; eta = ''; problem = '1' },
                  [pscustomobject]@{ id = 'd3'; how = 'torrent'; kind = 'movie'; label = 'Bugonia (2025)'; link = 'magnet:?xt=urn:btih:demo'; parts = 1; state = 'sent'; message = "Sent to Radarr's download client; it shows in its queue below"; added = (Get-Date).AddHours(-2).ToString('s'); finished = ''; pct = ''; eta = '' },
                  [pscustomobject]@{ id = 'd4'; how = 'video'; kind = 'episode'; label = 'Ruido S01E03'; link = 'https://www.rtp.pt/play/p0000/ruido'; parts = 1; state = 'done'; message = 'In the library (Sonarr imported it)'; added = (Get-Date).AddDays(-1).ToString('s'); finished = (Get-Date).AddDays(-1).AddMinutes(20).ToString('s'); pct = ''; eta = '' })
+        folder = 'D:\Downloads\Kodi Shared Library'; folder_set = $true
         tools = [ordered]@{ jdownloader = $true; jd_watch = $true; ytdlp = $true; ffmpeg = $false }
     }
 }

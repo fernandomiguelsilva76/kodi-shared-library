@@ -448,6 +448,7 @@ function Invoke-Action([string]$Path, $Body) {
             return @{ ok = $true; message = (Remove-CleanupItems $keys $days ([bool]$Body.unmonitor)) }
         }
         '/api/manual/add' { return @{ ok = $true; message = (Add-ManualDownload $Body) } }
+        '/api/manual/folder' { return @{ ok = $true; message = (Set-ManualFolder ([string]$Body.path)) } }
         '/api/manual/remove' { return @{ ok = $true; message = (Remove-ManualDownload ([string]$Body.id)) } }
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }

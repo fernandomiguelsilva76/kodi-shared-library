@@ -580,6 +580,15 @@ Write-Host 'checked download history'
     $script:jdLinks = @([pscustomobject]@{ status = 'Downloading'; finished = $false; running = $true; bytesLoaded = 25; bytesTotal = 100; eta = 90 })
     Update-ManualJob $fj $jobs
     if ($fj.problem -or $fj.pct -ne '25' -or $fj.eta -ne '01:30') { Write-Host "FAIL JDownloader progress: $($fj.problem) $($fj.pct) $($fj.eta) $($fj.message)"; $script:fail++ }
+    $script:jdLinks = @([pscustomobject]@{ status = 'Finished'; finished = $true; running = $false; bytesLoaded = 100; bytesTotal = 100; extractionStatus = 'ERROR_CRC' })
+    Update-ManualJob $fj $jobs
+    if ($fj.problem -ne '1' -or $fj.message -notlike 'JDownloader could not extract it (ERROR_CRC)*') { Write-Host "FAIL extraction error: $($fj.problem) $($fj.message)"; $script:fail++ }
+    $script:jdLinks = @([pscustomobject]@{ status = 'Finished'; finished = $true; running = $false; bytesLoaded = 100; bytesTotal = 100; extractionStatus = 'RUNNING' })
+    'video' | Set-Content (Join-Path $fj.dir 'b.mkv'); $fj.stable = 'x@2000-01-01T00:00:00'
+    Update-ManualJob $fj $jobs
+    if ($fj.state -ne 'downloading' -or $fj.message -ne 'JDownloader: extracting' -or $fj.stable) { Write-Host "FAIL extracting: $($fj.state) $($fj.message)"; $script:fail++ }
+    Remove-Item (Join-Path $fj.dir 'b.mkv')
+    if ((Split-Path $fj.dir -Leaf) -notmatch '^Ruido S01E04.* - [0-9a-f]{6}$') { Write-Host "FAIL job folder name: $($fj.dir)"; $script:fail++ }
     Save-ManualJobList $jobs
     $script:jdCalls.Clear()
     $msg = Remove-ManualDownload $fj.id
@@ -589,6 +598,20 @@ Write-Host 'checked download history'
     $fj.seen = '1'; $script:jdPk = @(); Save-ManualJobList $jobs
     $list = Get-ManualDownloads
     if (@($list.jobs | Where-Object { $_.id -eq $fj.id }).Count -or @(Get-ManualJobList | Where-Object { $_.id -eq $fj.id }).Count -or (Test-Path $fj.dir)) { Write-Host 'FAIL removed in JDownloader still listed'; $script:fail++ }
+
+    # the downloads folder chosen in the dashboard: a "Kodi Shared Library" folder inside it
+    $script:cfgStore = [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } }
+    function Get-DashConfig { $script:cfgStore }
+    function Save-DashConfig($Config) { $script:cfgStore = $Config }
+    $threw = $false; try { Set-ManualFolder '\\server\share' | Out-Null } catch { $threw = $true }
+    if (-not $threw) { Write-Host 'FAIL network folder accepted'; $script:fail++ }
+    $mine = Join-Path $mdTmp 'My Downloads'
+    Set-ManualFolder $mine | Out-Null
+    if ((Get-MdRoot) -ne (Join-Path $mine 'Kodi Shared Library')) { Write-Host "FAIL chosen folder: $(Get-MdRoot)"; $script:fail++ }
+    $d = New-JobFolder '20260101000000-abcdef' 'The Cycle (2026)'
+    if ($d -ne (Join-Path $mine 'Kodi Shared Library\The Cycle (2026) - abcdef')) { Write-Host "FAIL folder in chosen place: $d"; $script:fail++ }
+    Set-ManualFolder '' | Out-Null
+    if ((Get-MdRoot) -ne $script:MdRoot) { Write-Host 'FAIL back to default folder'; $script:fail++ }
 
     # two torrents for the same movie: each follows its own queue entry, and a removal deletes only its own
     Remove-Item -LiteralPath $script:MdJobsFile -Force
