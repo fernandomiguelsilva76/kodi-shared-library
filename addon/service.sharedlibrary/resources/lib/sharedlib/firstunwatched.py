@@ -22,6 +22,7 @@ FOCUS_PROPERTY = 'sharedlibrary.firstunwatched.focus'   # what it saw (and did) 
 VIEW_IDS = (50, 51, 52, 53, 54, 55, 500, 501, 502)
 FOCUS_WINDOW = 5.0    # seconds after entering a folder in which a lost focus is given back to the list
 POLL = 0.3
+FAST_POLL = 0.1      # seconds between looks while a list that just opened is still being checked
 OFF_POLL = 10.0      # seconds between looks while the option is off (it only checks whether it was turned on)
 SETTLE = 0.4          # seconds after the list is shown, so Kodi's own selection comes first
 GIVE_UP = 3.0         # seconds after entering a folder: later, the cursor is the user's
@@ -102,6 +103,7 @@ class Helper(object):
                     last, entered, done, focus_done = path, time.time(), False, False
                 if done and focus_done:
                     continue
+                wait = FAST_POLL     # a list just opened: look often, so a lost focus is given back at once
                 waited = time.time() - entered
                 if waited > FOCUS_WINDOW:
                     if not focus_done and _label('Container.Content') in ('seasons', 'episodes'):
@@ -109,6 +111,13 @@ class Helper(object):
                             time.strftime('%H:%M:%S'), _label('System.CurrentControlId') or '?'))
                     done = focus_done = True
                     continue
+                if not focus_done and waited < SETTLE:
+                    # The focus is lost when Kodi's "Loading" closes (about 0.1 s after the list opens): give it
+                    # back as soon as that happens, without waiting for Kodi's own selection to settle.
+                    result = self.fix_focus(path, early=True)
+                    if result:
+                        focus_done = True
+                        self.home.setProperty(FOCUS_PROPERTY, '%s: %s' % (time.strftime('%H:%M:%S'), result))
                 if waited < SETTLE or xbmc.getCondVisibility('Container.IsUpdating'):
                     continue
                 if not done:
@@ -124,10 +133,11 @@ class Helper(object):
             except Exception as e:   # never let the helper die
                 kodi.log('First unwatched helper: %r' % e, xbmc.LOGWARNING)
 
-    def fix_focus(self, path):
+    def fix_focus(self, path, early=False):
         """After a library list opens, the cursor must be on the list. On these TVs it sometimes is on a hidden
         control instead (no item highlighted, the remote seems to do nothing): give the focus back to the list,
-        keeping the selected item. Returns what it found, or None to look again a moment later."""
+        keeping the selected item. Returns what it found, or None to look again a moment later. early: the list
+        has only just opened, so a visible control that is not the list may still be Kodi's own step: wait."""
         if not path.startswith('videodb://'):
             return 'not a library list'
         if xbmc.getCondVisibility('System.HasActiveModalDialog') or \
@@ -138,13 +148,16 @@ class Helper(object):
         if control and int(_int(control)) in views:
             return None     # on the list: fine for now, keep watching a moment (a dialog may still take it)
         visible = bool(control) and xbmc.getCondVisibility('Control.IsVisible(%s)' % control)
+        if visible and early:
+            return None
         if visible:
             return 'focus on control %s (visible): left alone' % control
         if not views:
             return 'focus on control %s (hidden), but no known list is visible' % (control or 'none')
         xbmc.executebuiltin('SetFocus(%d)' % views[0])
-        kodi.log('First unwatched: focus was on hidden control %s, given back to list %d in %s' % (control, views[0], path))
-        return 'focus was on hidden control %s: given back to list %d' % (control or 'none', views[0])
+        name = control or 'none (Kodi could not focus its default control)'
+        kodi.log('First unwatched: focus was on hidden control %s, given back to list %d in %s' % (name, views[0], path))
+        return 'focus was on hidden control %s: given back to list %d' % (name, views[0])
 
     def fix(self, path):
         """Returns what it did (for the check screen), or None for lists it does not handle."""

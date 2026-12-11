@@ -123,7 +123,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.73 (add-on 1.5.62, setup 1.5.73).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.74 (add-on 1.5.74, setup 1.5.73).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -187,7 +187,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 13. **Foco da lista ao abrir uma série** (`firstunwatched.py`, thread do serviço, 3 verificações por segundo). Com a
     biblioteca no MariaDB, o Kodi abria a série com o episódio certo escolhido mas o foco num controlo escondido
     (nenhuma linha destacada). O helper devolve o foco à vista visível do Estuary (`VIEW_IDS`) depois de fechar o
-    diálogo "Loading", e move o cursor para o primeiro por ver se o Kodi o deixou no topo. Desliga-se em
+    diálogo "Loading" (logo que fecha, a 0,1 s, sem esperar pelo `SETTLE`: add-on 1.5.74), e move o cursor para o primeiro por ver se o Kodi o deixou no topo. Desliga-se em
     Settings > General. A verificação em This TV > Check "Select first unwatched" mostra o que aconteceu.
 
 14. **Aviso de versão nova no dashboard do PC** (`Get-UpdateInfo` / `Install-Update` em `Start-KodiDashboard.ps1`).

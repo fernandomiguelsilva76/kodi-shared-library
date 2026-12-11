@@ -617,7 +617,12 @@ class FocusHelperTests(unittest.TestCase):
             self.assertIsNone(helper.fix_focus(path))          # on the list: nothing to do
             state['control'], state['visible'] = '9000', {50, 9000}
             self.assertIn('left alone', helper.fix_focus(path))  # e.g. the side menu the user opened
+            self.assertIsNone(helper.fix_focus(path, early=True))  # just opened: may still be Kodi's own step
             self.assertEqual(done, [])
+            state['control'], state['visible'] = '', {55}           # Kodi asked for control 50 and could not
+            self.assertIn('given back to list 55', helper.fix_focus(path, early=True))
+            self.assertIn('none (Kodi could not', helper.fix_focus(path))
+            self.assertLess(firstunwatched.FAST_POLL, firstunwatched.SETTLE)
         finally:
             xbmc.getInfoLabel, xbmc.getCondVisibility, xbmc.executebuiltin, kodi.log = old
 
