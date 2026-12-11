@@ -104,8 +104,14 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
     from the list too. For JDownloader this needs its local API: Settings > Advanced Settings, search
     `deprecatedapi`, tick *RemoteAPI: Deprecated Api Enabled* (leave it for this PC only) and restart it.
     Two links for the same title are two separate entries and never mix.
-  - Downloads wait in `C:\ProgramData\KodiSharedLibrary\downloads` (Radarr/Sonarr must run on this PC to import
-    from there). One that fails to import stays there, for Radarr/Sonarr's Manual Import.
+  - **Where they are saved:** *Change folder*, under the box, picks a folder on a disk of this PC (for example
+    `D:\Downloads`); the app makes a `Kodi Shared Library` folder inside it, with one folder per download named after
+    the title (`The Cycle (2026) - 27e2ef`). Without a choice they go to `C:\ProgramData\KodiSharedLibrary\downloads`.
+    Do not change a download's folder in JDownloader: the app would not see it arrive. Radarr/Sonarr must run on this
+    PC to import from there. One that fails to import stays there, for Radarr/Sonarr's Manual Import.
+  - **Archives** (.rar, .zip, .7z, in parts or not) are extracted by JDownloader into the same folder. Nothing is
+    imported while it extracts; a failed extraction (a wrong or missing password, a broken part) shows as a problem.
+    The leftover archives are deleted with the folder once the video is in the library.
 - *Groups* (setup 1.5.49): the menu shows one group of cards at a time (Home, Library, Statistics, Downloads, Cleanup & files, TVs, Backups, History, Settings) instead of one long page.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its
