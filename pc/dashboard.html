@@ -567,7 +567,7 @@
         </div>
         <div id="mdResults" style="margin-top:10px"></div>
         <div id="mdChosenBox" hidden style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-          <span id="mdChosen" class="strong"></span>
+          <span id="mdChosen" class="muted"></span>
           <span id="mdEpBox" hidden><label>Season <input type="text" id="mdSeason" inputmode="numeric" style="width:56px" value="1"></label>
             <label style="margin-left:8px">Episode <input type="text" id="mdEpisode" inputmode="numeric" style="width:56px" value="1"></label></span>
           <label id="mdQualBox" hidden>Quality <select id="mdQuality"><option>2160p WEB-DL</option><option selected>1080p WEB-DL</option><option>1080p BluRay</option><option>720p WEB-DL</option><option>720p HDTV</option><option>SDTV</option></select></label>
@@ -1192,7 +1192,7 @@ function mdShow() {
   $('#mdQualBox').hidden = how !== 'torrent';
   $('#mdEpBox').hidden = mdKind !== 'series';
   $('#mdChosenBox').hidden = !mdTarget;
-  if (mdTarget) $('#mdChosen').textContent = `${mdTarget.title} (${mdTarget.year})` + (mdTarget.in_arr ? '' : ` - will be added to ${mdKind === 'movie' ? 'Radarr' : 'Sonarr'}`);
+  if (mdTarget) $('#mdChosen').textContent = mdTarget.in_arr ? '' : `Not in ${mdKind === 'movie' ? 'Radarr' : 'Sonarr'} yet: it will be added.`;
 }
 $('#mdLinks').addEventListener('input', mdShow);
 document.querySelectorAll('#mdKindSeg button').forEach(b => b.onclick = () => {
@@ -1205,11 +1205,17 @@ async function mdSearch() {
   $('#mdResults').innerHTML = '<p class="muted">Searching…</p>';
   try {
     mdHits = await api(`/api/manual/lookup?kind=${mdKind}&q=${encodeURIComponent(q)}`);
+    mdTarget = null; mdShow(); mdList();
+  } catch (e) { $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
+}
+// The search results; once one is chosen they give way to it (Change brings them back).
+function mdList() {
     $('#mdResults').innerHTML = mdHits.length ? mdHits.map((h, i) => `<button class="md-hit" data-i="${i}">${thumb(h.poster, h.title)}<span><span class="strong">${esc(h.title)}</span> <span class="muted">${esc(h.year || '')}</span><br><span class="muted" style="font-size:12px">${h.in_arr ? 'in ' + (mdKind === 'movie' ? 'Radarr' : 'Sonarr') : 'not in ' + (mdKind === 'movie' ? 'Radarr' : 'Sonarr') + ' yet: it will be added'}</span></span></button>`).join('') : '<p class="muted">Nothing found.</p>';
     document.querySelectorAll('.md-hit').forEach(b => b.onclick = () => {
-      document.querySelectorAll('.md-hit').forEach(x => x.classList.toggle('on', x === b));
-      mdTarget = mdHits[+b.dataset.i]; mdShow(); });
-  } catch (e) { $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
+      mdTarget = mdHits[+b.dataset.i];
+      $('#mdResults').innerHTML = `<div class="md-hit on" style="cursor:default">${thumb(mdTarget.poster, mdTarget.title)}<span style="flex:1"><span class="strong">${esc(mdTarget.title)}</span> <span class="muted">${esc(mdTarget.year || '')}</span></span>${mdHits.length > 1 ? '<button class="btn ghost" id="mdChange">Change</button>' : ''}</div>`;
+      if ($('#mdChange')) $('#mdChange').onclick = () => { mdTarget = null; mdShow(); mdList(); };
+      mdShow(); });
 }
 $('#mdSearch').onclick = mdSearch;
 $('#mdQ').addEventListener('keydown', e => { if (e.key === 'Enter') mdSearch(); });
