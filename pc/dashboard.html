@@ -1260,7 +1260,9 @@ $('#mdGo').onclick = e => {
   if (!mdTarget) { toast('Choose the movie or TV show first.'); return; }
   act(e.currentTarget, '/api/manual/add', {links: mdLinks().join('\n'), target: {kind: mdKind, id: mdTarget.id, title: mdTarget.title, year: mdTarget.year, ext: mdTarget.ext},
       season: +$('#mdSeason').value, episode: +$('#mdEpisode').value, quality: $('#mdQuality').value}, r => {
-    if (r.ok) { $('#mdLinks').value = ''; if (mdKind === 'series') $('#mdEpisode').value = (+$('#mdEpisode').value || 0) + 1; mdShow(); }
+    // Ready for the next one: link, search and chosen title cleared.
+    if (r.ok) { $('#mdLinks').value = ''; $('#mdQ').value = ''; mdGuess = ''; mdTarget = null; mdHits = []; $('#mdResults').innerHTML = '';
+                $('#mdSeason').value = 1; $('#mdEpisode').value = 1; mdShow(); }
     loadManual().catch(() => {}); });
 };
 const MD_STATE = {sent: ['ok', 'Sent'], downloading: ['warn', 'Downloading'], importing: ['warn', 'Importing'], done: ['ok', 'Done'], failed: ['bad', 'Failed'], rejected: ['bad', 'Refused']};
