@@ -1186,7 +1186,7 @@ function mdShow() {
   const how = mdHow(), name = (mdData && mdData.tools) || {};
   let extra = '';
   if (how === 'files' && !name.jdownloader) extra = ' <span class="bad-t">JDownloader 2 was not found on this PC: install it from jdownloader.org and turn on its Folder Watch extension.</span>';
-  else if (how === 'files' && !name.jd_watch) extra = ' <span class="warn-t">Turn on JDownloader\'s Folder Watch extension (Settings &gt; Extensions).</span>';
+  else if (how === 'files' && !name.jd_watch) extra = ' <span class="warn-t">Turn on JDownloader\'s Folder Watch extension (Settings &gt; Extension Modules).</span>';
   else if (how === 'video' && !name.ytdlp) extra = ' yt-dlp is fetched from its official releases the first time.';
   $('#mdHow').innerHTML = how ? esc(MD_HOW[how]) + extra : '';
   $('#mdQualBox').hidden = how !== 'torrent';

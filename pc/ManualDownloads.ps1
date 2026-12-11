@@ -156,8 +156,12 @@ function Get-JDownloader {
                (Join-Path $env:USERPROFILE 'JDownloader 2.0'), 'C:\JDownloader 2.0', 'C:\JDownloader')
     foreach ($c in $cands) {
         if ($c -and (Test-Path -LiteralPath (Join-Path $c 'JDownloader.jar'))) {
+            # Folder Watch is on when its settings file says so (the folder alone proves nothing: this app creates it).
             $fw = Join-Path $c 'folderwatch'
-            return @{ dir = $c; watch = $fw; watching = (Test-Path -LiteralPath (Join-Path $c 'cfg\org.jdownloader.extensions.folderwatchV2.FolderWatchExtension.json')) -or (Test-Path -LiteralPath $fw) }
+            $on = $false
+            $cfgFile = Join-Path $c 'cfg\org.jdownloader.extensions.folderwatchV2.FolderWatchExtension.json'
+            if (Test-Path -LiteralPath $cfgFile) { try { $on = [bool]((Get-Content -LiteralPath $cfgFile -Raw | ConvertFrom-Json).enabled) } catch { } }
+            return @{ dir = $c; watch = $fw; watching = $on }
         }
     }
     return $null
@@ -191,7 +195,7 @@ function Add-ManualDownload($Body) {
     $plain = ConvertTo-PlainTitle $tgt.title
     $job = [ordered]@{ id = $id; how = $how; kind = $kind; svc = $svc; arr_id = $tgt.id; episode_id = $tgt.episodeId; label = $tgt.label
                        link = $links[0]; parts = $links.Count; state = 'downloading'; message = ''; added = (Get-Date -Format 's'); finished = ''
-                       dir = ''; pid = 0; pstart = ''; cmd_id = 0; pct = ''; eta = ''; bytes = 0; stable = '' }
+                       dir = ''; crawl = ''; pid = 0; pstart = ''; cmd_id = 0; pct = ''; eta = ''; bytes = 0; stable = '' }
 
     if ($how -eq 'torrent') {
         $quality = "$($Body.quality)"; if ($quality -notmatch '^[A-Za-z0-9 .-]{2,30}$') { $quality = '1080p WEB-DL' }
@@ -225,9 +229,10 @@ function Add-ManualDownload($Body) {
         $dir = New-JobFolder $id
         $crawl = @([ordered]@{ text = ($links -join "`n"); packageName = "KSL $id $plain"; downloadFolder = $dir; autoStart = 'TRUE'
                                autoConfirm = 'TRUE'; extractAfterDownload = 'TRUE'; forcedStart = 'TRUE'; enabled = 'TRUE'; overwritePackagizerEnabled = $true })
-        [IO.File]::WriteAllText((Join-Path $jd.watch "ksl-$id.crawljob"), (ConvertTo-Json -InputObject $crawl -Depth 3), $script:Utf8NoBom)
+        $job.crawl = Join-Path $jd.watch "ksl-$id.crawljob"
+        [IO.File]::WriteAllText($job.crawl, (ConvertTo-Json -InputObject $crawl -Depth 3), $script:Utf8NoBom)
         $job.dir = $dir
-        $job.message = $(if ($jd.watching) { 'Handed to JDownloader' } else { 'Handed to JDownloader: turn on its Folder Watch extension (Settings > Extensions) if nothing starts' })
+        $job.message = $(if ($jd.watching) { 'Handed to JDownloader' } else { 'Handed to JDownloader: turn on its Folder Watch extension (Settings > Extension Modules) if nothing starts' })
     }
     $all = @(Get-ManualJobList) + @([pscustomobject]$job)
     Save-ManualJobList $all
@@ -288,6 +293,10 @@ function Update-ManualJob($J) {
                 $busy = @($files | Where-Object { $_.Name -match '\.part$' }).Count
                 $vids = @($files | Where-Object { $_.Name -match $script:MdVideoExt })
                 $J.message = $(if ($vids) { 'JDownloader: extracting / checking' } else { 'JDownloader: {0:N1} GB so far' -f ($J.bytes / 1GB) })
+                # JDownloader moves a .crawljob it has read out of the watched folder: still there means it is not reading it.
+                if (-not $files -and $J.crawl -and (Test-Path -LiteralPath $J.crawl) -and ((Get-Date) - [datetime]$J.added).TotalMinutes -ge 1) {
+                    $J.message = 'JDownloader has not taken the links: in JDownloader, Settings > Extension Modules > Folder Watch must be installed and on (then remove this and add it again)'
+                }
                 $sig = "$($J.bytes)|$busy|$($vids.Count)"
                 if ($vids -and -not $busy) {
                     if ($J.stable -and ($J.stable -split '@')[0] -eq $sig) {
