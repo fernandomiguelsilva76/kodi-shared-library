@@ -574,6 +574,9 @@ Write-Host 'checked download history'
     $script:jdLinks = @([pscustomobject]@{ status = 'Infringing file: Not downloadable via Real-Debrid'; finished = $false; running = $false; bytesLoaded = 0; bytesTotal = 100 })
     Update-ManualJob $fj $jobs
     if ($fj.problem -ne '1' -or $fj.message -notlike 'JDownloader: Infringing file*' -or $script:jdCalls[-1] -notmatch '"packageUUIDs":\[55\]') { Write-Host "FAIL JDownloader error: $($fj.problem) $($fj.message) $($script:jdCalls[-1])"; $script:fail++ }
+    $script:jdLinks = @([pscustomobject]@{ status = 'Temporarily unavailable'; finished = $false; running = $false; bytesLoaded = 0; bytesTotal = 100; eta = 1150 })
+    Update-ManualJob $fj $jobs
+    if ($fj.problem -or $fj.message -ne 'JDownloader: Temporarily unavailable, tries again in 19:10') { Write-Host "FAIL JDownloader waiting: $($fj.problem) $($fj.message)"; $script:fail++ }
     $script:jdLinks = @([pscustomobject]@{ status = 'Downloading'; finished = $false; running = $true; bytesLoaded = 25; bytesTotal = 100; eta = 90 })
     Update-ManualJob $fj $jobs
     if ($fj.problem -or $fj.pct -ne '25' -or $fj.eta -ne '01:30') { Write-Host "FAIL JDownloader progress: $($fj.problem) $($fj.pct) $($fj.eta) $($fj.message)"; $script:fail++ }

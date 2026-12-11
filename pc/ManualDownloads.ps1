@@ -329,7 +329,8 @@ function Test-JdLinkProblem($L) {
     if ($L.finished -or $L.running) { return $false }
     if ($L.skipped) { return $true }
     $s = "$($L.status)".Trim()
-    return [bool]($s -and $s -notmatch '^(wait|queued|connecting|download|starting|extract|finished|merg|moving|check|hash|crc|verif|unpack|ok\b)')
+    # "Temporarily unavailable", "limit reached", ... : JDownloader tries again by itself after a while.
+    return [bool]($s -and $s -notmatch '^(wait|queued|connecting|download|starting|extract|finished|merg|moving|check|hash|crc|verif|unpack|ok\b)' -and $s -notmatch 'temporar|retry|try again|limit|reconnect')
 }
 
 function Format-Eta([double]$Seconds) {
@@ -418,7 +419,13 @@ function Update-ManualJob($J, $All = @()) {
                         $J.problem = '1'; $J.pct = ''; $J.eta = ''
                         $J.message = "JDownloader: $(@($bad | ForEach-Object { "$($_.status)".Trim() } | Where-Object { $_ } | Select-Object -Unique) -join '; ') (fix it in JDownloader, or remove this)"
                     } elseif (-not $open) { $J.message = 'JDownloader: downloaded, extracting / checking' }
-                    elseif (-not @($open | Where-Object { $_.running })) { $J.message = 'JDownloader: waiting to start' + $(if ($bad) { " ($($bad.Count) part(s) with a problem: $("$($bad[0].status)".Trim()))" } else { '' }) }
+                    elseif (-not @($open | Where-Object { $_.running })) {
+                        $J.pct = ''
+                        $why = @($open | Where-Object { -not (Test-JdLinkProblem $_) } | ForEach-Object { "$($_.status)".Trim() } | Where-Object { $_ } | Select-Object -Unique) -join '; '
+                        $J.message = $(if ($why) { "JDownloader: $why" + $(if ($J.eta) { ", tries again in $($J.eta)" } else { '' }) } else { 'JDownloader: waiting to start' }) +
+                                     $(if ($bad) { " ($($bad.Count) part(s) with a problem: $("$($bad[0].status)".Trim()))" } else { '' })
+                        $J.eta = ''
+                    }
                     else { $J.message = ('JDownloader: {0:N1} of {1:N1} GB' -f ($loaded / 1GB), ($total / 1GB)) + $(if ($bad) { " ($($bad.Count) part(s) with a problem: $("$($bad[0].status)".Trim()))" } else { '' }) }
                 } elseif ($api -and $api.where -eq 'none' -and -not $vids -and ($J.seen -or ((-not $J.crawl -or -not (Test-Path -LiteralPath $J.crawl)) -and ((Get-Date) - [datetime]$J.added).TotalMinutes -ge 10))) {
                     $J.state = 'removed'; return      # removed in JDownloader
