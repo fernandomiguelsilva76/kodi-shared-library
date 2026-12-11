@@ -84,7 +84,9 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Download history* (setup 1.5.51; movies from the library's own record since 1.5.54, as movies removed from Radarr lose their Radarr history), in Downloads: the movies and episodes that arrived in the library (and new movie files a TV has not added yet, since 1.5.56) and the downloads that failed, sorted by any column, for the last 7 days to a year, with movie / TV show / failed filters.
 - *Add a download* (setup 1.5.63), in Downloads, for what Radarr/Sonarr's indexers do not find. Paste a link, search
   and pick the movie or TV show (it is added to Radarr/Sonarr if missing; choose the season and episode) and press
-  Download. The list below shows each one until it is in the library.
+  Download. The search runs as you type, and starts by itself from the file name in the link when it has one
+  ("The.Cycle.2026..." or "Show.S02E10...", which also fills in the season and episode). The list below shows each one
+  until it is in the library.
   - **Magnet or .torrent link:** pushed to Radarr/Sonarr, which send it to their own download client and import it.
     The quality you pick is only the name Radarr/Sonarr see (their quality profile still decides).
   - **Video page** (RTP Play and the other sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows): downloaded on

@@ -563,7 +563,6 @@
         <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
           <div class="seg" id="mdKindSeg"><button data-mk="movie" class="on">Movie</button><button data-mk="series">TV episode</button></div>
           <input type="search" id="mdQ" placeholder="Search Radarr for the movie" style="flex:1;min-width:200px">
-          <button class="btn ghost" id="mdSearch">Search</button>
         </div>
         <div id="mdResults" style="margin-top:10px"></div>
         <div id="mdChosenBox" hidden style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
@@ -1194,19 +1193,43 @@ function mdShow() {
   $('#mdChosenBox').hidden = !mdTarget;
   if (mdTarget) $('#mdChosen').textContent = mdTarget.in_arr ? '' : `Not in ${mdKind === 'movie' ? 'Radarr' : 'Sonarr'} yet: it will be added.`;
 }
-$('#mdLinks').addEventListener('input', mdShow);
+// The title guessed from a pasted link's file name ("The.Cycle.2026.2160p.WEB-DL.part1.rar" -> "The Cycle 2026";
+// "Ruido.S02E10..." -> TV episode "Ruido", season 2, episode 10), searched at once. Only while nothing is chosen
+// and the search box is empty or still holds the previous guess.
+let mdGuess = '';
+function mdFromLinks() {
+  const first = $('#mdLinks').value.split(/[\r\n]+/).map(s => s.trim()).find(Boolean) || '';
+  let name = '';
+  try { const u = new URL(first); name = decodeURIComponent((u.searchParams.get('dn') || u.pathname.split('/').filter(Boolean).pop() || '')); } catch (e) { return; }
+  name = name.replace(/\.(part\d+\.)?(rar|zip|7z|mkv|mp4|avi|torrent|html?)$/i, '').replace(/[._]+/g, ' ');
+  const ep = name.match(/^(.+?)\s+S(\d{1,2})\s?E(\d{1,3})\b/i);
+  const mv = name.match(/^(.+?)\s+\(?((?:19|20)\d{2})\)?(?:\s|$)/);
+  let q = '', kind = null;
+  if (ep) { q = ep[1]; kind = 'series'; $('#mdSeason').value = +ep[2]; $('#mdEpisode').value = +ep[3]; }
+  else if (mv) { q = `${mv[1]} ${mv[2]}`; kind = 'movie'; }
+  else return;
+  if (mdTarget || ($('#mdQ').value.trim() && $('#mdQ').value.trim() !== mdGuess)) return;
+  if (kind !== mdKind) document.querySelector(`#mdKindSeg button[data-mk="${kind}"]`).click();
+  mdGuess = q.trim(); $('#mdQ').value = mdGuess; mdSearch();
+}
+$('#mdLinks').addEventListener('input', () => { mdShow(); mdFromLinks(); });
 document.querySelectorAll('#mdKindSeg button').forEach(b => b.onclick = () => {
   document.querySelectorAll('#mdKindSeg button').forEach(x => x.classList.toggle('on', x === b));
   mdKind = b.dataset.mk; mdTarget = null; mdHits = []; $('#mdResults').innerHTML = '';
   $('#mdQ').placeholder = mdKind === 'movie' ? 'Search Radarr for the movie' : 'Search Sonarr for the TV show'; mdShow();
 });
+// Searches as you type (after a short pause); an answer that arrives after a newer search started is dropped.
+let mdSeq = 0, mdTypeTimer = null;
 async function mdSearch() {
+  clearTimeout(mdTypeTimer);
   const q = $('#mdQ').value.trim(); if (q.length < 2) return;
+  const seq = ++mdSeq;
   $('#mdResults').innerHTML = '<p class="muted">Searching…</p>';
   try {
-    mdHits = await api(`/api/manual/lookup?kind=${mdKind}&q=${encodeURIComponent(q)}`);
-    mdTarget = null; mdShow(); mdList();
-  } catch (e) { $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
+    const hits = await api(`/api/manual/lookup?kind=${mdKind}&q=${encodeURIComponent(q)}`);
+    if (seq !== mdSeq) return;
+    mdHits = hits; mdTarget = null; mdShow(); mdList();
+  } catch (e) { if (seq === mdSeq) $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
 }
 // The search results; once one is chosen they give way to it (Change brings them back).
 function mdList() {
@@ -1217,7 +1240,7 @@ function mdList() {
       if ($('#mdChange')) $('#mdChange').onclick = () => { mdTarget = null; mdShow(); mdList(); };
       mdShow(); });
 }
-$('#mdSearch').onclick = mdSearch;
+$('#mdQ').addEventListener('input', () => { clearTimeout(mdTypeTimer); mdTypeTimer = setTimeout(mdSearch, 500); });
 $('#mdQ').addEventListener('keydown', e => { if (e.key === 'Enter') mdSearch(); });
 $('#mdGo').onclick = e => {
   const how = mdHow();
