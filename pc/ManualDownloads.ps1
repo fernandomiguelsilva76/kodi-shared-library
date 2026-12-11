@@ -265,6 +265,17 @@ function Start-JobImport($J) {
     $J.message = "$(if ($J.svc -eq 'radarr') { 'Radarr' } else { 'Sonarr' }) is importing it"
 }
 
+# yt-dlp's error in plain words. A video protected with DRM (only the site's own players may show it; RTP Play does
+# this for its series) cannot be downloaded: yt-dlp says "DRM", or for some sites only "No video formats found".
+function Get-YtDlpFailure([string]$Why, [string]$Link) {
+    $w = ($Why -replace '^ERROR:\s*', '' -replace ';\s*please report this issue.*$', '').Trim()
+    if ($w -match 'DRM' -or ($w -match 'No video formats found' -and $Link -match '^https?://([^/]+\.)?rtp\.pt/')) {
+        return 'The site protects this video (DRM), so it cannot be downloaded: watch it on the site or its app.'
+    }
+    if (-not $w) { return 'yt-dlp stopped without a video' }
+    return "yt-dlp: $w"
+}
+
 function Update-ManualJob($J) {
     $who = if ($J.svc -eq 'radarr') { 'Radarr' } else { 'Sonarr' }
     switch ($J.state) {
@@ -284,7 +295,7 @@ function Update-ManualJob($J) {
                 if (@(Get-JobVideos $J.dir).Count) { Start-JobImport $J; return }
                 $err = Join-Path $script:MdRoot "$($J.id).err"
                 $why = if (Test-Path -LiteralPath $err) { @(Get-Content -LiteralPath $err -ErrorAction SilentlyContinue | Where-Object { $_ -match 'ERROR' } | Select-Object -Last 1) -join '' } else { '' }
-                Complete-Job $J 'failed' $(if ($why) { "yt-dlp: $($why -replace '^ERROR:\s*', '')" } else { 'yt-dlp stopped without a video' })
+                Complete-Job $J 'failed' (Get-YtDlpFailure $why $J.link)
             } else {
                 # JDownloader: done when a video sits in the folder, nothing is still being written and its size
                 # has not changed for 2 minutes (the parts are extracted after the download).

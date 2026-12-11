@@ -496,6 +496,10 @@ Write-Host 'checked download history'
         $threw = $false; try { Get-ManualLinkKind $bad | Out-Null } catch { $threw = $true }
         if (-not $threw) { Write-Host "FAIL link accepted: $($bad -join ' ')"; $script:fail++ }
     }
+    $drm = Get-YtDlpFailure 'ERROR: [RTP] 1495614: No video formats found!; please report this issue on https://github.com/yt-dlp/yt-dlp/issues?q= , filling out the appropriate issue template.' 'https://www.rtp.pt/play/p17247/e972865/ruido'
+    if ($drm -notlike 'The site protects this video (DRM)*') { Write-Host "FAIL DRM message: $drm"; $script:fail++ }
+    $other = Get-YtDlpFailure 'ERROR: [generic] Unable to download webpage: HTTP Error 404' 'https://x.org/v'
+    if ($other -ne 'yt-dlp: [generic] Unable to download webpage: HTTP Error 404') { Write-Host "FAIL yt-dlp message: $other"; $script:fail++ }
     $plain = ConvertTo-PlainTitle ("Ru" + [char]0xED + "do: O Fim's Dia")
     if ($plain -ne 'Ruido O Fims Dia') { Write-Host "FAIL plain title: $plain"; $script:fail++ }
 

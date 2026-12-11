@@ -89,7 +89,7 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
     The quality you pick is only the name Radarr/Sonarr see (their quality profile still decides).
   - **Video page** (RTP Play and the other sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows): downloaded on
     this PC by yt-dlp (fetched from its official releases the first time, checked against its published checksum,
-    updated daily), then imported by Radarr/Sonarr. With ffmpeg on the PC (on the PATH or in
+    updated daily), then imported by Radarr/Sonarr. Videos the site protects with DRM (RTP Play's series, for example) cannot be downloaded; the list says so. With ffmpeg on the PC (on the PATH or in
     `C:\ProgramData\KodiSharedLibrary\tools`) it takes the best video and audio; without it, the best single file.
   - **File hosts** (Rapidgator, Nitroflare, 1fichier, Mega and others; all the parts, one per line): handed to
     [JDownloader 2](https://jdownloader.org) through its Folder Watch extension (install JDownloader and turn the
