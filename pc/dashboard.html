@@ -162,6 +162,9 @@
   .split { display: grid; grid-template-columns: 300px minmax(0, 1fr); }
   .split > .settings { padding: 20px; border-right: 1px solid var(--line); display: flex; flex-direction: column; gap: 18px; background: var(--surface-2);
                        border-bottom-left-radius: var(--radius); }
+  #mdLinks { width: 100%; box-sizing: border-box; padding: 10px; border-radius: var(--radius-sm); border: 1px solid var(--line); background: var(--surface-2); color: var(--ink); font: 13px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
+  .md-hit { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 6px 8px; border: 1px solid transparent; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; }
+  .md-hit:hover, .md-hit.on { background: var(--surface-2); border-color: var(--line); }
   .progress { height: 6px; border-radius: 6px; background: var(--line); overflow: hidden; width: 120px; }
   .progress > span { display: block; height: 100%; background: var(--ok); }
 
@@ -324,7 +327,7 @@
   .banner.now[data-open] { cursor: pointer; }
   .banner.now .progress { width: 100%; max-width: 360px; background: rgba(255, 255, 255, .25); margin-top: 8px; }
   .banner.now .tvn { color: #fff; opacity: .9; }
-  .bad-t { color: var(--bad); }
+  .bad-t { color: var(--bad); } .warn-t { color: var(--warn); }
   .np { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; max-width: 300px; }
   .np .thumb { width: 24px; height: 36px; flex: none; font-size: 11px; }
   .np span.t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -550,6 +553,29 @@
         </div>
         <div id="statDiskBox" hidden style="margin-top:24px"><p class="section-title">Disk space</p><div id="statDisks"></div></div>
       </div>
+    </section>
+
+    <section id="manual" class="card" data-page="downloads">
+      <div class="card-h"><span class="ic teal"><svg class="i"><use href="#i-down"/></svg></span><div><h2>Add a download</h2><p>For what Radarr and Sonarr do not find: a magnet or .torrent link, a video page (RTP Play and other sites), or file host links (Rapidgator, Nitroflare and others, through JDownloader).</p></div></div>
+      <div class="card-b" id="mdForm">
+        <textarea id="mdLinks" rows="3" spellcheck="false" placeholder="Paste the link here (for file hosts, every part of one download, one per line)"></textarea>
+        <div id="mdHow" class="muted" style="font-size:13px;margin:6px 0 14px"></div>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <div class="seg" id="mdKindSeg"><button data-mk="movie" class="on">Movie</button><button data-mk="series">TV episode</button></div>
+          <input type="search" id="mdQ" placeholder="Search Radarr for the movie" style="flex:1;min-width:200px">
+          <button class="btn ghost" id="mdSearch">Search</button>
+        </div>
+        <div id="mdResults" style="margin-top:10px"></div>
+        <div id="mdChosenBox" hidden style="margin-top:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+          <span id="mdChosen" class="strong"></span>
+          <span id="mdEpBox" hidden><label>Season <input type="text" id="mdSeason" inputmode="numeric" style="width:56px" value="1"></label>
+            <label style="margin-left:8px">Episode <input type="text" id="mdEpisode" inputmode="numeric" style="width:56px" value="1"></label></span>
+          <label id="mdQualBox" hidden>Quality <select id="mdQuality"><option>2160p WEB-DL</option><option selected>1080p WEB-DL</option><option>1080p BluRay</option><option>720p WEB-DL</option><option>720p HDTV</option><option>SDTV</option></select></label>
+          <span style="flex:1"></span><button class="btn" id="mdGo">Download</button>
+        </div>
+        <div id="mdTools" class="muted" style="font-size:13px;margin-top:10px"></div>
+      </div>
+      <div class="scroll" style="max-height:420px"><table id="mdTable"><tbody><tr><td class="empty">Loading…</td></tr></tbody></table></div>
     </section>
 
     <section id="downloads" class="card" data-page="downloads">
@@ -1141,6 +1167,83 @@ async function loadStats() {
   $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="wl" ${w.id ? `data-open="movie:${esc(w.id)}" tabindex="0"` : ''}>${thumb(w.poster, w.title)}<span class="t"><span class="strong">${esc(w.title)}</span> <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';
 }
 
+/* ---------- add a download (links Radarr/Sonarr's indexers did not find) ---------- */
+const MD_HOSTS = /^https?:\/\/([^/]+\.)?(rapidgator\.net|rg\.to|nitroflare\.com|nitro\.download|1fichier\.com|uploaded\.net|ul\.to|turbobit\.net|katfile\.com|ddownload\.com|mega\.nz|mediafire\.com|uptobox\.com|filefactory\.com|hitfile\.net|fikper\.com|clicknupload\.\w+|send\.cm|usersdrive\.com|dropapk\.to|drop\.download|pixeldrain\.com|gofile\.io|krakenfiles\.com|filestore\.me)(\/|$)/i;
+let mdKind = 'movie', mdTarget = null, mdHits = [], mdData = null, mdTimer = null;
+const mdLinks = () => $('#mdLinks').value.split(/\s*[\r\n]+\s*/).map(x => x.trim()).filter(Boolean);
+function mdHow() {
+  const l = mdLinks();
+  if (!l.length) return '';
+  if (/^magnet:\?/i.test(l[0]) || (l.length === 1 && /\.torrent($|\?)/i.test(l[0]))) return 'torrent';
+  if (l.every(u => MD_HOSTS.test(u))) return 'files';
+  return /^https?:\/\//i.test(l[0]) ? 'video' : '?';
+}
+const MD_HOW = {torrent: 'Torrent: sent to Radarr/Sonarr, which use their own download client and import it.',
+  video: 'Video page: downloaded on this PC with yt-dlp, then imported by Radarr/Sonarr.',
+  files: 'File host: handed to JDownloader 2 (with your accounts), which downloads and extracts it; then imported by Radarr/Sonarr.',
+  '?': 'Only magnet and http(s) links.'};
+function mdShow() {
+  const how = mdHow(), name = (mdData && mdData.tools) || {};
+  let extra = '';
+  if (how === 'files' && !name.jdownloader) extra = ' <span class="bad-t">JDownloader 2 was not found on this PC: install it from jdownloader.org and turn on its Folder Watch extension.</span>';
+  else if (how === 'files' && !name.jd_watch) extra = ' <span class="warn-t">Turn on JDownloader\'s Folder Watch extension (Settings &gt; Extensions).</span>';
+  else if (how === 'video' && !name.ytdlp) extra = ' yt-dlp is fetched from its official releases the first time.';
+  $('#mdHow').innerHTML = how ? esc(MD_HOW[how]) + extra : '';
+  $('#mdQualBox').hidden = how !== 'torrent';
+  $('#mdEpBox').hidden = mdKind !== 'series';
+  $('#mdChosenBox').hidden = !mdTarget;
+  if (mdTarget) $('#mdChosen').textContent = `${mdTarget.title} (${mdTarget.year})` + (mdTarget.in_arr ? '' : ` - will be added to ${mdKind === 'movie' ? 'Radarr' : 'Sonarr'}`);
+}
+$('#mdLinks').addEventListener('input', mdShow);
+document.querySelectorAll('#mdKindSeg button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('#mdKindSeg button').forEach(x => x.classList.toggle('on', x === b));
+  mdKind = b.dataset.mk; mdTarget = null; mdHits = []; $('#mdResults').innerHTML = '';
+  $('#mdQ').placeholder = mdKind === 'movie' ? 'Search Radarr for the movie' : 'Search Sonarr for the TV show'; mdShow();
+});
+async function mdSearch() {
+  const q = $('#mdQ').value.trim(); if (q.length < 2) return;
+  $('#mdResults').innerHTML = '<p class="muted">Searching…</p>';
+  try {
+    mdHits = await api(`/api/manual/lookup?kind=${mdKind}&q=${encodeURIComponent(q)}`);
+    $('#mdResults').innerHTML = mdHits.length ? mdHits.map((h, i) => `<button class="md-hit" data-i="${i}">${thumb(h.poster, h.title)}<span><span class="strong">${esc(h.title)}</span> <span class="muted">${esc(h.year || '')}</span><br><span class="muted" style="font-size:12px">${h.in_arr ? 'in ' + (mdKind === 'movie' ? 'Radarr' : 'Sonarr') : 'not in ' + (mdKind === 'movie' ? 'Radarr' : 'Sonarr') + ' yet: it will be added'}</span></span></button>`).join('') : '<p class="muted">Nothing found.</p>';
+    document.querySelectorAll('.md-hit').forEach(b => b.onclick = () => {
+      document.querySelectorAll('.md-hit').forEach(x => x.classList.toggle('on', x === b));
+      mdTarget = mdHits[+b.dataset.i]; mdShow(); });
+  } catch (e) { $('#mdResults').innerHTML = `<p class="status bad">${esc(e.message)}</p>`; }
+}
+$('#mdSearch').onclick = mdSearch;
+$('#mdQ').addEventListener('keydown', e => { if (e.key === 'Enter') mdSearch(); });
+$('#mdGo').onclick = e => {
+  const how = mdHow();
+  if (!how || how === '?') { toast('Paste a magnet, .torrent, video page or file host link first.'); return; }
+  if (!mdTarget) { toast('Choose the movie or TV show first.'); return; }
+  act(e.currentTarget, '/api/manual/add', {links: mdLinks().join('\n'), target: {kind: mdKind, id: mdTarget.id, title: mdTarget.title, year: mdTarget.year, ext: mdTarget.ext},
+      season: +$('#mdSeason').value, episode: +$('#mdEpisode').value, quality: $('#mdQuality').value}, r => {
+    if (r.ok) { $('#mdLinks').value = ''; if (mdKind === 'series') $('#mdEpisode').value = (+$('#mdEpisode').value || 0) + 1; mdShow(); }
+    loadManual().catch(() => {}); });
+};
+const MD_STATE = {sent: ['ok', 'Sent'], downloading: ['warn', 'Downloading'], importing: ['warn', 'Importing'], done: ['ok', 'Done'], failed: ['bad', 'Failed'], rejected: ['bad', 'Refused']};
+const MD_HOWNAME = {torrent: 'Torrent', video: 'Video', files: 'File host'};
+async function loadManual() {
+  mdData = await api('/api/manual');
+  const jobs = mdData.jobs || [];
+  $('#mdForm').hidden = READONLY;
+  $('#mdTable').innerHTML = jobs.length ? '<thead><tr><th>Title</th><th>Status</th><th class="hide-sm">Added</th><th></th></tr></thead><tbody>' + jobs.map(j => {
+    const [cls, word] = MD_STATE[j.state] || ['off', j.state];
+    const bar = j.pct ? `<div style="display:flex;align-items:center;gap:8px;margin-top:4px"><div class="progress" style="flex:1"><span style="width:${+j.pct}%;background:var(--brand)"></span></div><span class="muted nowrap">${esc(j.pct)}%${j.eta ? ' · ' + esc(j.eta) + ' left' : ''}</span></div>` : '';
+    return `<tr><td><span class="strong">${esc(j.label)}</span><div class="muted" style="font-size:12px">${esc(MD_HOWNAME[j.how] || j.how)}${j.parts > 1 ? ` · ${j.parts} parts` : ''} · <span title="${esc(j.link)}">${esc(/^magnet:/i.test(j.link) ? 'magnet link' : (j.link.match(/^https?:\/\/([^/?]+)/i) || [, j.link])[1])}</span></div></td>
+      <td style="min-width:220px"><span class="status ${cls}">${esc(word)}</span><div class="muted" style="font-size:12px;white-space:normal">${esc(j.message)}</div>${bar}</td>
+      <td class="hide-sm muted nowrap">${esc((j.added || '').replace('T', ' ').slice(0, 16))}</td>
+      <td>${READONLY ? '' : `<button class="btn ghost" data-mdrm="${esc(j.id)}" title="Remove from this list${j.state === 'downloading' ? ' and stop it' : ''}">✕</button>`}</td></tr>`; }).join('') + '</tbody>'
+    : '<tbody><tr><td class="empty">Nothing added by hand yet.</td></tr></tbody>';
+  document.querySelectorAll('[data-mdrm]').forEach(b => b.onclick = () => {
+    if (confirm('Remove this download from the list' + (b.closest('tr').textContent.includes('Downloading') ? ' and stop it' : '') + '?')) act(b, '/api/manual/remove', {id: b.dataset.mdrm}, () => loadManual().catch(() => {})); });
+  mdShow();
+  clearTimeout(mdTimer);
+  if (jobs.some(j => ['sent', 'downloading', 'importing'].includes(j.state)))
+    mdTimer = setTimeout(() => { if (!document.hidden && PAGE_OF[location.hash.slice(1)] === 'downloads') loadManual().catch(() => {}); else mdTimer = setTimeout(loadManual, 30000); }, 5000);
+}
+
 /* ---------- downloads (Radarr / Sonarr) ---------- */
 const etaText = e => { if (!e) return ''; const p = String(e).split(':'); return p.length >= 3 ? (+p[0] ? `${+p[0]} h ${p[1]} min` : `${+p[1]} min`) : e; };
 function arrBlock(x, name) {
@@ -1410,7 +1513,7 @@ $('#clRemove').onclick = e => {
   if (!keys.length || !confirm(`Move ${keys.length} item(s) to the Recycle Bin? They disappear from every TV at the next library clean.${keys.length > 8 ? '\n\nThis also allows a mass removal for 30 minutes.' : ''}`)) return;
   act(e.currentTarget, '/api/cleanup/remove', {keys, days: +$('#clDays').value, unmonitor: $('#clUnmonitor').checked}, () => loadCleanup().catch(() => {}));
 };
-$('#arrRefresh').onclick = () => { loadArr().catch(e => toast('Error: ' + e.message)); loadDlHistory().catch(() => {}); };
+$('#arrRefresh').onclick = () => { loadArr().catch(e => toast('Error: ' + e.message)); loadManual().catch(() => {}); loadDlHistory().catch(() => {}); };
 $('#tmSave').onclick = e => {
   const key = $('#tmKey').value.trim();
   if (key) act(e.currentTarget, '/api/tmdb/save', {key}, () => loadConfig());
@@ -1568,10 +1671,11 @@ function libraryLabel(db) {
 const nav = document.querySelector('nav.side');
 // One group of cards at a time (the menu picks it), instead of one long page. The address keeps the group
 // (#library, #stats...), so a refresh or a link opens it; the old section names still work (#filehealth, #updates...).
-const PAGE_OF = {home: 'home', overview: 'home', library: 'library', stats: 'stats', downloads: 'downloads', cleanup: 'cleanup',
+const PAGE_OF = {home: 'home', overview: 'home', library: 'library', stats: 'stats', downloads: 'downloads', manual: 'downloads', cleanup: 'cleanup',
   filehealth: 'cleanup', dlhistory: 'downloads', tvs: 'tvs', updates: 'tvs', safeguards: 'tvs', backups: 'backups', history: 'history', settings: 'settings'};
 function showPage() {
   const id = location.hash.slice(1), page = PAGE_OF[id] || 'home';
+  if (page === 'downloads' && !mdData) loadManual().catch(e => { $('#mdTable').innerHTML = `<tbody><tr><td class="empty">Error: ${esc(e.message)}</td></tr></tbody>`; });
   if (page === 'downloads' && !dhData) loadDlHistory().catch(e => { $('#dhTable').innerHTML = `<tbody><tr><td class="empty">Error: ${esc(e.message)}</td></tr></tbody>`; });
   document.querySelectorAll('main [data-page]').forEach(el => { el.hidden = el.dataset.page !== page; });
   links.forEach(a => a.classList.toggle('on', PAGE_OF[a.getAttribute('href').slice(1)] === page));

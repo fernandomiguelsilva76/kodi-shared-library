@@ -63,6 +63,7 @@ pc/                                   lado Windows (PowerShell 5.1)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
   DashboardFeatures.ps1               estatísticas, limpeza, saúde dos ficheiros, Radarr/Sonarr, acesso pelo telemóvel
   LibraryMedia.ps1                    arte, detalhe, ratings (refresh + rating principal), trailers, reparação do histórico
+  ManualDownloads.ps1                 Downloads > Add a download: torrents pelo Radarr/Sonarr, vídeos com yt-dlp, alojamentos pelo JDownloader
   Sync-KodiBackups.ps1                agente do PC (tarefa agendada a cada 15 min e no arranque, como SYSTEM)
   Backup- / Restore- / Uninstall-KodiSharedServer.ps1
 installer/KodiSharedLibrary.iss       instalador Inno Setup (a versão vem de KSL_VERSION)
@@ -119,7 +120,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.62 (add-on 1.5.62, setup 1.5.61).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.63 (add-on 1.5.62, setup 1.5.63).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

@@ -45,7 +45,7 @@ function Get-VideoDb {
     return ($names | Sort-Object { [int]($_ -replace '\D', '') } | Select-Object -Last 1)
 }
 # Only needed for the weekly ratings refresh: backups must keep working even if they are missing.
-foreach ($extra in 'DashboardFeatures.ps1', 'LibraryMedia.ps1') {
+foreach ($extra in 'DashboardFeatures.ps1', 'LibraryMedia.ps1', 'ManualDownloads.ps1') {
     $extraPath = Join-Path $PSScriptRoot $extra
     if (Test-Path $extraPath) { . $extraPath }
 }
@@ -135,6 +135,10 @@ try {
     # Free space of the library's disks, for the forecast in the dashboard's Statistics.
     try { if (Get-Command Save-DiskSnapshot -ErrorAction SilentlyContinue) { Save-DiskSnapshot | Out-Null } }
     catch { Log "disk space check failed: $($_.Exception.Message)" }
+
+    # Downloads added by hand in the dashboard: imported when finished even with the dashboard page closed.
+    try { if (Get-Command Get-ManualDownloads -ErrorAction SilentlyContinue) { Get-ManualDownloads | Out-Null } }
+    catch { Log "downloads added by hand: $($_.Exception.Message)" }
 
     # Posters of the library's titles, kept so removed titles still show theirs in the dashboard.
     try { if (Get-Command Update-ArtCache -ErrorAction SilentlyContinue) { Update-ArtCache } }

@@ -484,6 +484,76 @@ Write-Host 'checked disk forecast, last 7 days and up next'
     Assert-List $one 'items' 'demo download history, 1 day'
 }
 Write-Host 'checked download history'
+
+# ---------------------------------------------------------------- downloads added by hand
+. (Join-Path $repo 'pc\ManualDownloads.ps1')
+& {
+    $kinds = @((Get-ManualLinkKind @('magnet:?xt=urn:btih:abc')), (Get-ManualLinkKind @('https://x.org/a.torrent')),
+               (Get-ManualLinkKind @('https://www.rtp.pt/play/p1/ruido')),
+               (Get-ManualLinkKind @('https://rapidgator.net/file/1/a.part1.rar', 'https://nitroflare.com/view/2/a.part2.rar'))) -join ','
+    if ($kinds -ne 'torrent,torrent,video,files') { Write-Host "FAIL link kinds: $kinds"; $script:fail++ }
+    foreach ($bad in @(@('ftp://x/y'), @('https://a.b/c d'), @('https://www.rtp.pt/a', 'https://www.rtp.pt/b'))) {
+        $threw = $false; try { Get-ManualLinkKind $bad | Out-Null } catch { $threw = $true }
+        if (-not $threw) { Write-Host "FAIL link accepted: $($bad -join ' ')"; $script:fail++ }
+    }
+    $plain = ConvertTo-PlainTitle ("Ru" + [char]0xED + "do: O Fim's Dia")
+    if ($plain -ne 'Ruido O Fims Dia') { Write-Host "FAIL plain title: $plain"; $script:fail++ }
+
+    $mdTmp = Join-Path $repo ('tests\md-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
+    New-Item -ItemType Directory -Path $mdTmp, "$mdTmp\jd\folderwatch" | Out-Null
+    $script:MdRoot = Join-Path $mdTmp 'downloads'; $script:MdJobsFile = Join-Path $mdTmp 'jobs.json'; $script:MdTools = Join-Path $mdTmp 'tools'
+    $script:arrCalls = New-Object System.Collections.Generic.List[string]
+    $script:pushBody = $null; $script:cmdBody = $null
+    function Get-DashConfig { [pscustomobject]@{ radarr = [pscustomobject]@{ url = 'http://r'; key = 'k' }; sonarr = [pscustomobject]@{ url = 'http://s'; key = 'k' } } }
+    function Get-JDownloader { @{ dir = "$mdTmp\jd"; watch = "$mdTmp\jd\folderwatch"; watching = $true } }
+    function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
+        $script:arrCalls.Add("$Service $Method $Path")
+        switch -Regex ($Path) {
+            '^/api/v3/series/lookup' { return [pscustomobject]@{ id = 3; title = 'Ruido'; year = 2025; tvdbId = 77; images = @() } }
+            '^/api/v3/episode\?' { return @([pscustomobject]@{ id = 501; episodeNumber = 3; title = 'Tres' }, [pscustomobject]@{ id = 502; episodeNumber = 4; title = '' }) }
+            '^/api/v3/episode/monitor' { return $null }
+            '^/api/v3/movie/editor' { return $null }
+            '^/api/v3/release/push' { $script:pushBody = $Body; return [pscustomobject]@{ rejected = $false; rejections = @() } }
+            '^/api/v3/command$' { $script:cmdBody = $Body; return [pscustomobject]@{ id = 42 } }
+            '^/api/v3/command/42' { return [pscustomobject]@{ status = 'completed' } }
+            default { return $null }
+        }
+    }
+    $hits = @(Find-ManualTarget 'series' 'ruido')
+    if ($hits.Count -ne 1 -or -not $hits[0].in_arr -or $hits[0].ext -ne 77) { Write-Host "FAIL series lookup: $($hits | ConvertTo-Json -Compress)"; $script:fail++ }
+
+    # torrent: pushed to Sonarr with a release name it parses, and the episode monitored
+    $msg = Add-ManualDownload ([pscustomobject]@{ links = 'magnet:?xt=urn:btih:abc'; target = [pscustomobject]@{ kind = 'series'; id = 3; title = 'Ruido'; year = 2025; ext = 77 }; season = 1; episode = 3; quality = '1080p WEB-DL' })
+    if ($script:pushBody.title -ne 'Ruido.S01E03.1080p.WEB-DL' -or $script:pushBody.magnetUrl -ne 'magnet:?xt=urn:btih:abc' -or $script:pushBody.tvdbId -ne 77) { Write-Host "FAIL release push: $($script:pushBody | ConvertTo-Json -Compress)"; $script:fail++ }
+    if (-not ($script:arrCalls -contains 'sonarr PUT /api/v3/episode/monitor')) { Write-Host 'FAIL episode not monitored before the push'; $script:fail++ }
+    if ($msg -notlike 'Ruido S01E03 - Tres: Sent to*') { Write-Host "FAIL push message: $msg"; $script:fail++ }
+
+    # file hosts: a crawljob for JDownloader, then imported once a video has been still for 2 minutes
+    Add-ManualDownload ([pscustomobject]@{ links = "https://rapidgator.net/file/1/a.part1.rar`nhttps://rapidgator.net/file/2/a.part2.rar"; target = [pscustomobject]@{ kind = 'series'; id = 3; title = 'Ruido'; year = 2025; ext = 77 }; season = 1; episode = 4 }) | Out-Null
+    $crawl = @(Get-ChildItem "$mdTmp\jd\folderwatch" -Filter *.crawljob)
+    $cj = if ($crawl) { Get-Content $crawl[0].FullName -Raw | ConvertFrom-Json } else { $null }
+    if (-not $cj -or $cj[0].text -notmatch 'part1' -or $cj[0].text -notmatch 'part2' -or -not (Test-Path $cj[0].downloadFolder) -or $cj[0].extractAfterDownload -ne 'TRUE') { Write-Host "FAIL crawljob: $($crawl.Count)"; $script:fail++ }
+    $jobs = @(Get-ManualJobList)
+    $fj = $jobs | Where-Object { $_.how -eq 'files' }
+    'video' | Set-Content (Join-Path $fj.dir 'Ruido.S01E04.mkv')
+    Update-ManualJob $fj
+    if ($fj.state -ne 'downloading' -or -not $fj.stable) { Write-Host "FAIL files job first look: $($fj.state) $($fj.stable)"; $script:fail++ }
+    $fj.stable = ($fj.stable -split '@')[0] + '@' + (Get-Date).AddMinutes(-3).ToString('s')
+    Update-ManualJob $fj
+    if ($fj.state -ne 'importing' -or $script:cmdBody.name -ne 'DownloadedEpisodesScan' -or $script:cmdBody.path -ne $fj.dir -or $script:cmdBody.importMode -ne 'Move') { Write-Host "FAIL import started: $($fj.state) $($script:cmdBody | ConvertTo-Json -Compress)"; $script:fail++ }
+    Remove-Item (Join-Path $fj.dir 'Ruido.S01E04.mkv')            # Sonarr moved it into the library
+    Update-ManualJob $fj
+    if ($fj.state -ne 'done' -or (Test-Path $fj.dir)) { Write-Host "FAIL files job done: $($fj.state)"; $script:fail++ }
+    Save-ManualJobList $jobs
+    $list = ConvertTo-Json -InputObject (Get-ManualDownloads) -Depth 5 | ConvertFrom-Json
+    Assert-List $list 'jobs' 'manual downloads'
+    if (@($list.jobs).Count -ne 2) { Write-Host "FAIL manual downloads listed: $(@($list.jobs).Count)"; $script:fail++ }
+    $one = ConvertTo-Json -InputObject (Remove-ManualDownload ($jobs | Where-Object { $_.how -eq 'torrent' }).id) | ConvertFrom-Json
+    if (@(Get-ManualJobList).Count -ne 1) { Write-Host 'FAIL remove'; $script:fail++ }
+    Assert-List (ConvertTo-Json -InputObject (Get-DemoManualDownloads) -Depth 5 | ConvertFrom-Json) 'jobs' 'demo manual downloads'
+    Remove-Item -LiteralPath $mdTmp -Recurse -Force
+}
+Write-Host 'checked downloads added by hand'
 # The PC agent runs from C:\ProgramData\KodiSharedLibrary: every script it loads must be copied there by the setup.
 $installer = Get-Content (Join-Path $repo 'pc\Install-KodiSharedServer.ps1') -Raw
 $copied = @(if ($installer -match 'foreach \(\$f in ([^)]+)\) \{\s+Copy-Item') { [regex]::Matches($Matches[1], "'([^']+)'") | ForEach-Object { $_.Groups[1].Value } })

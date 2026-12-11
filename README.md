@@ -82,6 +82,21 @@ made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.
 - *Posters* (setup 1.5.47): *Continue watching* and *Up next* are rows of posters, and the *Library* can show posters or a list (the choice is remembered in the browser).
 - *New version*: when a new version is released, a **New version** button appears at the top; it shows what changes and installs it (downloads the installer from GitHub and opens it). To check now, use **Check for updates** in the **⋯** menu at the top of the page.
 - *Download history* (setup 1.5.51; movies from the library's own record since 1.5.54, as movies removed from Radarr lose their Radarr history), in Downloads: the movies and episodes that arrived in the library (and new movie files a TV has not added yet, since 1.5.56) and the downloads that failed, sorted by any column, for the last 7 days to a year, with movie / TV show / failed filters.
+- *Add a download* (setup 1.5.63), in Downloads, for what Radarr/Sonarr's indexers do not find. Paste a link, search
+  and pick the movie or TV show (it is added to Radarr/Sonarr if missing; choose the season and episode) and press
+  Download. The list below shows each one until it is in the library.
+  - **Magnet or .torrent link:** pushed to Radarr/Sonarr, which send it to their own download client and import it.
+    The quality you pick is only the name Radarr/Sonarr see (their quality profile still decides).
+  - **Video page** (RTP Play and the other sites [yt-dlp](https://github.com/yt-dlp/yt-dlp) knows): downloaded on
+    this PC by yt-dlp (fetched from its official releases the first time, checked against its published checksum,
+    updated daily), then imported by Radarr/Sonarr. With ffmpeg on the PC (on the PATH or in
+    `C:\ProgramData\KodiSharedLibrary\tools`) it takes the best video and audio; without it, the best single file.
+  - **File hosts** (Rapidgator, Nitroflare, 1fichier, Mega and others; all the parts, one per line): handed to
+    [JDownloader 2](https://jdownloader.org) through its Folder Watch extension (install JDownloader and turn the
+    extension on; add your premium accounts there). JDownloader downloads and extracts; once the video has stopped
+    changing for 2 minutes, Radarr/Sonarr import it. Captchas, if any, are answered in JDownloader.
+  - Downloads wait in `C:\ProgramData\KodiSharedLibrary\downloads` (Radarr/Sonarr must run on this PC to import
+    from there). One that fails to import stays there, for Radarr/Sonarr's Manual Import.
 - *Groups* (setup 1.5.49): the menu shows one group of cards at a time (Home, Library, Statistics, Downloads, Cleanup & files, TVs, Backups, History, Settings) instead of one long page.
 - *Suggested cleanup*: movies and fully watched TV shows last watched more than 30/90/180/365 days ago, with the space
   they take. Removing moves the files to the Recycle Bin (a movie's own folder when it is alone in it, otherwise just its

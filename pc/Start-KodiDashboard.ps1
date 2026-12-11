@@ -81,6 +81,7 @@ function Rows([string]$Sql, [string[]]$Cols) {
 
 . (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
 . (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
+. (Join-Path $PSScriptRoot 'ManualDownloads.ps1')
 
 function Get-VideoDb {
     $names = @(foreach ($r in (Q "SHOW DATABASES LIKE 'myvideos%'")) { $r[0] })
@@ -446,6 +447,8 @@ function Invoke-Action([string]$Path, $Body) {
             if (-not $keys) { throw 'Nothing selected' }
             return @{ ok = $true; message = (Remove-CleanupItems $keys $days ([bool]$Body.unmonitor)) }
         }
+        '/api/manual/add' { return @{ ok = $true; message = (Add-ManualDownload $Body) } }
+        '/api/manual/remove' { return @{ ok = $true; message = (Remove-ManualDownload ([string]$Body.id)) } }
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
         '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
@@ -690,6 +693,12 @@ function Get-Data([string]$Path, $Req) {
         '/api/history'  { return ,@($(if ($Demo) { Get-DemoHistory } else { Get-History $q['group'] $q['q'] })) }
         '/api/stats'    { return $(if ($Demo) { Get-DemoStats } else { Get-Stats }) }
         '/api/arr'      { return $(if ($Demo) { Get-DemoArr } else { Get-ArrOverview }) }
+        '/api/manual'   { return $(if ($Demo) { Get-DemoManualDownloads } else { Get-ManualDownloads }) }
+        '/api/manual/lookup' {
+            if ($ReadOnlyServer) { throw 'Read-only view' }
+            $k = if ($q['kind'] -eq 'movie') { 'movie' } else { 'series' }
+            return ,@($(if ($Demo) { Find-DemoManualTarget $k $q['q'] } else { Find-ManualTarget $k ([string]$q['q']) }))
+        }
         '/api/arr/history' {
             $d = [int]$q['days']; if ($d -lt 1 -or $d -gt 365) { $d = 30 }
             return $(if ($Demo) { Get-DemoArrHistory $d } else { Get-ArrHistory $d })
