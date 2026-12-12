@@ -220,6 +220,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   add-on 1.5.21, `kodi_shared.activity` deve ter `genre` e `runtime` preenchidos nessa linha.
 - **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a
   `$script:RatingSchemas` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
+- **Correção do som em HDMI ARC (KODI SALA):** na próxima falha, testar por adb `hdmi_system_audio_control_enabled`
+  0→1 e depois `hdmi_control_enabled` 0→1; só se um resultar, construir a vigilância pelo agente do PC (adb), os
+  botões "Repair sound" (dashboard e add-on) e a autorização do adb na TV como passo da configuração da app.
 - **Partilha com a comunidade:** discutida e adiada por decisão do utilizador.
 - **Pedidos recusados** pelo utilizador, que não se devem reabrir sem ele pedir: notificações no telemóvel,
   Wake-on-LAN e integração com Trakt.
