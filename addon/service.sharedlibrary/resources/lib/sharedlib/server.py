@@ -81,6 +81,11 @@ def heartbeat(conn, device_id, name, ip, version, major, db_name, addon_version)
         (device_id, name, ip, version, major, db_name, addon_version))
 
 
+def rename_client(conn, device_id, name):
+    """A new name for this TV, sent at once instead of waiting for the next check-in (add-on 1.5.77)."""
+    conn.query("UPDATE kodi_shared.clients SET name = %s WHERE device_id = %s", (name, device_id))
+
+
 def other_clients(conn, device_id, days=60):
     return conn.query(
         "SELECT name, ip, kodi_version, kodi_major, db_name, last_seen FROM kodi_shared.clients "

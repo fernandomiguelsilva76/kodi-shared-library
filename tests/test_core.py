@@ -599,7 +599,9 @@ class RenameTvTests(unittest.TestCase):
             def input(self, heading, default=''):
                 return script['input'].pop(0)
         had = (getattr(xbmcgui, 'Dialog', None), getattr(kodi.ADDON, 'setSetting', None), kodi.ADDON.getSetting,
-               kodi.yesno, kodi.log, kodi.device_name)
+               kodi.yesno, kodi.log, kodi.device_name, actions._send_name)
+        sent = []
+        actions._send_name = lambda: sent.append(setting['device_name'])
         xbmcgui.Dialog = Dialog
         kodi.ADDON.getSetting = lambda key: setting.get(key, '')
         kodi.ADDON.setSetting = lambda key, value: setting.__setitem__(key, value)
@@ -625,9 +627,10 @@ class RenameTvTests(unittest.TestCase):
             script['input'] = ['KODI SALA']                       # no name yet: straight to the keyboard
             actions.rename_tv()
             self.assertEqual(setting['device_name'], 'KODI SALA')
+            self.assertEqual(sent, ['Sala', '', 'KODI SALA'])       # sent at once, only when it changed
         finally:
             (xbmcgui.Dialog, kodi.ADDON.setSetting, kodi.ADDON.getSetting, kodi.yesno, kodi.log,
-             kodi.device_name) = had
+             kodi.device_name, actions._send_name) = had
 
 
 class FocusHelperTests(unittest.TestCase):

@@ -1268,6 +1268,7 @@ def rename_tv():
             if kodi.yesno('Stop using "%s" and show this TV as "%s"?' % (current, own), yes='Yes', no='No'):
                 kodi.ADDON.setSetting('device_name', '')
                 kodi.log("Name of this TV set to Kodi's device name")
+                _send_name()
             return
         if choice != 0:
             return
@@ -1276,3 +1277,17 @@ def rename_tv():
         return      # left the keyboard, or nothing changed: keep the name as it is
     kodi.ADDON.setSetting('device_name', name)
     kodi.log('Name of this TV set to %r' % (name or "Kodi's device name"))
+    _send_name()
+
+
+def _send_name():
+    """Show the new name on the other TVs and the PC dashboard now, not at the next 5-minute check-in. Quiet:
+    if the server cannot be reached, the check-in sends it later."""
+    cfg = current_cfg()
+    if not cfg:
+        return
+    try:
+        with server.connect(cfg) as conn:
+            server.rename_client(conn, kodi.state()['device_id'], kodi.device_name())
+    except (MySQLError, OSError) as e:
+        kodi.log('New TV name not sent yet (%s); the next check-in sends it' % e, xbmc.LOGWARNING)
