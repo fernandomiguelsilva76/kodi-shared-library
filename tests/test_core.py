@@ -585,6 +585,51 @@ class WaitForNetworkTests(unittest.TestCase):
             kodi.rpc, kodi.log, kodi.setting_bool, actions.current_cfg = old
 
 
+class RenameTvTests(unittest.TestCase):
+    def test_backing_out_never_clears_the_name(self):
+        import xbmcgui
+        from sharedlib import actions, kodi
+        setting = {'device_name': 'KODI SALA'}
+        script = {'select': [], 'input': [], 'yesno': []}
+
+        class Dialog(object):
+            def select(self, heading, options):
+                return script['select'].pop(0)
+
+            def input(self, heading, default=''):
+                return script['input'].pop(0)
+        had = (getattr(xbmcgui, 'Dialog', None), getattr(kodi.ADDON, 'setSetting', None), kodi.ADDON.getSetting,
+               kodi.yesno, kodi.log, kodi.device_name)
+        xbmcgui.Dialog = Dialog
+        kodi.ADDON.getSetting = lambda key: setting.get(key, '')
+        kodi.ADDON.setSetting = lambda key, value: setting.__setitem__(key, value)
+        kodi.yesno = lambda *a, **k: script['yesno'].pop(0)
+        kodi.log = lambda *a, **k: None
+        kodi.device_name = lambda own=False: 'Kodi (tv.lan) [10.0.0.9]' if own else setting['device_name']
+        try:
+            script['select'], script['input'] = [0], ['']        # Change the name, then back out of the keyboard
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], 'KODI SALA')
+            script['select'] = [-1]                               # back out of the choice
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], 'KODI SALA')
+            script['select'], script['yesno'] = [1], [False]      # Kodi's own name, then No
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], 'KODI SALA')
+            script['select'], script['input'] = [0], ['Sala']     # a new name
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], 'Sala')
+            script['select'], script['yesno'] = [1], [True]       # Kodi's own name, confirmed: the only way to clear
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], '')
+            script['input'] = ['KODI SALA']                       # no name yet: straight to the keyboard
+            actions.rename_tv()
+            self.assertEqual(setting['device_name'], 'KODI SALA')
+        finally:
+            (xbmcgui.Dialog, kodi.ADDON.setSetting, kodi.ADDON.getSetting, kodi.yesno, kodi.log,
+             kodi.device_name) = had
+
+
 class FocusHelperTests(unittest.TestCase):
     def test_gives_the_focus_back_to_the_visible_list(self):
         import xbmc

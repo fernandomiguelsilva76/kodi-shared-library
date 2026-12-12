@@ -108,8 +108,10 @@ def setting_int(key, default=0):
         return default
 
 
-def device_name():
-    custom = ADDON.getSetting('device_name').strip()
+def device_name(own=False):
+    """The name of this TV: the one set in the add-on, else Kodi's own device name with the IP.
+    own=True: always Kodi's own (what the TV would be called with no name set in the add-on)."""
+    custom = '' if own else ADDON.getSetting('device_name').strip()
     if custom:
         return custom
     name = _label('System.FriendlyName') or 'Kodi'

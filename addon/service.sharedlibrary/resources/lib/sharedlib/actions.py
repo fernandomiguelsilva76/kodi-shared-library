@@ -1257,11 +1257,22 @@ def network_check():
 def rename_tv():
     """Settings > General > Change the name of this TV. The name itself is shown read-only in the settings: an
     editable text field there takes the focus when the settings open, and the remote's arrows then move its cursor."""
-    current = kodi.ADDON.getSetting('device_name')
+    current = kodi.ADDON.getSetting('device_name').strip()
+    own = kodi.device_name(own=True)
+    if current:
+        # Leaving the keyboard returns an empty text, the same as clearing it: going back to Kodi's own name is
+        # a separate, explicit choice, so a name is never lost by backing out of the keyboard (1.5.76).
+        choice = xbmcgui.Dialog().select('Name of this TV: %s' % current,
+                                         ['Change the name', "Use Kodi's own name instead (%s)" % own])
+        if choice == 1:
+            if kodi.yesno('Stop using "%s" and show this TV as "%s"?' % (current, own), yes='Yes', no='No'):
+                kodi.ADDON.setSetting('device_name', '')
+                kodi.log("Name of this TV set to Kodi's device name")
+            return
+        if choice != 0:
+            return
     name = xbmcgui.Dialog().input('Name of this TV (shown to the other TVs)', current).strip()
-    if name == current.strip():
-        return
-    if not name and not kodi.yesno("Use Kodi's own device name (%s) for this TV?" % kodi.device_name(), yes='Yes', no='No'):
-        return
+    if not name or name == current:
+        return      # left the keyboard, or nothing changed: keep the name as it is
     kodi.ADDON.setSetting('device_name', name)
     kodi.log('Name of this TV set to %r' % (name or "Kodi's device name"))
