@@ -161,6 +161,12 @@ try {
             # made lists take about a second (Kodi's "Loading" dialog, which also takes the focus away). Measured:
             # each connection went from about 2.3 s to 0.25 s.
             'skip-ssl'               = $null
+            # Query cache: the result of each library read is kept and given back from memory when the same query
+            # comes again (Kodi sends the same text for the same list); any write to a table drops what was kept
+            # for it, so a new title, a watched mark or a resume point shows at once. The TV shows and seasons
+            # lists took 55 to 90 ms each on the server; small enough home use that the cache's lock is no issue.
+            'query_cache_type'       = '1'
+            'query_cache_size'       = '64M'
         }
         $lines = [Collections.Generic.List[string]](Get-Content $ini)
         $start = $lines.FindIndex([Predicate[string]]{ param($l) $l.Trim() -ieq '[mysqld]' })

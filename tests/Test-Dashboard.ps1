@@ -660,6 +660,7 @@ foreach ($agentScript in 'Sync-KodiBackups.ps1', 'Backup-KodiDatabase.ps1', 'Res
 if (-not $copied) { Write-Host 'FAIL could not read the list of scripts the setup copies'; $fail++ }
 # MariaDB encryption is off (it made Kodi's library lists slow): the server tuning and the PC's client files say so.
 if ($installer -notmatch '''skip-ssl''\s*=\s*\$null') { Write-Host 'FAIL the setup does not turn off MariaDB encryption'; $fail++ }
+if ($installer -notmatch '''query_cache_type''\s*=\s*''1''' -or $installer -notmatch '''query_cache_size''\s*=\s*''64M''') { Write-Host 'FAIL the setup does not turn on the MariaDB query cache'; $fail++ }
 $cnfFile = Join-Path $tmp 'client-test.cnf'
 Write-ClientCnf $cnfFile 'u' 'p' 3306
 if ((Get-Content $cnfFile) -notcontains 'skip-ssl') { Write-Host 'FAIL client files do not say skip-ssl'; $fail++ }
