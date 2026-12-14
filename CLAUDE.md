@@ -224,9 +224,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a
   `$script:RatingSchemas` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
 - **Som em HDMI ARC (KODI SALA):** testado a 14-12: renegociar o ARC, reiniciar o CEC, desligar o eARC e
-  desligar/ligar a soundbar não resolvem; só reiniciar a TV resolve (a falha é o controlador CEC da TV). Não
-  construir correção automática; se o utilizador pedir, um botão "Repair sound" que reinicia a TV por adb (com a
-  autorização do adb como passo da configuração da TV na app).
+  desligar/ligar a soundbar não resolvem; só reiniciar a TV resolve (a falha é o controlador CEC da TV). Decidido
+  (14-12): primeiro o utilizador desliga o arranque rápido da TV e monta o bloqueador de CEC (Lindy) do lado da
+  box; só se a falha voltar, o agente do PC deteta o ciclo por adb (TV acordada há mais de 1 min, saída ARC,
+  dezenas de Report Short Audio Descriptor recusados em 30 s) e reinicia a TV. Nada no add-on (o utilizador
+  quase nunca está no Kodi). Notificações por adb não aparecem no ecrã (só no painel); mostrar uma pergunta
+  exigiria uma app Android nossa na TV.
 - **Partilha com a comunidade:** discutida e adiada por decisão do utilizador.
 - **Pedidos recusados** pelo utilizador, que não se devem reabrir sem ele pedir: notificações no telemóvel,
   Wake-on-LAN e integração com Trakt.
