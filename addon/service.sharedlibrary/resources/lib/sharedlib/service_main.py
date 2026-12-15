@@ -106,6 +106,12 @@ class Service(xbmc.Monitor):
             t.start()
         except Exception as e:
             kodi.log('First unwatched helper not started: %r' % e, xbmc.LOGWARNING)
+        # Preferred subtitle languages and offset, when a video starts (see subtitles.py); kept alive here.
+        try:
+            from . import subtitles
+            self.subtitle_watcher = subtitles.make_watcher()
+        except Exception as e:
+            kodi.log('Subtitle preferences not started: %r' % e, xbmc.LOGWARNING)
         if self.waitForAbort(2):   # just enough for Kodi to finish starting
             return
         try:

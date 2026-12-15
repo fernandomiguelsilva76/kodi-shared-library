@@ -841,6 +841,110 @@ class StoppingTests(unittest.TestCase):
             _Monitor.aborting = False
             actions.current_cfg, kodi.state, kodi.kodi_version, kodi.log, kodi.yesno, kodi.notify, server.connect = saved
 
+class SubtitleTests(unittest.TestCase):
+    STREAMS = [
+        {'index': 0, 'language': 'por', 'name': 'Brazilian', 'isforced': False, 'isimpaired': False},
+        {'index': 1, 'language': 'por', 'name': 'Portuguese (Forced)', 'isforced': True, 'isimpaired': False},
+        {'index': 2, 'language': 'por', 'name': '', 'isforced': False, 'isimpaired': False},
+        {'index': 3, 'language': 'eng', 'name': 'English SDH', 'isforced': False, 'isimpaired': True},
+        {'index': 4, 'language': 'eng', 'name': 'English', 'isforced': False, 'isimpaired': False},
+    ]
+
+    def test_tells_portugal_from_brazil(self):
+        from sharedlib.subtitles import language_of
+        cases = {('por', 'Brazilian'): 'pt-br', ('pob', ''): 'pt-br', ('', 'Portuguese (Brazil)'): 'pt-br',
+                 ('pt-BR', 'movie.pt-BR.srt (External)'): 'pt-br', ('por', 'Português do Brasil'): 'pt-br',
+                 ('por', ''): 'pt-pt', ('pt', ''): 'pt-pt', ('por', 'European'): 'pt-pt',
+                 ('', 'Portuguese'): 'pt-pt', ('eng', ''): 'en', ('', 'English (SDH)'): 'en',
+                 ('spa', 'Latin American'): 'es', ('fre', ''): 'fr', ('ger', 'Deutsch'): '', ('', ''): ''}
+        for (lang, name), want in cases.items():
+            self.assertEqual(language_of({'language': lang, 'name': name}), want, (lang, name))
+
+    def test_follows_the_order(self):
+        from sharedlib.subtitles import choose
+        self.assertEqual(choose(self.STREAMS, ['pt-pt', 'pt-br', 'en']), 2)     # forced track skipped
+        self.assertEqual(choose(self.STREAMS, ['pt-br', 'pt-pt', 'en']), 0)
+        self.assertEqual(choose(self.STREAMS[3:], ['pt-pt', 'pt-br', 'en']), 4)  # English, not the SDH one
+        self.assertEqual(choose(self.STREAMS[3:4], ['pt-pt', '', 'en']), 3)      # only SDH: still English
+        self.assertIsNone(choose(self.STREAMS[3:], ['pt-pt', 'pt-br', '']))
+        self.assertIsNone(choose([], ['pt-pt', 'pt-br', 'en']))
+
+    def test_offset_presses(self):
+        from sharedlib.subtitles import parse_delay, presses
+        self.assertEqual(presses(0.0, 1.5), (15, 'SubtitleDelayPlus'))
+        self.assertEqual(presses(0.0, -0.3), (3, 'SubtitleDelayMinus'))
+        self.assertEqual(presses(0.0, 0.0)[0], 0)
+        self.assertEqual(parse_delay('-0.300 s'), -0.3)
+        self.assertEqual(parse_delay('0,500 s'), 0.5)
+        self.assertIsNone(parse_delay(''))
+
+    def _run_handle(self, delay_label, settings):
+        import xbmc
+        from sharedlib import kodi, subtitles
+        calls, pressed = [], []
+        props = {'subtitles': self.STREAMS, 'currentsubtitle': {'index': 0}, 'subtitleenabled': True,
+                 'currentaudiostream': {'language': 'eng', 'name': 'English'}}
+
+        def rpc(method, params=None):
+            calls.append((method, params))
+            if method == 'Player.GetActivePlayers':
+                return [{'type': 'video', 'playerid': 1}]
+            if method == 'Settings.GetSettingValue':
+                return {'value': 'Portuguese'}
+            if method == 'Player.GetProperties':
+                return props
+            return 'OK'
+        old = (kodi.rpc, subtitles.settings, getattr(xbmc, 'getInfoLabel', None),
+               getattr(xbmc, 'executebuiltin', None), subtitles.time.sleep)
+        kodi.rpc, subtitles.settings = rpc, lambda: settings
+        xbmc.getInfoLabel = lambda k: delay_label
+        xbmc.executebuiltin = pressed.append
+        subtitles.time.sleep = lambda s: None
+        try:
+            return subtitles.handle(), calls, pressed, props
+        finally:
+            kodi.rpc, subtitles.settings, xbmc.getInfoLabel, xbmc.executebuiltin, subtitles.time.sleep = old
+
+    def test_handle_picks_the_track_and_sets_the_offset_once(self):
+        done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5))
+        self.assertIn(('Player.SetSubtitle', {'playerid': 1, 'subtitle': 2, 'enable': True}), calls)
+        self.assertEqual(pressed, ['Action(SubtitleDelayPlus)'] * 5)
+        self.assertIn('track 2 chosen', done)
+        done, calls, pressed, _ = self._run_handle('0.500 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5))
+        self.assertEqual(pressed, [])                       # the file already has an offset: never twice
+        self.assertIn('already has an offset', done)
+
+    def test_handle_leaves_portuguese_audio_and_off_setting_alone(self):
+        done, calls, pressed, _ = self._run_handle('0.000 s', (False, ['pt-pt'], 0.0))
+        self.assertFalse([c for c in calls if c[0] == 'Player.SetSubtitle'])
+        self.assertEqual(done, 'nothing to do')
+        import xbmc
+        from sharedlib import kodi, subtitles
+        old = kodi.rpc
+
+        def rpc(method, params=None):
+            if method == 'Player.GetActivePlayers':
+                return [{'type': 'video', 'playerid': 1}]
+            if method == 'Settings.GetSettingValue':
+                return {'value': 'Portuguese'}
+            if method == 'Player.GetProperties':
+                return {'subtitles': self.STREAMS, 'currentaudiostream': {'language': 'por', 'name': ''}}
+            raise AssertionError('should not change the track: %s' % method)
+        kodi.rpc = rpc
+        try:
+            self.assertIn('audio in Portuguese', subtitles.pick_track(1, ['pt-pt']))
+        finally:
+            kodi.rpc = old
+
+    def test_settings_list_the_same_languages(self):
+        import re as _re
+        from sharedlib import subtitles
+        xml = open(os.path.join(ROOT, 'addon', 'service.sharedlibrary', 'resources', 'settings.xml'),
+                   encoding='utf-8').read()
+        values = _re.search(r'id="sub_lang1"[^>]*values="([^"]+)"', xml).group(1).split('|')
+        self.assertEqual(len(values), len(subtitles.LANGUAGES))
+        self.assertEqual(values[-1], 'None')
+        self.assertEqual(subtitles.LANGUAGES[-1], '')
 
 if __name__ == '__main__':
     unittest.main()
@@ -996,3 +1100,4 @@ class NetworkStatusTests(unittest.TestCase):
         finally:
             kodi.load_json, kodi.save_json, kodi.setting_int, kodi.log = old
             kodi.ADDON.setSetting = had
+
