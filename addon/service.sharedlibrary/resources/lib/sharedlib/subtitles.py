@@ -23,6 +23,8 @@ LANGUAGES = ('pt-pt', 'pt-br', 'en', 'es', 'fr', '')
 DEFAULT_ORDER = (0, 1, 2)
 STEP = 0.1                 # seconds Kodi moves the offset per press of its offset buttons
 PRESS_PAUSE = 0.05         # seconds between presses
+ON_LIMIT = 3.0             # longest wait, in seconds, for Kodi to report the subtitles as on
+ON_POLL = 0.1              # seconds between looks while waiting
 CODES = {'en': ('eng', 'en', 'english'), 'es': ('spa', 'es', 'spanish', 'español'),
          'fr': ('fre', 'fra', 'fr', 'french', 'français')}
 _BRAZIL = re.compile(r'(\bpob\b|\bpt[-_ ]?br\b|\bbra[sz]il|\bbrasileiro)')
@@ -90,17 +92,26 @@ def _video_player():
     return None
 
 
+def _playing_file():
+    """The file being played, or '' when nothing is."""
+    try:
+        return xbmc.Player().getPlayingFile()
+    except RuntimeError:       # Kodi raises it when nothing is playing
+        return ''
+
+
 def handle():
     """At the start of a video: choose the track, then the offset. Returns what was done (for the log)."""
     on, order, delay = settings()
     pid = _video_player()
     if pid is None:
         return 'not a video'
+    playing = _playing_file()
     done = []
     if on:
         done.append(pick_track(pid, order))
     if delay:
-        done.append(apply_delay(pid, delay))
+        done.append(apply_delay(pid, delay, playing))
     return '; '.join(d for d in done if d) or 'nothing to do'
 
 
@@ -125,10 +136,33 @@ def pick_track(pid, order):
     return 'track %s chosen (%s, %s)' % (index, picked.get('language'), picked.get('name'))
 
 
-def apply_delay(pid, delay):
-    props = kodi.rpc('Player.GetProperties', {'playerid': pid, 'properties': ['subtitleenabled']}) or {}
-    if not props.get('subtitleenabled'):
-        return 'subtitles off: offset not set'
+def wait_until_on(pid, playing):
+    """Wait for Kodi to report the subtitles as on: Player.SetSubtitle answers before the player has switched them
+    on. Returns (state, seconds waited); state is 'on', 'off' (still off at the limit) or 'changed' (the video
+    stopped, or another one started)."""
+    start = time.monotonic()
+    while True:
+        waited = time.monotonic() - start
+        if _playing_file() != playing:
+            return 'changed', waited
+        props = kodi.rpc('Player.GetProperties', {'playerid': pid, 'properties': ['subtitleenabled']}) or {}
+        if props.get('subtitleenabled'):
+            return 'on', waited
+        if waited >= ON_LIMIT:
+            return 'off', waited
+        time.sleep(ON_POLL)
+
+
+def apply_delay(pid, delay, playing):
+    state, waited = wait_until_on(pid, playing)
+    if state == 'changed':
+        return 'video stopped or changed after %.2f s: offset not set' % waited
+    if state == 'off':
+        return 'subtitles off after %.2f s: offset not set' % waited
+    return 'subtitles on after %.2f s; %s' % (waited, _set_delay(delay))
+
+
+def _set_delay(delay):
     current = parse_delay(xbmc.getInfoLabel('Player.SubtitleDelay'))
     if current is None:
         return 'offset not readable: not set'

@@ -878,11 +878,13 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(parse_delay('0,500 s'), 0.5)
         self.assertIsNone(parse_delay(''))
 
-    def _run_handle(self, delay_label, settings):
+    def _run_handle(self, delay_label, settings, on_after=0, files=('a.mkv',)):
+        """Runs handle() on a simulated clock. The subtitles report as on from look number `on_after` (None: never);
+        `files` is what is playing at each look (the last one repeats; '' is nothing playing)."""
         import xbmc
         from sharedlib import kodi, subtitles
-        calls, pressed = [], []
-        props = {'subtitles': self.STREAMS, 'currentsubtitle': {'index': 0}, 'subtitleenabled': True,
+        calls, pressed, looks, clock, files = [], [], [], [0.0], list(files)
+        props = {'subtitles': self.STREAMS, 'currentsubtitle': {'index': 0}, 'subtitleenabled': on_after == 0,
                  'currentaudiostream': {'language': 'eng', 'name': 'English'}}
 
         def rpc(method, params=None):
@@ -892,18 +894,33 @@ class SubtitleTests(unittest.TestCase):
             if method == 'Settings.GetSettingValue':
                 return {'value': 'Portuguese'}
             if method == 'Player.GetProperties':
+                if params['properties'] == ['subtitleenabled']:
+                    looks.append(1)
+                    return {'subtitleenabled': on_after is not None and len(looks) > on_after}
                 return props
             return 'OK'
+
+        class Player(object):
+            def getPlayingFile(self):
+                name = files.pop(0) if len(files) > 1 else files[0]
+                if not name:
+                    raise RuntimeError('Kodi is not playing any media file')
+                return name
+
+        def sleep(seconds):
+            clock[0] += seconds
         old = (kodi.rpc, subtitles.settings, getattr(xbmc, 'getInfoLabel', None),
-               getattr(xbmc, 'executebuiltin', None), subtitles.time.sleep)
+               getattr(xbmc, 'executebuiltin', None), getattr(xbmc, 'Player', None), subtitles.time)
         kodi.rpc, subtitles.settings = rpc, lambda: settings
         xbmc.getInfoLabel = lambda k: delay_label
         xbmc.executebuiltin = pressed.append
-        subtitles.time.sleep = lambda s: None
+        xbmc.Player = Player
+        subtitles.time = types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
         try:
             return subtitles.handle(), calls, pressed, props
         finally:
-            kodi.rpc, subtitles.settings, xbmc.getInfoLabel, xbmc.executebuiltin, subtitles.time.sleep = old
+            (kodi.rpc, subtitles.settings, xbmc.getInfoLabel, xbmc.executebuiltin, xbmc.Player,
+             subtitles.time) = old
 
     def test_handle_picks_the_track_and_sets_the_offset_once(self):
         done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5))
@@ -913,6 +930,28 @@ class SubtitleTests(unittest.TestCase):
         done, calls, pressed, _ = self._run_handle('0.500 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5))
         self.assertEqual(pressed, [])                       # the file already has an offset: never twice
         self.assertIn('already has an offset', done)
+
+    def test_offset_waits_for_kodi_to_switch_the_subtitles_on(self):
+        # Kodi answers SetSubtitle before the subtitles are on (KODI SALA, 17 December 2026: offset skipped).
+        done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt', 'pt-br', 'en'], -0.5), on_after=3)
+        self.assertEqual(pressed, ['Action(SubtitleDelayMinus)'] * 5)
+        self.assertIn('track 2 chosen', done)
+        self.assertIn('subtitles on after 0.30 s', done)
+
+    def test_offset_not_set_when_the_subtitles_never_come_on(self):
+        from sharedlib import subtitles
+        done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt', 'pt-br', 'en'], -0.5), on_after=None)
+        self.assertEqual(pressed, [])
+        self.assertIn('subtitles off after', done)
+        looks = [c for c in calls if c[0] == 'Player.GetProperties']
+        self.assertLessEqual(len(looks), subtitles.ON_LIMIT / subtitles.ON_POLL + 3)      # it gives up
+
+    def test_offset_wait_ends_when_the_video_stops_or_changes(self):
+        for after in ('', 'b.mkv'):
+            done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt'], -0.5), on_after=5,
+                                                       files=('a.mkv', 'a.mkv', after))
+            self.assertEqual(pressed, [])
+            self.assertIn('video stopped or changed after 0.10 s', done)
 
     def test_handle_leaves_portuguese_audio_and_off_setting_alone(self):
         done, calls, pressed, _ = self._run_handle('0.000 s', (False, ['pt-pt'], 0.0))
