@@ -57,7 +57,8 @@ addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependência
     discovery.py      encontra o kodi-shared-library.json na partilha NFS
     trailers.py       trailers do TMDB, com a mesma ordenação do PC
     subtitles.py      ao começar um vídeo: faixa de legendas pela ordem de línguas e atraso fixo (1.5.78; espera que o
-                      Kodi dê as legendas como ligadas, 1.5.79)
+                      Kodi dê as legendas como ligadas, 1.5.79); recua 1 s quando a faixa é mudada à mão, só até ao
+                      Kodi 21 (`RESEEK_MAX_KODI`; o 22 já o faz, 1.5.80)
 addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o add-on)
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
@@ -125,7 +126,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.79 (add-on 1.5.79, setup 1.5.75).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.80 (add-on 1.5.80, setup 1.5.75).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 

@@ -975,6 +975,109 @@ class SubtitleTests(unittest.TestCase):
         finally:
             kodi.rpc = old
 
+    def _follow(self, changes, until=20.0, jumps=(), next_video=None, **fixed):
+        """Plays a video on a simulated clock. `changes` is [(second, properties)]; `jumps` the seconds at which the
+        user jumps. Returns the seconds at which the add-on went back, and its log."""
+        import xbmc
+        from sharedlib import kodi, subtitles
+        clock, went, logged = [0.0], [], []
+
+        def rpc(method, params=None):
+            props = {'currentsubtitle': {'index': 0, 'language': 'eng', 'name': ''}, 'subtitleenabled': True,
+                     'speed': 1, 'canseek': True, 'live': False}
+            for at, change in changes:
+                if clock[0] >= at:
+                    props.update(change)
+            props.update(fixed)
+            return props
+
+        class Player(object):
+            def getPlayingFile(self):
+                if clock[0] >= until:
+                    raise RuntimeError('Kodi is not playing any media file')
+                return 'a.mkv'
+
+            def getTime(self):
+                return 600.0 + clock[0]
+
+            def seekTime(self, seconds):
+                self_test.assertAlmostEqual(seconds, 599.0 + clock[0])
+                went.append(round(clock[0], 1))
+
+        class Monitor(object):
+            def waitForAbort(self, seconds):
+                clock[0] += seconds
+                return False
+        self_test = self
+        names = ('Player', 'Monitor', 'getLocalizedString')
+        old = [getattr(xbmc, n, None) for n in names], kodi.rpc, kodi.log, subtitles.time
+        xbmc.Player, xbmc.Monitor, xbmc.getLocalizedString = Player, Monitor, lambda n: '(External)'
+        kodi.rpc, kodi.log = rpc, lambda text, *level: logged.append(text)
+        subtitles.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        try:
+            subtitles.follow_changes(1, 'a.mkv', lambda: next_video is None or clock[0] < next_video,
+                                     lambda: len(went) + len([j for j in jumps if clock[0] >= j]))
+        finally:
+            for n, value in zip(names, old[0]):
+                setattr(xbmc, n, value)
+            kodi.rpc, kodi.log, subtitles.time = old[1:]
+        return went, logged
+
+    @staticmethod
+    def _track(index, name=''):
+        return {'currentsubtitle': {'index': index, 'language': 'por', 'name': name}, 'subtitleenabled': True}
+
+    def test_goes_back_once_after_a_change_by_hand(self):
+        went, logged = self._follow([(10, self._track(2))])
+        self.assertEqual(len(went), 1)
+        self.assertTrue(10.5 <= went[0] <= 11.2, went)
+        self.assertIn('track changed to 2 (por): went back 1 s', logged[0])
+        went, _ = self._follow([(10, self._track(2)), (14, self._track(3))])     # two separate changes
+        self.assertEqual(len(went), 2)
+
+    def test_stepping_through_the_tracks_goes_back_once(self):
+        went, _ = self._follow([(10, self._track(1)), (10.4, self._track(2)), (10.8, self._track(3))])
+        self.assertEqual(len(went), 1)
+        self.assertGreaterEqual(went[0], 11.3)
+
+    def test_does_not_go_back_when_there_is_no_need(self):
+        off = {'subtitleenabled': False}
+        self.assertEqual(self._follow([])[0], [])
+        self.assertEqual(self._follow([(1, self._track(2))])[0], [])                        # start of the video
+        self.assertEqual(self._follow([(10, off)])[0], [])                                  # turned off
+        self.assertEqual(self._follow([(10, off), (14, {'subtitleenabled': True})])[0], []) # and on again
+        self.assertEqual(self._follow([(10, self._track(2)), (10.4, off)])[0], [])
+        self.assertEqual(self._follow([(10, self._track(2))], jumps=(10.4,))[0], [])        # already went back
+        self.assertEqual(self._follow([(10, self._track(2, 'a.srt (External)'))])[0], [])
+        self.assertEqual(self._follow([(10, self._track(2))], canseek=False)[0], [])
+        self.assertEqual(self._follow([(10, self._track(2))], live=True)[0], [])
+
+    def test_going_back_waits_while_paused_and_ends_with_the_video(self):
+        went, _ = self._follow([(10, dict(self._track(2), speed=0)), (15, {'speed': 1})])
+        self.assertEqual(len(went), 1)
+        self.assertGreaterEqual(went[0], 15)
+        self.assertEqual(self._follow([(10, self._track(2))], until=10.2)[0], [])
+        self.assertEqual(self._follow([(10, self._track(2))], next_video=10.2)[0], [])
+
+    def test_going_back_only_up_to_kodi_21(self):
+        import xbmc
+        from sharedlib import kodi, subtitles
+        names = ('handle', '_video_player', '_playing_file', 'follow_changes')
+        old = [getattr(subtitles, n) for n in names], kodi.kodi_version, kodi.log
+        followed = []
+        subtitles.handle, subtitles._video_player = lambda: 'ok', lambda: 1
+        subtitles._playing_file, kodi.log = lambda: 'a.mkv', lambda *a: None
+        subtitles.follow_changes = lambda *a: followed.append(kodi.kodi_version()[1])
+        try:
+            for major in (0, 21, 22):
+                kodi.kodi_version = lambda: ('', major)
+                subtitles._run(lambda: True, lambda: 0)
+        finally:
+            for n, value in zip(names, old[0]):
+                setattr(subtitles, n, value)
+            kodi.kodi_version, kodi.log = old[1:]
+        self.assertEqual(followed, [21])
+
     def test_settings_list_the_same_languages(self):
         import re as _re
         from sharedlib import subtitles

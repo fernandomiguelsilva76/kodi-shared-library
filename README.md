@@ -218,6 +218,8 @@ Just disabling the add-on is **not** enough: `advancedsettings.xml` would still 
   None or the audio is Portuguese; a track you pick by hand stays. A fixed **subtitle offset** for each TV can be set
   there too: it is only set on videos that still have no offset, so Kodi's own per-video offset (kept in the shared
   library) is never doubled.
+  When you change the track during a video, the add-on goes back 1 second so the new subtitles show at once: Kodi 21
+  would otherwise take a few seconds (Kodi 22 does this by itself).
 - **Video buffer** (add-on Settings > Playback, or This TV > Check the video buffer and network): *Automatic* (the default) picks the size from the TV's memory and
   measures how fast the TV reads the heaviest film in the library from the shared folder. The result is shown there
   (Last check, Check now) and in the Network column of the PC dashboard's TV list, sent after each check and when Kodi closes; a TV that reads slower than that film plays is flagged,
