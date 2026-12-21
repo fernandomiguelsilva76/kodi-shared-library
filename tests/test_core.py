@@ -1078,6 +1078,123 @@ class SubtitleTests(unittest.TestCase):
             kodi.kodi_version, kodi.log = old[1:]
         self.assertEqual(followed, [21])
 
+    # ------------------------------------------------ the region read from the file (mkvtags.py)
+    @staticmethod
+    def _mkv(tracks, before=b'', with_tracks=True):
+        """A minimal Matroska file; `tracks` is a list of (type, LanguageIETF or None)."""
+        def el(ident, content):
+            return bytes.fromhex(ident) + struct.pack('>Q', len(content) | 1 << 56) + content
+        entries = b''.join(el('AE', el('83', bytes([kind])) + el('22B59C', b'por') +
+                              (el('22B59D', region.encode()) if region is not None else b''))
+                           for kind, region in tracks)
+        body = before + (el('1654AE6B', entries) if with_tracks else b'') + el('1F43B675', b'video')
+        # The segment has an unknown size, as in files written while they are recorded.
+        return el('1A45DFA3', b'head') + bytes.fromhex('18538067') + b'\x01' + b'\xff' * 7 + body
+
+    @staticmethod
+    def _regions(data, reads=None):
+        from sharedlib import mkvtags
+
+        def read(pos, count):
+            if reads is not None:
+                reads.append((pos, count))
+            return data[pos:pos + count]
+        return mkvtags.subtitle_regions(read)
+
+    TWO = [{'index': 0, 'language': 'eng', 'name': '', 'isforced': False, 'isimpaired': False},
+           {'index': 1, 'language': 'por', 'name': '', 'isforced': False, 'isimpaired': False},
+           {'index': 2, 'language': 'por', 'name': '', 'isforced': False, 'isimpaired': False}]
+
+    def test_reads_the_regions_of_the_subtitle_tracks_only(self):
+        data = self._mkv([(1, 'en'), (2, 'pt-BR'), (17, None), (17, 'pt-BR'), (17, 'pt-PT')])
+        self.assertEqual(self._regions(data), ['', 'pt-BR', 'pt-PT'])
+
+    def test_jumps_over_what_comes_before_the_track_list(self):
+        void = b'\xec' + struct.pack('>Q', 5000000 | 1 << 56) + bytes(5000000)
+        reads = []
+        self.assertEqual(self._regions(self._mkv([(17, 'pt-PT')], before=void), reads), ['pt-PT'])
+        self.assertLess(sum(count for _, count in reads), 200000)       # not the 5 MB in between
+
+    def test_gives_up_on_files_it_cannot_read(self):
+        from sharedlib import mkvtags
+        good = self._mkv([(17, 'pt-BR'), (17, 'pt-PT')])
+        cases = [b'', b'\x00' * 100, b'\x00\x00\x00\x20ftypisom' + bytes(100), self._mkv([], with_tracks=False)]
+        cases += [good[:n] for n in range(0, good.index(bytes.fromhex('1F43B675')), 3)]     # cut short anywhere
+        for data in cases:
+            with self.assertRaises(mkvtags.MkvError):
+                self._regions(data)
+
+    def _pick(self, streams, order, data=None, error=None, playing_after='a.mkv'):
+        """pick_track() with `data` as the file being played. Returns (track set or None, opened, log lines)."""
+        import xbmc
+        import xbmcvfs
+        from sharedlib import kodi, subtitles
+        chosen, opened, lines = [], [], []
+
+        class File(object):
+            def __init__(self, path):
+                opened.append(path)
+                if error:
+                    raise error
+                self.pos = 0
+
+            def seek(self, pos, whence):
+                self.pos = pos
+                return pos
+
+            def readBytes(self, count):
+                return bytearray(data[self.pos:self.pos + count])
+
+            def close(self):
+                opened.append('closed')
+
+        def rpc(method, params=None):
+            if method == 'Player.SetSubtitle':
+                chosen.append(params['subtitle'])
+            return {'Settings.GetSettingValue': {'value': 'Portuguese'},
+                    'Player.GetProperties': {'subtitles': streams, 'currentaudiostream': {'language': 'eng'}}}.get(method)
+        old = (kodi.rpc, kodi.log, subtitles._playing_file, getattr(xbmcvfs, 'File', None),
+               getattr(xbmc, 'getLocalizedString', None))
+        kodi.rpc, kodi.log = rpc, lambda message, *a: lines.append(message)
+        subtitles._playing_file, xbmcvfs.File = lambda: playing_after, File
+        xbmc.getLocalizedString = lambda n: '(External)'
+        try:
+            subtitles.pick_track(1, order, 'a.mkv')
+        finally:
+            (kodi.rpc, kodi.log, subtitles._playing_file, xbmcvfs.File, xbmc.getLocalizedString) = old
+        return (chosen[0] if chosen else None), opened, lines
+
+    def test_two_unnamed_portuguese_tracks_are_told_apart_by_the_file(self):
+        # One Hundred Years of Solitude, The Rings of Power (21 December 2026): Brazil first, both just "por".
+        data = self._mkv([(1, 'en'), (2, 'en'), (17, 'en'), (17, 'pt-BR'), (17, 'pt-PT')])
+        chosen, opened, lines = self._pick(self.TWO, ['pt-pt', 'pt-br', 'en'], data)
+        self.assertEqual((chosen, opened), (2, ['a.mkv', 'closed']))
+        self.assertIn('regions read from the file', lines[0])
+        self.assertEqual(self._pick(self.TWO, ['pt-br', 'pt-pt', 'en'], data)[0], 1)
+
+    def test_the_file_is_not_opened_when_the_names_tell(self):
+        for names in (('Brazilian', ''), ('Portuguese (Brazil)', 'Portuguese (Portugal)'), ('European', 'pt-PT SDH')):
+            streams = [self.TWO[0], dict(self.TWO[1], name=names[0]), dict(self.TWO[2], name=names[1])]
+            self.assertEqual(self._pick(streams, ['pt-pt', 'en'], b'')[1], [], names)
+
+    def test_as_before_when_the_file_does_not_help(self):
+        three = [(17, 'en'), (17, None), (17, None)]
+        cases = [dict(data=b'not a video'), dict(error=RuntimeError('no such file')), dict(data=self._mkv(three)),
+                 dict(data=self._mkv([(17, 'pt-BR'), (17, 'pt-PT')])),                 # another number of tracks
+                 dict(data=self._mkv([(17, 'pt-BR'), (17, 'en'), (17, 'pt-PT')]))]     # another order
+        for case in cases:
+            self.assertEqual(self._pick(self.TWO, ['pt-pt', 'pt-br', 'en'], **case)[0], 1, case)
+
+    def test_subtitles_from_their_own_file_do_not_count(self):
+        data = self._mkv([(17, 'en'), (17, 'pt-BR'), (17, 'pt-PT')])
+        outside = {'index': 3, 'language': 'eng', 'name': 'film.en.srt (External)', 'isforced': False,
+                   'isimpaired': False}
+        self.assertEqual(self._pick(self.TWO + [outside], ['pt-pt', 'en'], data)[0], 2)
+
+    def test_track_left_alone_when_the_video_changed_while_reading(self):
+        data = self._mkv([(17, 'en'), (17, 'pt-BR'), (17, 'pt-PT')])
+        self.assertIsNone(self._pick(self.TWO, ['pt-pt'], data, playing_after='b.mkv')[0])
+
     def test_settings_list_the_same_languages(self):
         import re as _re
         from sharedlib import subtitles

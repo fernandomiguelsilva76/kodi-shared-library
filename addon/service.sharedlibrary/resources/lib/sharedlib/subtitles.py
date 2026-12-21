@@ -4,7 +4,8 @@
 Kodi has a single preferred subtitle language and does not tell Portugal from Brazil: many files label the
 Brazilian track just "por" (with "Brazilian" only in the track name), so Kodi often picks it. When a video
 starts, this picks the first track found in the order set in the add-on (default: Portuguese (Portugal),
-Portuguese (Brazil), English), once per video, so a track chosen by hand afterwards is left alone.
+Portuguese (Brazil), English), once per video, so a track chosen by hand afterwards is left alone. When the names
+do not tell two Portuguese tracks apart, their region is read from the file itself (see mkvtags.py).
 
 The offset: Kodi keeps the subtitle offset of each file in the shared library once it differs from 0. The
 add-on only sets its offset on a file still at 0, so a resumed file (or one adjusted by hand) never gets it
@@ -19,8 +20,9 @@ import threading
 import time
 
 import xbmc
+import xbmcvfs
 
-from . import kodi
+from . import kodi, mkvtags
 
 # Setting values 'sub_lang1..3' (enum index) -> language key.
 LANGUAGES = ('pt-pt', 'pt-br', 'en', 'es', 'fr', '')
@@ -40,6 +42,7 @@ CODES = {'en': ('eng', 'en', 'english'), 'es': ('spa', 'es', 'spanish', 'españo
          'fr': ('fre', 'fra', 'fr', 'french', 'français')}
 _BRAZIL = re.compile(r'(\bpob\b|\bpt[-_ ]?br\b|\bbra[sz]il|\bbrasileiro)')
 _PORTUGUESE = re.compile(r'(\bpor\b|\bpt\b|portugu)')
+_PORTUGAL = re.compile(r'(\bpt[-_ ]?pt\b|\bportugal\b|\beurope)')      # says Portugal, not just "Portuguese"
 # Kodi's preferred subtitle language when the user does not want subtitles chosen for them.
 KODI_NO_SUBTITLES = ('none', 'forced_only')
 _PT_AUDIO = re.compile(r'(\bpor\b|\bpob\b|\bpt\b|portugu)')
@@ -70,6 +73,66 @@ def choose(streams, order):
             found.sort(key=lambda s: bool(s.get('isimpaired')))
             return found[0].get('index')
     return None
+
+
+def is_external(stream):
+    external = xbmc.getLocalizedString(EXTERNAL)
+    return bool(external) and external in (stream.get('name') or '')
+
+
+def region_unknown(stream):
+    """A Portuguese track that does not say whether it is from Portugal or Brazil."""
+    text = ('%s %s' % (stream.get('language') or '', stream.get('name') or '')).lower()
+    return language_of(stream) == 'pt-pt' and not _PORTUGAL.search(text)
+
+
+def needs_regions(streams):
+    """True when two or more tracks look like Portugal and at least one of them does not say so."""
+    alike = [s for s in streams if not s.get('isforced') and language_of(s) == 'pt-pt']
+    return len(alike) > 1 and any(region_unknown(s) and not is_external(s) for s in alike)
+
+
+def with_regions(streams, regions):
+    """The streams, with the region from the file on the Portuguese tracks that do not say theirs. `regions` has one
+    entry per subtitle track of the file, in order. Returns None when the two lists do not match."""
+    inside = [s for s in streams if not is_external(s)]
+    if len(inside) != len(regions):
+        return None
+    result = {id(s): s for s in streams}
+    for stream, region in zip(inside, regions):
+        portuguese = region.lower().split('-')[0] in ('pt', 'por')
+        if region and portuguese != (language_of(stream) in ('pt-pt', 'pt-br')):
+            return None
+        if region and region_unknown(stream):
+            result[id(stream)] = dict(stream, language=region)
+    return [result[id(s)] for s in streams]
+
+
+def read_regions(playing):
+    """The region of each subtitle track of the file being played (raises mkvtags.MkvError)."""
+    f = xbmcvfs.File(playing)
+    try:
+        def read(pos, count):
+            if f.seek(pos, 0) != pos:
+                raise mkvtags.MkvError('could not move to byte %d' % pos)
+            return f.readBytes(count)
+        return mkvtags.subtitle_regions(read)
+    finally:
+        f.close()
+
+
+def tell_apart(streams, playing):
+    """(streams, note for the log): the region of the Portuguese tracks read from the file when their names do not
+    tell. If that fails, the streams as they are."""
+    if not playing or not needs_regions(streams):
+        return streams, ''
+    start = time.monotonic()
+    try:
+        found = with_regions(streams, read_regions(playing))
+        note = 'regions read from the file' if found else 'regions in the file do not match the tracks'
+    except Exception as e:      # any failure: choose by the names alone
+        found, note = None, 'regions not read (%s)' % (e if isinstance(e, mkvtags.MkvError) else type(e).__name__)
+    return found or streams, '%s in %.2f s' % (note, time.monotonic() - start)
 
 
 def presses(current, wanted):
@@ -120,13 +183,13 @@ def handle():
     playing = _playing_file()
     done = []
     if on:
-        done.append(pick_track(pid, order))
+        done.append(pick_track(pid, order, playing))
     if delay:
         done.append(apply_delay(pid, delay, playing))
     return '; '.join(d for d in done if d) or 'nothing to do'
 
 
-def pick_track(pid, order):
+def pick_track(pid, order, playing=''):
     pref = (kodi.rpc('Settings.GetSettingValue', {'setting': 'locale.subtitlelanguage'}) or {}).get('value', '')
     if str(pref).lower() in KODI_NO_SUBTITLES:
         return "Kodi's subtitle language is %s: track left alone" % pref
@@ -136,6 +199,11 @@ def pick_track(pid, order):
     if _PT_AUDIO.search(('%s %s' % (audio.get('language') or '', audio.get('name') or '')).lower()):
         return 'audio in Portuguese: track left alone'
     streams = props.get('subtitles') or []
+    streams, note = tell_apart(streams, playing)
+    if note:
+        kodi.log('Subtitles: %s' % note)
+        if _playing_file() != playing:
+            return 'video stopped or changed: track left alone'
     index = choose(streams, order)
     if index is None:
         return 'none of the preferred languages among %d tracks' % len(streams)
@@ -191,8 +259,7 @@ def _set_delay(delay):
 def _go_back(stream, props):
     """Go back a little so Kodi reads the new track's subtitles. Returns what was done (for the log)."""
     what = 'track changed to %s (%s)' % (stream.get('index'), stream.get('language'))
-    external = xbmc.getLocalizedString(EXTERNAL)
-    if external and external in (stream.get('name') or ''):
+    if is_external(stream):
         return '%s, from its own file: nothing to read again' % what
     if props.get('live') or not props.get('canseek'):
         return '%s: this video cannot go back' % what
