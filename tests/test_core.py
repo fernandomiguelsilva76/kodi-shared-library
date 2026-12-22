@@ -982,7 +982,9 @@ class SubtitleTests(unittest.TestCase):
             raise AssertionError('should not change the track: %s' % method)
         kodi.rpc = rpc
         try:
-            self.assertIn('audio in Portuguese', subtitles.pick_track(1, ['pt-pt']))
+            text, picked = subtitles.pick_track(1, ['pt-pt'])
+            self.assertIn('audio in Portuguese', text)
+            self.assertIsNone(picked)
         finally:
             kodi.rpc = old
 
@@ -1075,8 +1077,9 @@ class SubtitleTests(unittest.TestCase):
         from sharedlib import kodi, subtitles
         names = ('handle', '_video_player', '_playing_file', 'follow_changes')
         old = [getattr(subtitles, n) for n in names], kodi.kodi_version, kodi.log
-        followed = []
-        subtitles.handle, subtitles._video_player = lambda: 'ok', lambda: 1
+        followed, at_start = [], []
+        subtitles.handle = lambda seeks: at_start.append(seeks is not None) or 'ok'
+        subtitles._video_player = lambda: 1
         subtitles._playing_file, kodi.log = lambda: 'a.mkv', lambda *a: None
         subtitles.follow_changes = lambda *a: followed.append(kodi.kodi_version()[1])
         try:
@@ -1088,6 +1091,69 @@ class SubtitleTests(unittest.TestCase):
                 setattr(subtitles, n, value)
             kodi.kodi_version, kodi.log = old[1:]
         self.assertEqual(followed, [21])
+        self.assertEqual(at_start, [False, True, False])
+
+    def _start(self, times, streams=None, files=('a.mkv',), jumped_at=None, kodi_does_it=False, **fixed):
+        """Starts a video in which Kodi has the subtitles off. `times` is the playing time at each look (the last one
+        repeats). Returns the times the add-on jumped to, and what handle() says."""
+        import xbmc
+        from sharedlib import kodi, subtitles
+        clock, went, times, files = [0.0], [], list(times), list(files)
+        props = {'subtitles': streams or self.STREAMS[3:], 'currentsubtitle': {'index': 4}, 'subtitleenabled': False,
+                 'currentaudiostream': {'language': 'eng', 'name': ''}, 'speed': 1, 'canseek': True, 'live': False}
+        props.update(fixed)
+
+        def rpc(method, params=None):
+            return {'Player.GetActivePlayers': [{'type': 'video', 'playerid': 1}],
+                    'Settings.GetSettingValue': {'value': 'Portuguese'},
+                    'Player.GetProperties': props}.get(method, 'OK')
+
+        class Player(object):
+            def getPlayingFile(self):
+                return files.pop(0) if len(files) > 1 else files[0]
+
+            def getTime(self):
+                return times.pop(0) if len(times) > 1 else times[0]
+
+            def seekTime(self, seconds):
+                went.append(round(seconds, 2))
+
+        def sleep(seconds):
+            clock[0] += seconds
+        names = ('Player', 'getLocalizedString')
+        old = [getattr(xbmc, n, None) for n in names], kodi.rpc, subtitles.settings, subtitles.time
+        xbmc.Player, xbmc.getLocalizedString = Player, lambda n: '(External)'
+        kodi.rpc, subtitles.settings = rpc, lambda: (True, ['pt-pt', 'pt-br', 'en'], 0.0)
+        subtitles.time = types.SimpleNamespace(sleep=sleep, monotonic=lambda: clock[0])
+        try:
+            seeks = None if kodi_does_it else lambda: int(jumped_at is not None and clock[0] >= jumped_at)
+            return went, subtitles.handle(seeks)
+        finally:
+            for n, value in zip(names, old[0]):
+                setattr(xbmc, n, value)
+            kodi.rpc, subtitles.settings, subtitles.time = old[1:]
+
+    def test_goes_back_at_the_start_after_setting_the_track(self):
+        # KODI SALA, 22 December 2026: Kodi had the right track but off, so its first seconds had no subtitles.
+        went, done = self._start([0.4, 0.6])
+        self.assertEqual(went, [0.0])
+        self.assertIn('track 4 chosen', done)
+        self.assertIn('went back 1 s from 0.6 s', done)
+
+    def test_going_back_at_the_start_keeps_the_place_of_a_resumed_video(self):
+        self.assertEqual(self._start([1200.0, 1200.2])[0], [1199.2])
+        self.assertEqual(self._start([0.0, 0.0, 1200.0, 1200.2])[0], [1199.2])      # not known yet at first
+
+    def test_does_not_go_back_at_the_start_when_there_is_no_need(self):
+        self.assertEqual(self._start([0.4, 0.6], subtitleenabled=True)[0], [])      # already in use
+        self.assertEqual(self._start([0.4, 0.6], kodi_does_it=True)[0], [])         # Kodi 22
+        self.assertEqual(self._start([0.4, 0.6], jumped_at=0.1)[0], [])
+        self.assertEqual(self._start([0.4, 0.6], live=True)[0], [])
+        self.assertEqual(self._start([0.4, 0.6], canseek=False)[0], [])
+        self.assertEqual(self._start([0.4, 0.4])[0], [])                            # paused: it gives up
+        self.assertEqual(self._start([0.4, 0.6], files=('a.mkv', 'a.mkv', 'b.mkv'))[0], [])
+        external = [dict(self.STREAMS[4], name='a.en.srt (External)')]
+        self.assertEqual(self._start([0.4, 0.6], streams=external)[0], [])
 
     # ------------------------------------------------ the region read from the file (mkvtags.py)
     @staticmethod

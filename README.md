@@ -247,7 +247,8 @@ Just disabling the add-on is **not** enough: `advancedsettings.xml` would still 
   When an MKV has several Portuguese tracks whose names do not say which is which, the add-on reads their region
   (pt-PT, pt-BR) from the file; Kodi 21 ignores it.
   When you change the track during a video, the add-on goes back 1 second so the new subtitles show at once: Kodi 21
-  would otherwise take a few seconds (Kodi 22 does this by itself).
+  would otherwise take a few seconds (Kodi 22 does this by itself). It does the same when a video starts, if it had to
+  set the track or turn the subtitles on, so the first ones are not missed.
 - **Video buffer** (add-on Settings > Playback, or This TV > Check the video buffer and network): *Automatic* (the default) picks the size from the TV's memory and
   measures how fast the TV reads the heaviest film in the library from the shared folder. The result is shown there
   (Last check, Check now) and in the Network column of the PC dashboard's TV list, sent after each check and when Kodi closes; a TV that reads slower than that film plays is flagged,

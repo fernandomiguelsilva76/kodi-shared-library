@@ -13,7 +13,8 @@ twice. Kodi has no call to set the offset, so the add-on presses Kodi's own offs
 
 A track changed by hand: Kodi 21 reads up to 8 s ahead and throws away the subtitles of the other tracks, so the new
 track stays empty until playback gets there. Going back 1 s makes Kodi read that part again with the new track (see
-follow_changes). Kodi 22 does it by itself (xbmc issue 21086, pull requests 27770 and 30423).
+follow_changes). Kodi 22 does it by itself (xbmc issue 21086, pull requests 27770 and 30423). The same happens when a
+video starts and the add-on sets the track or turns the subtitles on, so it goes back there too (see show_from_start).
 """
 import re
 import threading
@@ -37,6 +38,9 @@ RESEEK_BACK = 1.0          # how far back
 RESEEK_POLL = 0.3          # between looks at the current track
 RESEEK_SETTLE = 0.5        # the track must stay the same this long (someone stepping through the tracks)
 RESEEK_GRACE = 5.0         # at the start of a video, changes are Kodi's or the add-on's own
+START_POLL = 0.2           # at the start of a video: between looks at the playing time
+START_STEP = 1.0           # the time must move on, but by no more than this between two looks, to be trusted
+START_LIMIT = 5.0          # longest wait for that
 EXTERNAL = 21602           # Kodi's text "(External)", in the name of subtitles that come from a file of their own
 CODES = {'en': ('eng', 'en', 'english'), 'es': ('spa', 'es', 'spanish', 'español'),
          'fr': ('fre', 'fra', 'fr', 'french', 'français')}
@@ -174,45 +178,51 @@ def _playing_file():
         return ''
 
 
-def handle():
-    """At the start of a video: choose the track, then the offset. Returns what was done (for the log)."""
+def handle(seeks=None):
+    """At the start of a video: choose the track, then the offset, then go back a little if the track was set here.
+    `seeks()` counts the jumps so far (None: never go back, for Kodi versions that do not need it). Returns what was
+    done (for the log)."""
     on, order, delay = settings()
     pid = _video_player()
     if pid is None:
         return 'not a video'
     playing = _playing_file()
-    done = []
+    done, picked, jumps = [], None, seeks() if seeks else 0
     if on:
-        done.append(pick_track(pid, order, playing))
+        text, picked = pick_track(pid, order, playing)
+        done.append(text)
     if delay:
         done.append(apply_delay(pid, delay, playing))
+    if picked and seeks:
+        done.append(show_from_start(pid, picked, playing, seeks, jumps))
     return '; '.join(d for d in done if d) or 'nothing to do'
 
 
 def pick_track(pid, order, playing=''):
+    """Returns (what was done, for the log; the track that was set, or None when nothing was changed)."""
     pref = (kodi.rpc('Settings.GetSettingValue', {'setting': 'locale.subtitlelanguage'}) or {}).get('value', '')
     if str(pref).lower() in KODI_NO_SUBTITLES:
-        return "Kodi's subtitle language is %s: track left alone" % pref
+        return "Kodi's subtitle language is %s: track left alone" % pref, None
     props = kodi.rpc('Player.GetProperties', {'playerid': pid, 'properties': [
         'subtitles', 'currentsubtitle', 'subtitleenabled', 'currentaudiostream']}) or {}
     audio = props.get('currentaudiostream') or {}
     if _PT_AUDIO.search(('%s %s' % (audio.get('language') or '', audio.get('name') or '')).lower()):
-        return 'audio in Portuguese: track left alone'
+        return 'audio in Portuguese: track left alone', None
     streams = props.get('subtitles') or []
     streams, note = tell_apart(streams, playing)
     if note:
         kodi.log('Subtitles: %s' % note)
         if _playing_file() != playing:
-            return 'video stopped or changed: track left alone'
+            return 'video stopped or changed: track left alone', None
     index = choose(streams, order)
     if index is None:
-        return 'none of the preferred languages among %d tracks' % len(streams)
+        return 'none of the preferred languages among %d tracks' % len(streams), None
     current = (props.get('currentsubtitle') or {}).get('index')
     if index == current and props.get('subtitleenabled'):
-        return 'track %s already in use' % index
+        return 'track %s already in use' % index, None
     kodi.rpc('Player.SetSubtitle', {'playerid': pid, 'subtitle': index, 'enable': True})
     picked = [s for s in streams if s.get('index') == index][0]
-    return 'track %s chosen (%s, %s)' % (index, picked.get('language'), picked.get('name'))
+    return 'track %s chosen (%s, %s)' % (index, picked.get('language'), picked.get('name')), picked
 
 
 def wait_until_on(pid, playing):
@@ -254,6 +264,35 @@ def _set_delay(delay):
     time.sleep(0.3)
     now = parse_delay(xbmc.getInfoLabel('Player.SubtitleDelay'))
     return 'offset set to %s s (wanted %.1f)' % ('?' if now is None else '%.1f' % now, delay)
+
+
+def show_from_start(pid, stream, playing, seeks, jumps):
+    """After the add-on set the track at the start of a video: go back a little, because what Kodi had already read
+    has no subtitles. It waits until the playing time moves on steadily: a time read too early could be 0 on a video
+    being resumed, and going back from there would lose the place. Returns what was done (for the log)."""
+    if is_external(stream):
+        return 'subtitles from their own file: nothing to read again'
+    player = xbmc.Player()
+    start = time.monotonic()
+    last = None                    # the playing time at the last look
+    while True:
+        if _playing_file() != playing:
+            return 'video stopped or changed: did not go back'
+        if seeks() != jumps:
+            return 'already jumped in the video: no need to go back'
+        props = kodi.rpc('Player.GetProperties', {'playerid': pid, 'properties': ['speed', 'canseek', 'live']}) or {}
+        try:
+            now = player.getTime()
+        except RuntimeError:       # the video has just ended
+            return 'video stopped or changed: did not go back'
+        ready = props.get('speed') == 1 and props.get('canseek') and not props.get('live')
+        if ready and last is not None and 0 < now - last <= START_STEP:
+            player.seekTime(max(0.0, now - RESEEK_BACK))
+            return 'went back %.0f s from %.1f s to show the first ones' % (RESEEK_BACK, now)
+        if time.monotonic() - start >= START_LIMIT:
+            return 'paused, or cannot go back: the first subtitles may be missing'
+        last = now
+        time.sleep(START_POLL)
 
 
 def _go_back(stream, props):
@@ -301,13 +340,15 @@ def follow_changes(pid, playing, is_current, seeks):
 
 
 def _run(is_current, seeks):
+    needs_help = False             # Kodi does not read the new track's subtitles again by itself
     try:
-        kodi.log('Subtitles: %s' % handle())
+        needs_help = 0 < kodi.kodi_version()[1] <= RESEEK_MAX_KODI
+        kodi.log('Subtitles: %s' % handle(seeks if needs_help else None))
     except Exception as e:      # never break playback
         kodi.log('Subtitles: could not apply the preferences: %r' % e, xbmc.LOGWARNING)
     try:
         pid, playing = _video_player(), _playing_file()
-        if pid is not None and playing and 0 < kodi.kodi_version()[1] <= RESEEK_MAX_KODI:
+        if pid is not None and playing and needs_help:
             follow_changes(pid, playing, is_current, seeks)
     except Exception as e:
         kodi.log('Subtitles: stopped following track changes: %r' % e, xbmc.LOGWARNING)
