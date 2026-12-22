@@ -53,7 +53,7 @@ addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependência
     mysql.py          cliente MySQL mínimo em Python puro
     kodi.py           wrappers da API do Kodi (JSON-RPC, diálogos, now playing)
     emptyshows.py     séries que ficaram na biblioteca sem episódios (1.5.82): quais, estado da pasta, remoção aos poucos
-    rematch.py        executa na TV um pedido "Fix match" do PC (1.5.84): refresh da série pelo Kodi e resultado
+    rematch.py        executa na TV um pedido "Fix match" do PC (1.5.84): nomes novos (1.5.85), refresh da série pelo Kodi e resultado
     library.py        biblioteca local: watched state, definições de conteúdo, contagem de títulos
     xmlfiles.py       edição segura de advancedsettings.xml / sources.xml (.bak + escrita atómica)
     discovery.py      encontra o kodi-shared-library.json na partilha NFS
@@ -68,13 +68,14 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 10) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 11) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
   DashboardFeatures.ps1               estatísticas, limpeza, saúde dos ficheiros, Radarr/Sonarr, acesso pelo telemóvel
   LibraryMedia.ps1                    arte, detalhe, ratings (refresh + rating principal), trailers, reparação do histórico
-  LibraryMatch.ps1                    Fix match: série e ordem dos episódios no TMDB, tvshow.nfo e pedido às TVs (1.5.84)
+  LibraryMatch.ps1                    Fix match: série e ordem dos episódios no TMDB, tvshow.nfo e pedido às TVs (1.5.84);
+                                      episódio de cada ficheiro, nomes novos, desfazer, Sonarr e episódios não reconhecidos (1.5.85)
   ManualDownloads.ps1                 Downloads > Add a download: torrents pelo Radarr/Sonarr, vídeos com yt-dlp, alojamentos pelo JDownloader
   Sync-KodiBackups.ps1                agente do PC (tarefa agendada a cada 15 min e no arranque, como SYSTEM)
   Backup- / Restore- / Uninstall-KodiSharedServer.ps1
@@ -95,7 +96,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `tasks` | leases do update/clean coordenado |
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
 | `trailer_choice` | trailers escolhidos, por id TMDB |
-| `match_requests` | pedidos "Fix match" do PC e o que a TV respondeu (1.5.84) |
+| `match_requests` | pedidos "Fix match" do PC e o que a TV respondeu (1.5.84); `renames`: ficheiros a que o PC mudou o nome (1.5.85) |
 | `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
 | `activity` | histórico |
 | `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
@@ -133,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.84 (add-on 1.5.84, setup 1.5.84).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.85 (add-on 1.5.85, setup 1.5.85).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -236,7 +237,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 19. **Fix match** (`LibraryMatch.ps1` no PC, `rematch.py` na TV, 1.5.84). O PC só escreve o `tvshow.nfo` e um pedido em
     `match_requests`; quem mexe na biblioteca é o Kodi de uma TV (`VideoLibrary.RefreshTVShow` com `refreshepisodes`).
     - O `tvshow.nfo` tem só o endereço do TMDB, com `/episode_group/<id>` quando a ordem não é a do TMDB, e nada depois.
-    - O número do episódio vem do nome do ficheiro. Não se renomeiam ficheiros: escolhe-se a ordem que bate certo.
+    - O número do episódio vem só do nome do ficheiro. Primeiro escolhe-se a ordem que bate certo; os ficheiros que
+      sobram mudam de número no nome (1.5.85), sempre depois de o utilizador confirmar e com desfazer. Nada automático.
+    - Mudar nomes é tudo ou nada (`Invoke-RenamePlan`), e o pedido fica gravado (`preparing`) antes do primeiro ficheiro.
+    - O visto e o ponto de retoma estão na tabela `files` do Kodi, pelo nome: a TV muda lá o nome (`move_files`) antes do
+      refresh. O PC só lê essa tabela.
+    - Os pedidos com nomes novos esperam como `waiting` e não `pending`: um add-on 1.5.84 pegaria neles e perdia o visto.
+    - O Sonarr procura os ficheiros pelo nome: deixa-se de monitorizar só esses episódios **antes** de mudar o nome.
     - O refresh apaga e recria a série (id novo) e conta para a salvaguarda: séries maiores do que o limite são
       recusadas. Não usar `allow_mass_delete` para isto.
     - Durante o refresh a TV fica com os leases de `scan` e `clean` (`borrow_lease`), para que nenhuma TV, mesmo com um
@@ -245,8 +252,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 
 ## Pendentes
 
-- **Fix match (1.5.84):** por confirmar com o MariaDB, o Kodi e o TMDB reais (só testado com respostas simuladas e na
-  demo). Primeiro caso: "One Hundred Years of Solitude".
+- **Fix match (1.5.84 e 1.5.85):** por confirmar com o MariaDB, o Kodi, o TMDB e o Sonarr reais (só testado com
+  respostas simuladas e na demo). Primeiro caso: "One Hundred Years of Solitude" (S02E02 a S02E07 e S01E16).
 
 - **Séries sem episódios (1.5.82):** por confirmar com o MariaDB e o Kodi reais (só testado com respostas simuladas).
 

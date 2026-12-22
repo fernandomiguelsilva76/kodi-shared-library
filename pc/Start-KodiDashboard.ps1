@@ -397,7 +397,7 @@ function Read-Json($Ctx) {
 }
 
 function Invoke-Action([string]$Path, $Body) {
-    if ($Demo -and $Path -eq '/api/match/apply') { return @{ ok = $true; request = 1; message = 'Demo: a TV would now read the show again.' } }
+    if ($Demo -and $Path -in '/api/match/apply', '/api/match/undo') { return @{ ok = $true; request = 1; message = 'Demo: a TV would now read the show again.' } }
     if ($Demo) { Start-Sleep -Milliseconds 600; return @{ ok = $true; message = "Demo: '$Path' would run now." } }
     switch ($Path) {
         '/api/backup-now' {
@@ -459,7 +459,8 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/ratings/main' { return @{ ok = $true; message = (Save-MainRating ([string]$Body.main)) } }
         '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
-        '/api/match/apply' { return (Set-ShowMatch ([int]$Body.id) ([string]$Body.tmdb) ([string]$Body.group)) }
+        '/api/match/apply' { return (Set-ShowMatch ([int]$Body.id) ([string]$Body.tmdb) ([string]$Body.group) @($Body.files) ($Body.sonarr -ne $false)) }
+        '/api/match/undo' { return (Undo-ShowMatch ([int]$Body.id)) }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
     }
@@ -743,10 +744,14 @@ function Get-Data([string]$Path, $Req) {
             if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
             return $(if ($Demo) { Get-DemoMatchOrders ([string]$q['tmdb']) } else { Get-MatchOrders $id ([string]$q['tmdb']) })
         }
+        '/api/match/unmatched' {
+            if ($ReadOnlyServer) { return $NotFound }
+            return ,@($(if ($Demo) { [pscustomobject]@{ id = '2'; title = 'One Hundred Years of Solitude'; files = @('One Hundred Years of Solitude - S01E16 - WEBDL-1080p.mkv') } } else { Get-UnmatchedEpisodes }))
+        }
         '/api/match/status' {
             $id = 0
             if ($ReadOnlyServer -or -not [int]::TryParse("$($q['request'])", [ref]$id) -or $id -le 0) { return $NotFound }
-            if ($Demo) { return [ordered]@{ id = $id; status = 'done'; result = '16 episodes in the library.'; by = 'KODI SALA'; new_id = '2'; mins = 0 } }
+            if ($Demo) { return [ordered]@{ id = $id; status = 'done'; result = '7 episodes in the library.'; by = 'KODI SALA'; new_id = '2'; mins = 0 } }
             $r = Get-LastMatchRequest "id = $id"
             return $(if ($r) { $r } else { $NotFound })
         }

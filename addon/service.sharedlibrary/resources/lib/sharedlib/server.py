@@ -662,21 +662,21 @@ def expire_matches(conn):
 
 
 def next_match(conn, db_name):
-    rows = conn.query("SELECT id, show_id, path, title, tmdb_id FROM kodi_shared.match_requests "
-                      "WHERE status = 'pending' AND db_name = %s ORDER BY id LIMIT 1", (db_name,))
+    rows = conn.query("SELECT * FROM kodi_shared.match_requests "     # renames only exists since schema 11
+                      "WHERE status IN ('pending', 'waiting') AND db_name = %s ORDER BY id LIMIT 1", (db_name,))
     return rows[0] if rows else None
 
 
 def claim_match(conn, request_id, device_id, name):
     """True when this TV got it (one atomic UPDATE, so two TVs never run the same request)."""
     conn.query("UPDATE kodi_shared.match_requests SET status = 'running', device_id = %s, run_by = %s, "
-               "started_at = NOW() WHERE id = %s AND status = 'pending'", (device_id, name[:128], int(request_id)))
+               "started_at = NOW() WHERE id = %s AND status IN ('pending', 'waiting')", (device_id, name[:128], int(request_id)))
     return conn.affected_rows == 1
 
 
 def finish_match(conn, request_id, ok, result, new_show_id=None):
     conn.query("UPDATE kodi_shared.match_requests SET status = %s, result = %s, new_show_id = %s, done_at = NOW() "
-               "WHERE id = %s AND status IN ('pending', 'running')",
+               "WHERE id = %s AND status IN ('pending', 'waiting', 'running')",
                ('done' if ok else 'failed', result[:255], new_show_id, int(request_id)))
 
 
@@ -717,6 +717,24 @@ def watched_files(conn, db_name, show_id):
     return conn.query("SELECT p.strPath AS path, f.strFilename AS file, f.playCount AS plays, f.lastPlayed AS last "
                       "FROM {0}.episode e JOIN {0}.files f ON f.idFile = e.idFile JOIN {0}.`path` p ON p.idPath = f.idPath "
                       "WHERE e.idShow = %s AND f.playCount > 0".format(db_q), (int(show_id),))
+
+
+def move_files(conn, db_name, renames):
+    """The PC renamed these files ([{path, old, new}]): Kodi's record of each one (watched, resume point, date added)
+    gets the new name, so Kodi finds it when it reads the folder again. Returns how many."""
+    db_q = quote_ident(db_name)
+
+    def find(path, name):
+        return conn.scalar("SELECT f.idFile FROM {0}.files f JOIN {0}.`path` p ON p.idPath = f.idPath "
+                           "WHERE p.strPath = %s AND f.strFilename = %s LIMIT 1".format(db_q), (path, name))
+    found = [(r, find(r['path'], r['old']), find(r['path'], r['new'])) for r in renames]
+    moving = {old for _, old, _ in found if old}
+    n = 0
+    for r, old, there in found:
+        if old and (not there or there in moving):      # else Kodi already has a record with the new name
+            conn.query('UPDATE {0}.files SET strFilename = %s WHERE idFile = %s'.format(db_q), (r['new'], int(old)))
+            n += 1
+    return n
 
 
 def restore_watched(conn, db_name, rows):

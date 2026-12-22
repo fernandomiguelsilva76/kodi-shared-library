@@ -1,6 +1,7 @@
 """Offline tests: MySQL client (against a fake server), XML editing and guard logic.
 Run: python -m unittest discover -s tests -v
 """
+import json
 import os
 import socket
 import struct
@@ -1372,12 +1373,12 @@ class RematchTests(unittest.TestCase):
         return conn, ran
 
     def test_claims_only_when_it_is_safe(self):
-        pending = ("status = 'pending' AND db_name", [self.REQUEST])
+        pending = ("IN ('pending', 'waiting') AND db_name", [self.REQUEST])
         show = ('tvshowlinkpath', [{'id': '12', 'tmdb': '1', 'episodes': '8'}])
         limits = ('guard_config', [{'tbl': 'episode', 'max_deletes': '200', 'used': '0'}])
         conn, ran = self._start(pending, show, limits)
         self.assertEqual(ran, ['3'])
-        self.assertIn("status = 'pending'", conn.sent("SET status = 'running'")[0])      # atomic: one TV gets it
+        self.assertIn("status IN ('pending', 'waiting')", conn.sent("SET status = 'running'")[0])      # atomic: one TV gets it
         self.assertEqual(self._start()[1], [])                                           # nothing asked
         for refused in ("WHERE task = 'clean' AND (", "WHERE task = 'scan' AND (", "SET status = 'running'"):
             conn, ran = self._start(pending, show, limits, (refused, 0))                 # busy, or another TV got it
@@ -1423,6 +1424,35 @@ class RematchTests(unittest.TestCase):
         self.assertIn("it\\'s.mkv", put_back)
         self.assertTrue(conn.sent('log_activity'))
         self.assertEqual(len(conn.sent('SET lease_owner = NULL')), 2)        # scan and clean are free again
+
+    RENAMES = {'undo': False, 'sonarr': [9], 'files': [
+        {'dir': 'Season 01/', 'old': 'S - S01E16.mkv', 'new': 'S - S02E08.mkv', 'video': True, 'plays': 1, 'last': '2026-12-01 21:00:00'},
+        {'dir': 'Season 01/', 'old': 'S - S01E16.srt', 'new': 'S - S02E08.srt', 'video': False, 'plays': 0, 'last': ''}]}
+
+    def test_renamed_files_keep_what_kodi_knows(self):
+        from sharedlib import rematch
+        self.assertEqual(rematch.renamed_files(self.REQUEST), [])            # setup before schema 11, or nothing renamed
+        self.assertEqual(rematch.renamed_files(dict(self.REQUEST, renames=None)), [])
+        request = dict(self.REQUEST, renames=json.dumps(self.RENAMES))
+        files = rematch.renamed_files(request)
+        self.assertEqual([f['path'] for f in files], [self.REQUEST['path'] + 'Season 01/'])     # the video only
+        conn = self.Conn([("strFilename = 'S - S01E16.mkv'", [{'idFile': '70'}])])
+        watched = rematch._watched(conn, 'myvideos131', request, files)
+        moved = conn.sent('SET strFilename')
+        self.assertEqual(moved, ["UPDATE `myvideos131`.files SET strFilename = 'S - S02E08.mkv' WHERE idFile = 70"])
+        self.assertLess(conn.sql.index(moved[0]), conn.sql.index(conn.sent('playCount > 0')[0]))
+        self.assertEqual(watched[-1]['file'], 'S - S02E08.mkv')              # also when a clean removed the old record
+        self.assertEqual(watched[-1]['plays'], 1)
+
+    def test_move_files(self):
+        def move(found, *pairs):
+            conn = self.Conn([("strFilename = '%s'" % n, [{'idFile': str(i)}]) for n, i in found.items()])
+            n = server.move_files(conn, 'myvideos131', [{'path': 'p/', 'old': a, 'new': b} for a, b in pairs])
+            return n, [q.split('SET ')[1] for q in conn.sent('SET strFilename')]
+        self.assertEqual(move({'a': 1}, ('a', 'b')), (1, ["strFilename = 'b' WHERE idFile = 1"]))
+        self.assertEqual(move({'a': 1, 'b': 2}, ('a', 'b')), (0, []))        # Kodi already knows the new name
+        self.assertEqual(move({}, ('a', 'b')), (0, []))                      # it was never in the library
+        self.assertEqual(move({'a': 1, 'b': 2}, ('a', 'b'), ('b', 'a'))[0], 2)       # two files swap numbers
 
     def test_failures_are_reported_and_closing_kodi_is_not(self):
         conn, _ = self._run([None], rpc_error='Invalid params')

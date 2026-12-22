@@ -132,6 +132,10 @@ CREATE TABLE IF NOT EXISTS match_requests (
   result       VARCHAR(255) NULL,
   KEY k_status (status)
 ) ENGINE=InnoDB;
+-- Files the PC renamed for the request (schema 11), as JSON: the TV gives what Kodi knows of them (watched, resume
+-- point) to the new names. These requests wait as 'waiting', which add-ons before 1.5.85 do not look for.
+ALTER TABLE match_requests
+  ADD COLUMN IF NOT EXISTS renames MEDIUMTEXT CHARACTER SET utf8mb4 NULL;
 
 -- (removals are in delete_log). Filled by triggers on the video database through log_activity,
 -- by the TVs and by the PC. Kept for a year.
@@ -275,7 +279,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '10') ON DUPLICATE KEY UPDATE v = '10';
+INSERT INTO meta (k, v) VALUES ('schema_version', '11') ON DUPLICATE KEY UPDATE v = '11';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

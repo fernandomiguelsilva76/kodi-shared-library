@@ -3,7 +3,11 @@
 
 The PC wrote the right series (and episode order) in the show's tvshow.nfo; here Kodi is asked to read the show
 again (VideoLibrary.RefreshTVShow with its episodes). Kodi answers at once and works in the background, so the
-result is read from the library: the folder gets a new show, with the series asked for."""
+result is read from the library: the folder gets a new show, with the series asked for.
+
+Kodi takes the episode number from the file name only, so the PC may have renamed files: what Kodi knows of them
+(watched, resume point) is given to the new names first."""
+import json
 import threading
 import time
 
@@ -21,6 +25,26 @@ TASKS = ('clean', 'scan')   # kept from every TV (also on older add-ons) while K
 def _return_tasks(conn, device_id):
     for task in TASKS:
         server.return_lease(conn, task, device_id)
+
+
+def renamed_files(request):
+    """The videos the PC renamed, with Kodi's folder: [{path, old, new, plays, last}]."""
+    data = json.loads(request.get('renames') or '{}')
+    return [{'path': request['path'] + (f.get('dir') or ''), 'old': f['old'], 'new': f['new'],
+             'plays': int(f.get('plays') or 0), 'last': f.get('last') or None}
+            for f in data.get('files') or [] if f.get('video')]
+
+
+def _watched(conn, db, request, renames):
+    """What was watched, by the names the files have now. Kodi's own record goes along with the new name; what the PC
+    saw when it renamed them is for the case where a library clean got there first."""
+    if renames:
+        try:
+            server.move_files(conn, db, renames)
+        except server.MySQLError as e:
+            kodi.log('Fix match: Kodi keeps the old file names (%s)' % e, xbmc.LOGWARNING)
+    return (list(server.watched_files(conn, db, request['show_id']))
+            + [{'path': r['path'], 'file': r['new'], 'plays': r['plays'], 'last': r['last']} for r in renames if r['plays']])
 
 
 def outcome(request, show, settled):
@@ -70,7 +94,7 @@ def run(request, db, device_id, abort):
     """abort(seconds) waits and returns True when Kodi is closing."""
     try:
         with server.connect(actions.current_cfg()) as conn:
-            watched = server.watched_files(conn, db, request['show_id'])
+            watched = _watched(conn, db, request, renamed_files(request))
         kodi.log('Fix match: refreshing "%s" as TMDB %s' % (request['title'], request['tmdb_id']))
         try:
             kodi.rpc('VideoLibrary.RefreshTVShow', {'tvshowid': int(request['show_id']), 'ignorenfo': False,

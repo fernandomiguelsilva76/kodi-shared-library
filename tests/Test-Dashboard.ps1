@@ -273,7 +273,13 @@ foreach ($t in @(@('Show - S01E09 - Title', 'S01E09'), @('show.s1e2.1080p', 'S01
         if ($Sql -match '^SHOW TABLES') { return ,@(,@('match_requests')) }
         if ($Sql -match "^SELECT IFNULL\(v\.c00") { return ,@(,@('Solitude', $script:mt.path, $script:mt.episodes, $script:mt.folders, '207333', $script:mt.scraper)) }
         if ($Sql -match 'guard_config') { return ,@(,@('200', $script:mt.allowed)) }
-        if ($Sql -match '^SELECT id, status') { if ($script:mt.status) { return ,@(,@('4', $script:mt.status, '', 'KODI SALA', '', '1')) }; return ,@() }
+        if ($Sql -match '^SELECT id, CASE status') { if ($script:mt.status) { return ,@(,@('4', $script:mt.status, '', 'KODI SALA', '', '1', '207333', '')) }; return ,@() }
+        if ($Sql -match '^SELECT HEX') { return ,@(,@("$($script:mt.renames)")) }
+        if ($Sql -match 'f\.playCount') { return ,$script:mt.watched }
+        if ($Sql -match 'np_updated') { return ,@(,@('KODI SALA', "$($script:mt.playing)")) }
+        if ($Sql -match "task = 'scan'") { return ,@(,@($script:mt.scan)) }
+        if ($Sql -match '^SELECT strPath, strFileName FROM') { return ,@(2..7 | ForEach-Object { ,@('nfs://pc/x/MEDIA/SERIES/Two Ways/Season 01/', ('Solitude - S02E{0:00}.mkv' -f $_)) }) }
+        if ($Sql -match '^SELECT v\.idShow') { return ,@(,@('7', 'Solitude', $script:mt.path)) }
         if ($Sql -match 'FROM kodi_shared\.clients') { return ,@(@('KODI SALA', $script:MatchAddon, '1'), @('KODI PAIS', '1.5.20', '1'), @('OFF', '9.0.0', '0')) }
         if ($Sql -match 'INSERT INTO kodi_shared\.match_requests') { if ($script:mt.newId) { return ,@(,@($script:mt.newId)) }; return ,@() }
         return ,@()
@@ -281,10 +287,11 @@ foreach ($t in @(@('Show - S01E09 - Title', 'S01E09'), @('show.s1e2.1080p', 'S01
     function Invoke-Tmdb([string]$Path) {
         switch -Regex ($Path) {
             '^/tv/207333/episode_groups$' { return [pscustomobject]@{ results = @([pscustomobject]@{ id = '6a7364220da84991ce9c8198'; name = 'Absolute' }) } }
-            '^/tv/episode_group/' { return [pscustomobject]@{ groups = @([pscustomobject]@{ order = 1; episodes = @(0..15 | ForEach-Object { [pscustomobject]@{ order = $_; name = "Chapter $($_ + 1)" } }) }) } }
-            '^/tv/207333(\?append_to_response=season/1)?$' {
-                return [pscustomobject]@{ id = 207333; name = 'Solitude'; original_name = 'Soledad'; first_air_date = '2024-12-11'; number_of_seasons = 2; number_of_episodes = 16; poster_path = '/p.jpg'
-                    'season/1' = [pscustomobject]@{ episodes = @(1..8 | ForEach-Object { [pscustomobject]@{ season_number = 1; episode_number = $_; name = "Chapter $_" } }) } } }
+            '^/tv/episode_group/' { return [pscustomobject]@{ groups = @([pscustomobject]@{ order = 1; episodes = @(0..15 | ForEach-Object { [pscustomobject]@{ order = $_; name = "Chapter $($_ + 1)"; id = 1000 + $_ + 1 } }) }) } }
+            '^/tv/207333(\?append_to_response=season/1,season/2)?$' {
+                return [pscustomobject]@{ id = 207333; name = 'Solitude'; original_name = 'Soledad'; first_air_date = '2024-12-11'; number_of_seasons = 2; number_of_episodes = 16; poster_path = '/p.jpg'; seasons = @([pscustomobject]@{ season_number = 1 }, [pscustomobject]@{ season_number = 2 })
+                    'season/1' = [pscustomobject]@{ episodes = @(1..8 | ForEach-Object { [pscustomobject]@{ season_number = 1; episode_number = $_; name = "Chapter $_"; id = 1000 + $_ } }) }
+                    'season/2' = [pscustomobject]@{ episodes = @(9..16 | ForEach-Object { [pscustomobject]@{ season_number = 2; episode_number = $_ - 8; name = "Chapter $_"; id = 1000 + $_ } }) } } }
             '^/search/tv\?query=Solitude&first_air_date_year=2024$' { return [pscustomobject]@{ results = @([pscustomobject]@{ id = 207333; name = 'Solitude'; original_name = 'Solitude'; first_air_date = '' }) } }
             default { throw "unexpected TMDB call $Path" }
         }
@@ -333,6 +340,100 @@ foreach ($t in @(@('Show - S01E09 - Title', 'S01E09'), @('show.s1e2.1080p', 'S01
     if (-not $n.ours -or $n.group -ne $good -or [IO.File]::ReadAllText("$dir\tvshow.nfo") -cne "https://www.themoviedb.org/tv/207333/episode_group/$good") { Write-Host 'FAIL tvshow.nfo with an episode order'; $script:fail++ }
     $ReadOnlyServer = $true
     foreach ($ep in '/api/match', '/api/match/search', '/api/match/orders', '/api/match/status') { if ((Get-Data $ep $Req) -ne $NotFound) { Write-Host "FAIL $ep must not exist on the phone"; $script:fail++ } }
+    $ReadOnlyServer = $false
+    # ---- numbers of two conventions in one folder: each file gets its own episode
+    foreach ($t in @(@('Show - S01E16 - TBA.mkv', 2, 8, 'Show - S02E08 - TBA.mkv'), @('Show.s1e2.1080p.mkv', 1, 3, 'Show.S01E03.1080p.mkv'), @('Show 1x03 x.mkv', 2, 1, 'Show S02E01 x.mkv'), @('Show the end.mkv', 2, 8, 'Show the end S02E08.mkv'))) {
+        $got = Get-EpisodeFileName $t[0] $t[1] $t[2]
+        if ($got -cne $t[3]) { Write-Host "FAIL Get-EpisodeFileName $($t[0]) -> $got"; $script:fail++ }
+    }
+    $two = "$tmp\MEDIA\SERIES\Two Ways"
+    New-Item -ItemType Directory -Force -Path "$two\Season 01" | Out-Null
+    $sub = "$two\Season 01"; $e16 = "Solitude [x] - S01E16 - TBA"; $e08 = "Solitude [x] - S02E08 - TBA"
+    foreach ($n in (2..7 | ForEach-Object { 'Solitude - S02E{0:00}.mkv' -f $_ })) { [IO.File]::WriteAllText("$sub\$n", $n) }
+    foreach ($n in '.mkv', '.pt.srt', '.nfo', '-thumb.jpg') { [IO.File]::WriteAllText("$sub\$e16$n", "e16$n") }
+    [IO.File]::WriteAllText("$sub\Notes S01E16.txt", 'x')
+    $script:mt.path = 'nfs://pc/x/MEDIA/SERIES/Two Ways/'; $script:mt.sql = @(); $script:mt.arr = @(); $script:mt.sonarrDown = $false; $script:mt.playing = ''; $script:mt.renames = ''
+    $script:mt.watched = @(,@('nfs://pc/x/MEDIA/SERIES/Two Ways/Season 01/', "$e16.mkv", '1', '2026-12-01 21:00:00'))
+    function Get-DashConfig { [pscustomobject]@{ shares = @("$tmp\MEDIA"); tmdb = [pscustomobject]@{ key = ('a' * 32) }; sonarr = [pscustomobject]@{ url = 'http://x'; key = 'k' } } }
+    function Invoke-Arr([string]$Service, [string]$Path, [string]$Method = 'GET', $Body = $null, [int]$TimeoutSec = 8) {
+        if ($script:mt.sonarrDown) { throw 'no answer' }
+        if ($Method -eq 'PUT') { $script:mt.arr += "$($Body.episodeIds -join ',')=$($Body.monitored)"; return }
+        switch -Regex ($Path) {
+            '/series$' { [pscustomobject]@{ id = 3; path = "$two" }; return }
+            '/episodefile\?seriesId=3$' { [pscustomobject]@{ id = 50; path = "$sub\$e16.mkv" }; [pscustomobject]@{ id = 51; path = "$sub\Solitude - S02E02.mkv" }; return }
+            '/episode\?seriesId=3$' { [pscustomobject]@{ id = 900; monitored = $true; episodeFileId = 50 }; [pscustomobject]@{ id = 901; monitored = $true; episodeFileId = 51 }; return }
+        }
+    }
+    function Sent-Renames { $x = @($script:mt.sql | Where-Object { $_ -match "FROM_BASE64\('([^']+)'\)" })[-1]; if (-not $x) { return $null }
+        [void]($x -match "FROM_BASE64\('([^']+)'\)"); $script:mt.renames = ([BitConverter]::ToString([Convert]::FromBase64String($Matches[1])) -replace '-', '')
+        return ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Matches[1])) | ConvertFrom-Json) }
+    function Names { return (@(Get-ChildItem -LiteralPath $sub -File | ForEach-Object { $_.Name } | Sort-Object) -join '|') }
+    $before = Names
+    $o = Get-MatchOrders 7 '207333'
+    $own = $o.orders[0]; $r16 = @($own.rows | Where-Object { $_.code -eq 'S01E16' })[0]
+    if ($own.group -ne '' -or $own.matched -ne 6 -or $r16.to -ne 'S02E08' -or $r16.to_title -ne 'Chapter 16' -or $r16.why -notmatch 'Absolute' -or @($own.rows | Where-Object { $_.to }).Count -ne 1 -or $own.list.Count -ne 16) { Write-Host "FAIL per-file suggestion: $(ConvertTo-Json $own.rows -Compress)"; $script:fail++ }
+    $abs = $o.orders[1]
+    if (@($abs.rows | ForEach-Object { "$($_.code)>$($_.to)" }) -join ' ' -notmatch 'S02E02>S01E10' -or @($abs.rows | Where-Object { $_.to }).Count -ne 6) { Write-Host "FAIL suggestions in the absolute order: $(ConvertTo-Json $abs.rows -Compress)"; $script:fail++ }
+    # by the title in the name; and never two files for one episode
+    $list = @((New-OrderEpisode 1 1 'Episode 1' '1'), (New-OrderEpisode 1 2 "The Queen's Caf$([char]0xE9)" '2'), (New-OrderEpisode 1 3 'It Rained' '3'))
+    $fs = @('Show S01E01 The Queens Cafe 1080p.mkv', 'Show S05E09 It.Rained.mkv', 'Show S06E09 It Rained.mkv', 'Show S01E01E02.mkv') | ForEach-Object { [pscustomobject]@{ name = $_; rel = $_; numbers = (Get-EpisodeNumbers $_) } }
+    $ord = @(New-MatchOrder '' 'x' 1 3 $list $fs); Add-MatchSuggestions $ord $fs
+    $list2 = @((New-OrderEpisode 1 1 'Episode 1' '1'), (New-OrderEpisode 1 2 "The Queen's Caf$([char]0xE9)" '2'), (New-OrderEpisode 1 3 'It Rained' '3'))
+    $ord2 = @(New-MatchOrder '' 'x' 1 3 $list2 @($fs[0..1])); Add-MatchSuggestions $ord2 @($fs[0..1])
+    if ((@($ord[0].rows | ForEach-Object { $_.to }) -join ',') -ne ',,,' -or (@($ord2[0].rows | ForEach-Object { $_.to }) -join ',') -ne 'S01E02,S01E03') { Write-Host "FAIL suggestions by title: $(@($ord[0].rows | ForEach-Object { $_.to }) -join ',') / $(@($ord2[0].rows | ForEach-Object { $_.to }) -join ',')"; $script:fail++ }
+
+    # refusals and failures change nothing
+    $fix = @([pscustomobject]@{ rel = "Season 01\$e16.mkv"; code = 'S02E08' })
+    Bad 'a file outside the folder' { Set-ShowMatch 7 '207333' '' @([pscustomobject]@{ rel = '..\x.mkv'; code = 'S02E08' }) } 'files in this folder changed'
+    Bad 'a bad number' { Set-ShowMatch 7 '207333' '' @([pscustomobject]@{ rel = $fix[0].rel; code = '..\S02E08' }) } 'Unknown episode number'
+    Bad 'an episode another file has' { Set-ShowMatch 7 '207333' '' @([pscustomobject]@{ rel = $fix[0].rel; code = 'S02E07' }) } 'Two files would be S02E07'
+    $script:mt.playing = 'Solitude S02E03 - x'; Bad 'a show being played' { Set-ShowMatch 7 '207333' '' $fix } 'is playing this show'; $script:mt.playing = ''
+    $script:mt.sonarrDown = $true; Bad 'Sonarr off' { Set-ShowMatch 7 '207333' '' $fix } 'Sonarr did not answer'; $script:mt.sonarrDown = $false
+    $script:mt.newId = ''; Bad 'a request that was not saved' { Set-ShowMatch 7 '207333' '' $fix } 'could not be saved'; $script:mt.newId = '5'
+    if (($script:mt.arr -join ' ') -ne '900=False 900=True') { Write-Host "FAIL Sonarr was not put back: $($script:mt.arr -join ' ')"; $script:fail++ }
+    $lock = [IO.File]::Open("$sub\$e16.pt.srt", 'Open', 'Read', 'None')
+    try { Bad 'a file in use' { Set-ShowMatch 7 '207333' '' $fix } 'being played' } finally { $lock.Close() }
+    if ((Names) -cne $before -or (Test-Path -LiteralPath "$two\tvshow.nfo") -or -not ($script:mt.sql | Where-Object { $_ -match "SET status = 'failed', renames = NULL" })) { Write-Host "FAIL a refused rename left something: $(Names)"; $script:fail++ }
+
+    # the fix: video, subtitles, .nfo and picture; the TV learns the names and what was watched
+    $script:mt.sql = @(); $script:mt.arr = @()
+    Set-ShowMatch 7 '207333' '' $fix | Out-Null
+    $s = Sent-Renames; $v = @($s.files | Where-Object { $_.video })
+    if ((Names) -cne ($before -replace [regex]::Escape($e16), $e08 -split '\|' | Sort-Object | ForEach-Object -Begin { $a = @() } -Process { $a += $_ } -End { $a -join '|' })) { Write-Host "FAIL names after the fix: $(Names)"; $script:fail++ }
+    if ($v.Count -ne 1 -or $v[0].dir -ne 'Season 01/' -or $v[0].old -cne "$e16.mkv" -or $v[0].new -cne "$e08.mkv" -or $v[0].plays -ne 1 -or $v[0].last -ne '2026-12-01 21:00:00' -or @($s.files).Count -ne 4 -or "$($s.sonarr)" -ne '900' -or ($script:mt.arr -join ' ') -ne '900=False') { Write-Host "FAIL what the TV gets: $(ConvertTo-Json $s -Compress -Depth 4)"; $script:fail++ }
+    $order = @($script:mt.sql | Where-Object { $_ -match "^INSERT.*'preparing'|SET status = 'waiting'" })
+    if ($order.Count -ne 2 -or $order[0] -notmatch 'INSERT' -or ($order -join '') -match '"') { Write-Host "FAIL rename request: $($order -join ' / ')"; $script:fail++ }
+    if (@($script:mt.sql | Where-Object { $_ -match '(?i)\bDELETE\b|UPDATE myvideos' }).Count) { Write-Host 'FAIL the per-file fix changed Kodi data from the PC'; $script:fail++ }
+
+    # a second change before a TV ran the first one keeps the first name Kodi knows, and what was watched
+    $script:mt.status = 'pending'; $script:mt.sql = @(); $script:mt.watched = @()
+    Set-ShowMatch 7 '207333' '' @([pscustomobject]@{ rel = "Season 01\$e08.mkv"; code = 'S02E09' }) | Out-Null
+    $s = Sent-Renames; $v = @($s.files | Where-Object { $_.video })
+    if ($v.Count -ne 1 -or $v[0].old -cne "$e16.mkv" -or $v[0].new -notmatch 'S02E09' -or $v[0].plays -ne 1) { Write-Host "FAIL two changes in a row: $(ConvertTo-Json $s -Compress -Depth 4)"; $script:fail++ }
+    # undo, after a TV finished
+    $script:mt.status = 'done'; $script:mt.sql = @(); $script:mt.arr = @()
+    $i = Get-MatchInfo 7
+    if ($i.renamed -ne 1 -or -not $i.sonarr) { Write-Host "FAIL undo is not offered: $($i.renamed)"; $script:fail++ }
+    Undo-ShowMatch 7 | Out-Null
+    $s = Sent-Renames
+    if ((Names) -cne $before -or -not $s.undo -or ($script:mt.arr -join ' ') -ne '900=True') { Write-Host "FAIL undo: $(Names) $($script:mt.arr -join ' ')"; $script:fail++ }
+    if ((Get-MatchInfo 7).renamed -ne 0) { Write-Host 'FAIL undo offered again'; $script:fail++ }
+    Bad 'a second undo' { Undo-ShowMatch 7 } 'no names to put back'
+    # two files that swap numbers
+    $script:mt.status = ''; $script:mt.renames = ''
+    Set-ShowMatch 7 '207333' '' @([pscustomobject]@{ rel = 'Season 01\Solitude - S02E02.mkv'; code = 'S02E03' }, [pscustomobject]@{ rel = 'Season 01\Solitude - S02E03.mkv'; code = 'S02E02' }) $false | Out-Null
+    if ((Names) -cne $before -or [IO.File]::ReadAllText("$sub\Solitude - S02E02.mkv") -ne 'Solitude - S02E03.mkv') { Write-Host "FAIL swap: $(Names)"; $script:fail++ }
+
+    # episodes Kodi did not recognize: only the ones already there at the last library update
+    $script:mt.scan = (Get-Date).AddHours(1).ToString('yyyy-MM-dd HH:mm:ss'); $script:unmatched = $null
+    $u = ConvertTo-Json -InputObject (Get-Data '/api/match/unmatched' $Req) -Depth 4 -Compress
+    if ($u -notmatch '^\[\{"id":"7","title":"Solitude","files":\["Solitude \[x\] - S01E16 - TBA.mkv"\]\}\]$') { Write-Host "FAIL unmatched episodes: $u"; $script:fail++ }
+    $script:mt.scan = (Get-Date).AddMinutes(-1).ToString('yyyy-MM-dd HH:mm:ss'); $script:unmatched = $null
+    $u = ConvertTo-Json -InputObject (Get-Data '/api/match/unmatched' $Req) -Depth 4 -Compress
+    if ($u -ne '[]') { Write-Host "FAIL a new file counted as unmatched: $u"; $script:fail++ }
+    foreach ($d in (Get-DemoMatchOrders '207333').orders) { if ($d.rows.Count -ne 7) { Write-Host 'FAIL demo orders'; $script:fail++ } }
+    $ReadOnlyServer = $true
+    if ((Get-Data '/api/match/unmatched' $Req) -ne $NotFound) { Write-Host 'FAIL unmatched must not exist on the phone'; $script:fail++ }
     $ReadOnlyServer = $false
 }
 $Req.QueryString = @{ days = '90'; group = 'all'; q = '' }

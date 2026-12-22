@@ -84,6 +84,7 @@
   .health.warn { background: var(--warn-soft); color: var(--warn); }
   .health.bad { background: var(--bad-soft); color: var(--bad); }
   .health strong { display: block; font-size: 14px; }
+  .health li { margin: 4px 0; }
   .health ul { margin: 4px 0 0; padding-left: 18px; color: var(--ink-2); }
   .health .msg { color: var(--ink-2); }
 
@@ -279,7 +280,8 @@
   .fixm legend { padding: 0; } .fixm .status { white-space: normal; }
   .fixm .ord { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; flex-wrap: wrap; }
   .fixm .ord:has(:checked) { border-color: var(--brand); }
-  .fixm .files { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .fixm .files select { width: 100%; min-width: 180px; } .fixm .files .changed td { background: var(--warn-soft); }
+  .fixm .files { max-height: 340px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
   .fixm .files td, .fixm .files th { padding: 7px 12px; font-size: 13px; } .fixm .files td:first-child { word-break: break-word; }
   @media (max-width: 640px) {
     .trthumb { width: 100px; } .trlist { grid-template-columns: minmax(0, 1fr); }
@@ -803,6 +805,20 @@ async function act(btn, path, body, after) {
 }
 
 /* ---------- what needs attention ---------- */
+// Episodes in the folders that Kodi did not recognize, asked for after the page is up (it reads the folders).
+let unmatched = [];
+const umKey = u => u.id + '|' + [].concat(u.files).join('|');
+const umIgnored = () => { try { return JSON.parse(localStorage.getItem('ksl-unmatched') || '[]'); } catch (e) { return []; } };
+async function loadUnmatched() {
+  if (READONLY) return;
+  try { const r = await api('/api/match/unmatched'); if (r && r.ok === false) return; unmatched = [].concat(r || []); renderHealthBox(); } catch (e) { }
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-umfix], [data-umskip]'); if (!b) return;
+  if (b.dataset.umfix) { await openTitle('tvshow:' + b.dataset.umfix); const m = $('#mtOpen'); if (m) { m.click(); $('#mtBox').scrollIntoView({block: 'start'}); } return; }
+  const u = unmatched.find(x => x.id === b.dataset.umskip);
+  if (u) { try { localStorage.setItem('ksl-unmatched', JSON.stringify(umIgnored().concat(umKey(u)).slice(-200))); } catch (er) { } renderHealthBox(); }
+});
 function problems(d) {
   const out = [], b = d.backups, g = d.guard;
   if (b.agent_mins === '' || b.agent_mins === null || +b.agent_mins > 40)
@@ -814,7 +830,21 @@ function problems(d) {
   if (g.allowed) out.push(['warn', `Mass removals are allowed until ${g.allow_until}.`]);
   if (+g.blocked_30d) out.push(['warn', `${+g.blocked_30d === 1 ? 'A mass removal was' : g.blocked_30d + ' mass removals were'} blocked in the last 30 days. Nothing was deleted.`]);
   if (!d.library) out.push(['warn', 'No library yet: set up a TV first.']);
+  const skip = umIgnored();
+  unmatched.filter(u => !skip.includes(umKey(u))).slice(0, 5).forEach(u => { const n = [].concat(u.files).length;
+    out.push(['warn', `${u.title}: Kodi did not recognize ${n} episode ${n === 1 ? 'file' : 'files'}.`,
+      `<button type="button" class="btn sm" data-umfix="${esc(u.id)}" aria-label="Fix ${esc(u.title)}">Fix</button> <button type="button" class="btn sm" data-umskip="${esc(u.id)}" aria-label="Ignore ${esc(u.title)}">Ignore</button>`]); });
   return out;
+}
+
+function renderHealthBox() {
+  if (!data) return;
+  const p = problems(data), level = p.some(x => x[0] === 'bad') ? 'bad' : p.length ? 'warn' : 'ok';
+  $('#health').className = 'health ' + level;
+  const html = level === 'ok'
+    ? `<svg class="i"><use href="#i-check"/></svg><div><strong>Everything is working</strong><span class="msg">TVs, safeguards and backups are all fine.</span></div>`
+    : `<svg class="i"><use href="#i-alert"/></svg><div><strong>${p.length === 1 ? 'One thing needs attention' : p.length + ' things need attention'}</strong><ul>${p.map(x => `<li>${esc(x[1])}${x[2] ? ' ' + x[2] : ''}</li>`).join('')}</ul></div>`;
+  if ($('#health').dataset.h !== html) { $('#health').innerHTML = html; $('#health').dataset.h = html; }   // a button there keeps the focus
 }
 
 function render() {
@@ -828,11 +858,7 @@ function render() {
   $('#refresh').title = `Updated at ${d.server.now.slice(11)}. Refresh now`;
   $('#demo').hidden = !d.server.demo;
 
-  const p = problems(d), level = p.some(x => x[0] === 'bad') ? 'bad' : p.length ? 'warn' : 'ok';
-  $('#health').className = 'health ' + level;
-  $('#health').innerHTML = level === 'ok'
-    ? `<svg class="i"><use href="#i-check"/></svg><div><strong>Everything is working</strong><span class="msg">TVs, safeguards and backups are all fine.</span></div>`
-    : `<svg class="i"><use href="#i-alert"/></svg><div><strong>${p.length === 1 ? 'One thing needs attention' : p.length + ' things need attention'}</strong><ul>${p.map(x => `<li>${esc(x[1])}</li>`).join('')}</ul></div>`;
+  renderHealthBox();
 
   const on = d.clients.filter(isOn).length;
   const kpi = (icon, label, value, hint, meter) => `<div class="card kpi"><div class="label"><svg class="i"><use href="#${icon}"/></svg>${label}</div>
@@ -858,7 +884,7 @@ function render() {
     `Last watched ${String(r.last).slice(0, 16)}`)).join('');
   $('#navTvs').textContent = `${on}/${d.clients.length}`;
   $('#navBk').textContent = b.copies.length;
-  $('#navBk').className = 'badge' + (p.some(x => /backup/i.test(x[1])) ? ' bad' : '');
+  $('#navBk').className = 'badge' + (problems(d).some(x => /backup/i.test(x[1])) ? ' bad' : '');
 
   /* TVs */
   // The add-on (1.5.61+) sends its network check as one "Network: ..." segment of its status; shown in its own column.
@@ -1741,6 +1767,7 @@ async function mtStart(id) {
   const i = mine.info, notes = [].concat(i.notes || []);
   if (!i.has_key) { box.innerHTML = '<p class="muted">Add your TMDB key in Settings (TMDB and ratings) to fix a match.</p>'; return; }
   box.innerHTML = `<div class="fixm"><div id="mtStatus" role="status"></div>
+    ${i.renamed && i.request.status !== 'running' ? `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span class="muted">The last fix gave ${mtPlural(i.renamed, 'file')} another number.</span><button type="button" class="btn sm" id="mtUndo">Put the old ${i.renamed === 1 ? 'name' : 'names'} back</button></div>` : ''}
     ${i.too_big ? `<div class="health warn"><svg class="i"><use href="#i-alert"/></svg><div><strong>This show has ${esc(i.episodes)} episodes</strong><span class="msg">Kodi removes them and adds them again, and the safeguard does not allow that many at once. On the TVs page choose "Allow a mass removal for 15 min", then come back here.</span></div></div>` : ''}
     <div><p class="section-title">1. Series</p><div id="mtSeries"></div>
       <div id="mtFind" hidden><form id="mtForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div class="field" style="flex:1;min-width:200px"><label for="mtQ">Name of the series</label>
@@ -1783,27 +1810,63 @@ async function mtOrders(tmdb) {
   mine.group = pick.group;
   box.innerHTML = `<fieldset><legend class="section-title">2. Episode order</legend>${mine.orders.map((o, n) => `<label class="ord"><input type="radio" name="mtOrd" value="${n}"${o === pick ? ' checked' : ''}>
       <span style="flex:1;min-width:150px"><span class="strong">${esc(o.name)}</span> <span class="muted">${mtPlural(o.seasons, 'season')}, ${mtPlural(o.episodes, 'episode')}</span></span>
-      ${used(o) ? '<span class="badge brand">In use</span>' : ''}<span class="badge ${o.total && o.matched === o.total ? 'ok' : 'warn'}">${o.matched} of ${mtPlural(o.total, 'file')} match</span></label>`).join('')}</fieldset>
+      ${used(o) ? '<span class="badge brand">In use</span>' : ''}<span class="badge ${o.total && o.matched === o.total ? 'ok' : 'warn'}">${o.matched} of ${mtPlural(o.total, 'file')} match</span>${mtSuggested(o) ? `<span class="badge brand">${mtSuggested(o)} suggested</span>` : ''}</label>`).join('')}</fieldset>
     <div id="mtFiles" style="margin-top:12px"></div>
+    ${i.sonarr ? `<label id="mtSonarrRow" style="display:flex;gap:8px;align-items:flex-start;margin-top:12px"><input type="checkbox" id="mtSonarr" checked>
+      <span>Stop Sonarr from downloading the renamed episodes again<span class="muted" style="display:block;font-size:12px">Sonarr stops monitoring only those episodes: it shows them as missing and does not look for better versions.</span></span></label>` : ''}
     <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px"><button type="button" class="btn primary" id="mtGo">Fix match</button>
-      <span class="muted" style="flex:1;min-width:220px">No file is renamed and what you watched is kept. The show leaves the TVs for a minute or two while Kodi reads it again.</span></div>`;
+      <span class="muted" style="flex:1;min-width:220px" id="mtNote" role="status"></span></div>`;
+  mine.codes = {}; mine.open = '';
   mtFiles();
 }
-function mtFiles() {
-  const o = mt.orders.find(x => x.group === mt.group), rows = [].concat(o.rows || []), none = rows.filter(x => !x.ok).length;
-  $('#mtFiles').innerHTML = rows.length ? `${none ? `<p style="margin:0 0 8px"><span class="status warn">${mtPlural(none, 'file')} without a match in this order: Kodi will not show ${none === 1 ? 'it' : 'them'}.</span></p>` : ''}
-    <div class="files" tabindex="0" role="region" aria-label="Files and their episodes"><table><thead><tr><th>File</th><th>Number</th><th>Episode</th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.file)}</td>
-    <td class="nowrap">${esc(x.code || '–')}</td><td>${x.ok ? esc(x.title) : '<span class="status warn">No match</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">There are no video files in this folder.</p>';
-  $('#mtGo').disabled = !o.matched || mt.info.too_big || !!mt.busy;
+const mtSuggested = o => [].concat(o.rows || []).filter(x => x.to).length;
+const mtOrder = () => mt.orders.find(x => x.group === mt.group);
+// The episode a file will have: what was picked here, else the suggestion, else the number it has now.
+const mtCode = x => mt.codes[x.rel] !== undefined ? mt.codes[x.rel] : x.to || x.code;
+function mtFiles(focus) {
+  const o = mtOrder(), rows = [].concat(o.rows || []), list = [].concat(o.list || []), title = {}, uses = {};
+  list.forEach(e => { title[e.code] = e.title; });
+  rows.forEach(x => mtCode(x).split(' + ').forEach(c => { if (c) uses[c] = (uses[c] || 0) + 1; }));
+  // the ones to look at come first
+  const state = rows.filter(x => x.to || !x.ok).concat(rows.filter(x => !x.to && x.ok)).map(x => { const code = mtCode(x), changed = code !== x.code;
+    return {x, code, changed, ok: changed || x.ok, twice: changed && uses[code] > 1}; });
+  const none = state.filter(r => !r.ok).length, changed = state.filter(r => r.changed).length, twice = state.some(r => r.twice);
+  const cell = r => {
+    const {x, code} = r;
+    if (mt.open === x.rel) return `<select data-mtcode="${esc(x.rel)}" aria-label="Episode of ${esc(x.file)}"><option value="${esc(x.code)}">${x.code ? `${esc(x.code)}: keep the number it has` : 'No episode'}${x.ok ? '' : ' (not in the library)'}</option>
+      ${list.filter(e => e.code !== x.code).map(e => `<option value="${esc(e.code)}"${e.code === code ? ' selected' : ''}>${esc(e.code)} ${esc(e.title)}${uses[e.code] && e.code !== code ? ' (another file has it)' : ''}</option>`).join('')}</select>`;
+    return `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:120px">${r.ok ? `<span class="strong">${esc(code)}</span> ${esc(r.changed ? title[code] || '' : x.title)}` : '<span class="status warn">No match</span>'}
+      ${r.twice ? '<span class="status bad" style="display:flex">Two files for this episode</span>' : ''}
+      ${r.changed ? `<span class="muted" style="display:block;font-size:12px">${x.code ? 'was ' + esc(x.code) : 'had no number'}${code === x.to ? `, suggested by ${esc(x.why)}` : ''}</span>` : ''}</span>
+      ${x.fixed ? '' : `<button type="button" class="btn sm" data-mtchange="${esc(x.rel)}" aria-label="Change the episode of ${esc(x.file)}">Change</button>`}</div>`;
+  };
+  mt.drawing = true;
+  $('#mtFiles').innerHTML = rows.length ? `${none ? `<p style="margin:0 0 8px"><span class="status warn">${mtPlural(none, 'file')} without a match: Kodi will not show ${none === 1 ? 'it' : 'them'}. Choose the episode with Change, or another order.</span></p>` : ''}
+    <div class="files" tabindex="0" role="region" aria-label="Files and their episodes"><table><thead><tr><th style="width:50%">File</th><th>Episode</th></tr></thead><tbody>${state.map(r => `<tr${r.changed ? ' class="changed"' : ''}><td>${esc(r.x.file)}</td><td>${cell(r)}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">There are no video files in this folder.</p>';
+  mt.drawing = false;
+  $('#mtNote').textContent = twice ? 'Two files cannot be the same episode.' : (changed ? `${mtPlural(changed, 'file')} on this PC ${changed === 1 ? 'gets' : 'get'} the new number in the name, with the subtitles; you can put the old names back. ` : 'No file is renamed. ')
+    + 'What you watched is kept. The show leaves the TVs for a minute or two while Kodi reads it again.';
+  if ($('#mtSonarrRow')) $('#mtSonarrRow').style.display = changed ? 'flex' : 'none';
+  $('#mtGo').textContent = changed ? `Rename ${mtPlural(changed, 'file')} and fix` : 'Fix match';
+  $('#mtGo').disabled = !state.some(r => r.ok) || twice || mt.info.too_big || !!mt.busy;
+  if (focus) { const f = [...document.querySelectorAll('#mtFiles [data-mtcode], #mtFiles [data-mtchange]')].find(e => (e.dataset.mtcode || e.dataset.mtchange) === focus); if (f) f.focus(); }
 }
 async function mtApply() {
   const mine = mt, b = $('#mtGo');
   b.disabled = true; b.textContent = 'Saving…';
   try {
-    const r = await mtApi('/api/match/apply', {id: +mine.id, tmdb: mine.tmdb, group: mine.group});
+    const r = await mtApi('/api/match/apply', {id: +mine.id, tmdb: mine.tmdb, group: mine.group, sonarr: !$('#mtSonarr') || $('#mtSonarr').checked,
+      files: [].concat(mtOrder().rows || []).filter(x => mtCode(x) !== x.code).map(x => ({rel: x.rel, code: mtCode(x)}))});
+    unmatched = unmatched.filter(u => u.id !== String(mine.id)); renderHealthBox();
     if (mt === mine) { mtFollow(r.request); $('#mtStatus').scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
   } catch (e) { if (mt === mine) { $('#mtStatus').innerHTML = `<span class="status bad">Not saved</span> <span class="muted">${esc(e.message)}</span>`; $('#mtStatus').scrollIntoView({block: 'nearest', behavior: 'smooth'}); } }
-  finally { if (mt === mine) { b.textContent = 'Fix match'; mtFiles(); } }
+  finally { if (mt === mine) mtFiles(); }
+}
+async function mtUndo(b) {
+  const mine = mt, label = b.textContent;
+  b.disabled = true; b.textContent = 'Putting them back…';
+  try { const r = await mtApi('/api/match/undo', {id: +mine.id}); if (mt === mine) { toast(r.message); mtStart(mine.id); } }
+  catch (e) { toast(e.message); b.disabled = false; b.textContent = label; }
 }
 async function mtFollow(request) {
   const mine = mt; mine.busy = true; clearTimeout(mtTimer);
@@ -1814,7 +1877,7 @@ async function mtFollow(request) {
   const tvs = mine.info.tvs || {}, on = [].concat(tvs.on || []), box = $('#mtStatus');
   let html;
   if (r && r.status === 'done') {
-    toast('Match fixed: ' + r.result); titles.tvshows = null; load().catch(() => {}); loadTitles().catch(() => {}); loadHistory().catch(() => {});
+    toast('Match fixed: ' + r.result); titles.tvshows = null; load().catch(() => {}); loadTitles().catch(() => {}); loadHistory().catch(() => {}); loadUnmatched();
     if (/^\d+$/.test(r.new_id)) openTitle('tvshow:' + r.new_id);
     return;
   }
@@ -1829,15 +1892,19 @@ async function mtFollow(request) {
   if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }   // announced only when it changes
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('#mtOpen, #mtOther, #mtGo, [data-mtpick]');
+  const b = e.target.closest('#mtOpen, #mtOther, #mtGo, #mtUndo, [data-mtpick], [data-mtchange]');
   if (!b || !b.closest('#detailDlg')) return;
   if (b.id === 'mtOpen') { b.hidden = true; mtStart(b.dataset.id); }
   else if (b.id === 'mtOther') { $('#mtFind').hidden = false; $('#mtQ').focus(); $('#mtQ').select(); }
   else if (b.id === 'mtGo') mtApply();
+  else if (b.id === 'mtUndo') mtUndo(b);
+  else if (b.dataset.mtchange) { mt.open = b.dataset.mtchange; mtFiles(mt.open); }
   else mtOrders(b.dataset.mtpick);
 });
 document.addEventListener('submit', e => { if (e.target.id === 'mtForm') { e.preventDefault(); mtSearch(); } });
-document.addEventListener('change', e => { if (e.target.name === 'mtOrd') { mt.group = mt.orders[+e.target.value].group; mtFiles(); } });
+document.addEventListener('change', e => { if (e.target.name === 'mtOrd') { mt.group = mt.orders[+e.target.value].group; mt.codes = {}; mt.open = ''; mtFiles(); }
+  if (e.target.dataset.mtcode) { mt.codes[e.target.dataset.mtcode] = e.target.value; mtFiles(e.target.dataset.mtcode); } });
+document.addEventListener('focusout', e => { if (mt && !mt.drawing && e.target.dataset && e.target.dataset.mtcode && mt.open === e.target.dataset.mtcode && document.hasFocus()) { mt.open = ''; setTimeout(() => { if (mt && mt.orders && !mt.open) { const a = document.activeElement; mtFiles(a && a.dataset ? a.dataset.mtchange : ''); } }); } });
 // Closing the details stops a playing preview.
 $('#detailDlg').addEventListener('close', () => { mt = null; clearTimeout(mtTimer); $('#detailBody').innerHTML = ''; });
 document.addEventListener('click', e => {
@@ -1855,7 +1922,7 @@ const markDirty = () => { formDirty = true; $('#bkSave').disabled = false; $('#b
 $('#bkSave').onclick = e => act(e.currentTarget, '/api/settings', {enabled: $('#bkEnabled').checked, time: $('#bkTime').value, keep: +$('#bkKeep').value},
   () => { formDirty = false; $('#bkSave').disabled = true; });
 $('#bkNow').onclick = e => act(e.currentTarget, '/api/backup-now', {});
-$('#refresh').onclick = () => { titles = {movies: null, tvshows: null}; load().then(() => Promise.all([loadTitles(), loadHistory()])).catch(e => toast('Error: ' + e.message)); };
+$('#refresh').onclick = () => { titles = {movies: null, tvshows: null}; load().then(() => Promise.all([loadTitles(), loadHistory(), loadUnmatched()])).catch(e => toast('Error: ' + e.message)); };
 $('#stop').onclick = e => act(e.currentTarget, '/api/stop', {}, () => {
   document.body.innerHTML = '<main style="max-width:560px;margin:80px auto;padding:24px"><h1 style="font-size:20px">Dashboard stopped</h1><p class="muted">Open it again from the Start menu: Kodi Shared Library Dashboard.</p></main>'; });
 $('#allow').onclick = e => confirm('Allow removing many items for the next 15 minutes, on every TV?') && act(e.currentTarget, '/api/allow', {minutes: 15});
@@ -1956,8 +2023,9 @@ if (!READONLY) {
   setInterval(() => checkUpdate(false), 30 * 60000);
 }
 
-load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig(), checkUpdate(false)]))
+load().then(() => Promise.all([loadTitles(), loadHistory(), loadStats(), loadArr(), loadCleanup(), loadConfig(), checkUpdate(false), loadUnmatched()]))
   .catch(e => { $('#sub').textContent = 'Error: ' + e.message; });
+setInterval(() => { if (!document.hidden) loadUnmatched(); }, 900000);
 setInterval(() => { if (!document.hidden && !$('#restoreDlg').open) { load().catch(() => {}); loadHistory().catch(() => {}); } }, 60000);
 
 // Keep the PC dashboard running while this page is open, also in a background tab (it stops an hour after the
