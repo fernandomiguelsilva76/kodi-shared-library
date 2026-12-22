@@ -1332,6 +1332,215 @@ class MenuTests(unittest.TestCase):
             kodi.state, kodi.kodi_version, kodi.device_name = saved_k
 
 
+class EmptyShowsConn(object):
+    """The library (shows: id -> title, folder), the removals recorded and the lease, as the server would answer."""
+    def __init__(self, shows, log=(), used=0, limit=5, lease=1, refuses=()):
+        self.shows, self.log, self.used, self.limit, self.lease = dict(shows), list(log), used, limit, lease
+        self.refuses, self.affected_rows, self.sql = refuses, 0, []
+
+    def query(self, sql, params=None):
+        self.sql.append(sql)
+        if 'GROUP_CONCAT' in sql:
+            return [{'idShow': str(i), 'title': t, 'paths': p} for i, (t, p) in sorted(self.shows.items())]
+        if "tbl = 'episode'" in sql:
+            return [{'info': i, 'since': d, 'days': str(n)} for i, d, n in self.log]
+        if 'guard_config' in sql:
+            return [{'max_deletes': str(self.limit), 'window_min': '30'}]
+        self.affected_rows = self.lease if 'lease_owner = %s, lease_until' in sql else 1
+        return []
+
+    def scalar(self, sql, params=None):
+        self.sql.append(sql)
+        if "tbl = 'tvshow'" in sql:
+            return str(self.used)
+        if 'WHERE idShow' in sql:
+            return '1' if params[0] in self.shows else '0'
+        return None
+
+
+class EmptyShowsTests(unittest.TestCase):
+    ROOT = 'nfs://pc/tv/'
+
+    def setUp(self):
+        from sharedlib import actions, emptyshows, kodi, xmlfiles as xf
+        self.es, self.kodi = emptyshows, kodi
+        vfs = sys.modules['xbmcvfs']
+        saved = (kodi.load_json, kodi.save_json, kodi.rpc, kodi.log, kodi.device_name, xf.read_video_sources,
+                 actions.sources_path, server.log_event, getattr(vfs, 'exists', None))
+
+        def restore():
+            (kodi.load_json, kodi.save_json, kodi.rpc, kodi.log, kodi.device_name, xf.read_video_sources,
+             actions.sources_path, server.log_event, vfs.exists) = saved
+        self.addCleanup(restore)
+        self.file, self.folders, self.events, self.removed = {}, set(), [], []
+        kodi.load_json = lambda name, default=None: dict(self.file) or default
+        kodi.save_json = lambda name, data: self.file.update(data)
+        kodi.log = lambda *a, **k: None
+        kodi.device_name = lambda: 'SALA'
+        xf.read_video_sources = lambda path: [{'name': 'TV', 'path': self.ROOT}]
+        actions.sources_path = lambda: ''
+        server.log_event = lambda conn, kind, item, detail='': self.events.append((kind, item))
+        vfs.exists = lambda p: p in self.folders
+
+    def _library(self, n=6, **kw):
+        conn = EmptyShowsConn({i: ('Show %d' % i, self.ROOT + 'Show %d/' % i) for i in range(1, n + 1)}, **kw)
+
+        def rpc(method, params=None):
+            i = params['tvshowid']
+            if method == 'VideoLibrary.RemoveTVShow':
+                self.removed.append(i)
+                if i not in conn.refuses:
+                    del conn.shows[i]
+                    conn.used += 1
+                return 'OK'
+            return {'tvshowdetails': {'title': conn.shows[i][0], 'episode': self.episodes.get(i, 0)}}
+        self.episodes = {}
+        self.kodi.rpc = rpc
+        return conn
+
+    def _choose(self, conn, *ids):
+        self.es.enqueue([{'id': i, 'title': conn.shows[i][0]} for i in ids])
+
+    def _run(self, conn, auto=False, ok=lambda: True):
+        return self.es.run(conn, 'myvideos131', 'dev1', ok, auto)
+
+    def test_date_comes_from_the_last_episode_removed(self):
+        conn = EmptyShowsConn({1: ('Dark', 'a\nb'), 2: ('Dark Matter', 'c'), 3: ('No record', '')}, log=[
+            ('ksl-guard-v2 | Dark Matter S01E02 - Trip S01E01', '2026-11-20', 32),
+            ('ksl-guard-v2 | dark S03E08', '2026-10-01', 82),
+            ('ksl-guard-v2 | Dark S01E01 - Secrets', '2026-09-01', 112), ('ksl-guard-v1', '2026-08-01', 143)])
+        shows = {s['title']: s for s in server.empty_shows(conn, 'myvideos131')}
+        self.assertEqual((shows['Dark']['since'], shows['Dark']['days'], shows['Dark']['paths']),
+                         ('2026-10-01', 82, ['a', 'b']))
+        self.assertEqual(shows['Dark Matter']['days'], 32)
+        self.assertEqual((shows['No record']['days'], shows['No record']['paths']), (None, []))
+        self.assertEqual([s['title'] for s in self.es.due(shows.values(), 60)], ['Dark'])   # no date: never automatic
+        self.assertEqual(self.es.due(shows.values(), 0), [])
+
+    def test_folder_state(self):
+        sources = [{'path': 'nfs://PC/tv'}]
+        self.folders = {'nfs://pc/tv/Here/', 'nfs://pc/tv/'}
+        for paths, state in ((['nfs://pc/tv/Gone/'], 'gone'), (['nfs://pc/tv/Here/'], 'present'),
+                             (['nfs://pc/tv/Gone/', 'nfs://pc/tv/Here/'], 'present'), (['nfs://pc/tv/'], 'outside'),
+                             (['nfs://pc/tv2/Gone/'], 'outside'), ([], 'outside')):
+            self.assertEqual(self.es.folder_state(paths, sources), state, paths)
+
+    def test_a_few_at_a_time_until_the_queue_is_empty(self):
+        conn = self._library(6)
+        self._choose(conn, 1, 2, 3, 4, 5, 6)
+        removed, failed, more = self._run(conn)
+        self.assertEqual((len(removed), failed, more), (4, [], True))
+        self.assertEqual(self._run(conn), ([], [], True))             # nothing left in this half hour
+        conn.used = 0
+        self.assertEqual(self._run(conn), (['Show 5', 'Show 6'], [], False))
+        self.assertEqual((self.file['queue'], conn.shows), ([], {}))
+        self.assertEqual([k for k, _ in self.events], ['cleanup', 'cleanup'])
+        self.assertFalse([q for q in conn.sql if 'allow_mass_delete' in q])
+
+    def test_stays_under_the_limit_set_on_the_server(self):
+        for used, limit, left in ((0, 5, 4), (3, 5, 1), (9, 5, 0), (0, 3, 2), (0, 1, 0), (0, 50, 4)):
+            self.assertEqual(server.show_removals_left(EmptyShowsConn({}, used=used, limit=limit), 4), left)
+
+    def test_kept_when_anything_does_not_fit(self):
+        conn = self._library(3)
+        self._choose(conn, 1, 2, 3)
+        self.assertEqual(self._run(conn, ok=lambda: False), ([], [], True))     # a source does not answer
+        answers = [True, False]
+        self.assertEqual(self._run(conn, ok=lambda: answers.pop(0)), ([], [], True))    # stopped answering meanwhile
+        self.assertEqual(len(self.file['queue']), 3)                    # still waiting for a better moment
+        conn.lease = 0
+        self.assertEqual(self._run(conn), ([], [], True))               # another TV is cleaning
+        conn.lease = 1
+        self.folders = {self.ROOT + 'Show 1/'}                          # the folder is back
+        self.episodes = {2: 1}                                          # Kodi has an episode of it now
+        conn.shows[3] = ('Renamed', self.ROOT + 'Show 3/')              # the number is another show now
+        self.assertEqual(self._run(conn), ([], [], False))
+        self.assertEqual((self.removed, self.file['queue']), ([], []))
+
+    def test_a_refused_removal_is_noticed(self):
+        conn = self._library(2, refuses=(1,))
+        self._choose(conn, 1, 2)
+        self.assertEqual(self._run(conn), ([], ['Show 1'], False))      # Kodi said OK, the show is still there
+        self.assertEqual([q['id'] for q in self.file['queue']], [2])
+        self.assertTrue([q for q in conn.sql if 'lease_owner = NULL' in q])     # the lease is always given back
+
+    def test_automatic_only_when_on_and_old_enough(self):
+        log = [('ksl-guard-v2 | Show 1 S01E01', '2026-11-01', 51), ('ksl-guard-v2 | Show 2 S01E01', '2026-12-10', 12)]
+        conn = self._library(3, log=log)
+        self.assertEqual(self._run(conn, auto=True), ([], [], False))   # off by default
+        self.es.save(days=30)
+        self.assertEqual(self._run(conn, auto=False), ([], [], False))
+        self.assertEqual(self._run(conn, auto=True), (['Show 1'], [], False))
+        self.file['days'] = 7                                           # not one of the choices
+        self.assertEqual(self.es.load()['days'], 0)
+
+    def test_service_looks_once_after_each_clean(self):
+        from sharedlib import service_main
+        saved = (server.last_finished, server.lease_active, server.video_db_name, self.es.run, self.kodi.kodi_version)
+        calls, clean, result = [], ['2026-12-22 04:00:00'], [([], [], False)]
+        try:
+            server.last_finished = lambda conn, task: clean[0]
+            server.lease_active = lambda conn, task: False
+            server.video_db_name = lambda *a: 'myvideos131'
+            self.kodi.kodi_version = lambda: ('21.2', 21)
+            self.es.run = lambda conn, db, owner, ok, auto: calls.append(auto) or result[0]
+            svc = service_main.Service()
+            svc.remove_empty_shows(None, 'dev1')
+            self.assertEqual(calls, [])                                 # off and nothing chosen: nothing is asked
+            self.es.save(days=30)
+            result[0] = (['A'], [], True)
+            svc.remove_empty_shows(None, 'dev1')
+            result[0] = ([], [], False)
+            svc.remove_empty_shows(None, 'dev1')                        # some were left: goes on
+            svc.remove_empty_shows(None, 'dev1')                        # done until the next clean
+            self.assertEqual(calls, [True, True])
+            clean[0] = '2026-12-23 04:00:00'
+            result[0] = ([], ['B'], False)
+            self.assertRaises(RuntimeError, svc.remove_empty_shows, None, 'dev1')   # reported to the PC
+            self.es.save(queue=[{'id': 1, 'title': 'C'}])
+            svc.remove_empty_shows(None, 'dev1')                        # refused: waits half an hour
+            self.assertEqual(calls, [True, True, True])
+        finally:
+            (server.last_finished, server.lease_active, server.video_db_name, self.es.run,
+             self.kodi.kodi_version) = saved
+
+    def test_screen_choice(self):
+        from sharedlib import actions
+        gui = sys.modules['xbmcgui']
+        saved = (getattr(gui, 'Dialog', None), self.kodi.yesno, self.kodi.ok, actions._item)
+        shown, asked, said = {}, [], []
+
+        class Dialog(object):
+            def multiselect(self, heading, options, preselect=None, useDetails=False):
+                shown.update(options=options, preselect=preselect)
+                return [0, 1]
+
+            def select(self, heading, options, preselect=-1):
+                shown['days'] = options
+                return 1
+        shows = [{'id': 1, 'title': 'Old', 'since': '2026-11-01', 'days': 51},
+                 {'id': 2, 'title': 'Recent', 'since': '2026-12-21', 'days': 1},
+                 {'id': 3, 'title': 'Unknown', 'since': None, 'days': None}]
+        try:
+            gui.Dialog = Dialog
+            actions._item = lambda label, label2, icon, poster=None: (label, label2)
+            self.kodi.ok = said.append
+            self.kodi.yesno = lambda msg, **k: asked.append(msg) or len(asked) > 1
+            actions._choose_empty_days()
+            self.assertEqual((self.es.load()['days'], len(said)), (0, 1))       # not before the first choice by hand
+            actions._choose_empty_shows(shows)
+            self.assertEqual(shown['preselect'], [0])                           # only empty for 30 days or more
+            self.assertEqual(shown['options'][1], ('Recent', 'Empty since 2026-12-21 (1 day)'))
+            self.assertEqual(self.es.load()['queue'], [])                       # answered Cancel
+            actions._choose_empty_shows(shows)
+            self.assertEqual([q['id'] for q in self.es.load()['queue']], [1, 2])
+            self.assertIn('these 2 TV shows', asked[1])
+            actions._choose_empty_days()
+            self.assertEqual(self.es.load()['days'], 30)
+        finally:
+            gui.Dialog, self.kodi.yesno, self.kodi.ok, actions._item = saved
+
+
 class NetworkStatusTests(unittest.TestCase):
     def test_status_text_and_old_default_moves_to_automatic(self):
         from sharedlib import kodi, netcheck, service_main

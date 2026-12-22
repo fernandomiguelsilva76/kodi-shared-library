@@ -52,6 +52,7 @@ addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependência
     server.py         tudo o que fala com o MariaDB (sem imports do Kodi; testável) e o SQL dos triggers
     mysql.py          cliente MySQL mínimo em Python puro
     kodi.py           wrappers da API do Kodi (JSON-RPC, diálogos, now playing)
+    emptyshows.py     séries que ficaram na biblioteca sem episódios (1.5.82): quais, estado da pasta, remoção aos poucos
     library.py        biblioteca local: watched state, definições de conteúdo, contagem de títulos
     xmlfiles.py       edição segura de advancedsettings.xml / sources.xml (.bak + escrita atómica)
     discovery.py      encontra o kodi-shared-library.json na partilha NFS
@@ -129,7 +130,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.81 (add-on 1.5.81, setup 1.5.75).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.82 (add-on 1.5.82, setup 1.5.75).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -216,7 +217,19 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     séries e de temporadas demoravam 55 a 90 ms no servidor e o Kodi repete as mesmas consultas; qualquer escrita
     numa tabela invalida o que estava guardado dela.
 
+17. **Séries sem episódios** (`emptyshows.py`, add-on 1.5.82). O clean do Kodi 21 apaga o hash da pasta da série quando
+    lhe retira os episódios e depois só verifica pastas com hash: a série fica com 0 episódios para sempre.
+    - Só sai uma série sem episódios **e** sem pasta, dentro de uma fonte partilhada que responde (verificado antes e
+      depois). Com a pasta presente, mesmo vazia, o Kodi volta a adicioná-la.
+    - Remove-se pelo Kodi da TV (`VideoLibrary.RemoveTVShow`), nunca pelo PC. O Kodi responde OK mesmo quando o trigger
+      recusa: confirmar sempre na base de dados.
+    - No máximo 4 por 30 minutos e sempre uma abaixo do limite da salvaguarda. Não usar `allow_mass_delete` para isto.
+    - A data vem de `delete_log` (último episódio removido com o nome da série). Sem data, nunca é automático.
+    - O lease do `clean` é só emprestado (`borrow_lease`), para não contar como um clean feito.
+
 ## Pendentes
+
+- **Séries sem episódios (1.5.82):** por confirmar com o MariaDB e o Kodi reais (só testado com respostas simuladas).
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
   modo demo. Em especial:

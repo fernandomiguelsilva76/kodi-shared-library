@@ -430,6 +430,72 @@ def task_status(conn):
                       "FROM kodi_shared.tasks ORDER BY task")
 
 
+def borrow_lease(conn, task, owner, lease_minutes=5):
+    """Keeps the other TVs from running the task for a moment, without counting as a run of it."""
+    conn.query("UPDATE kodi_shared.tasks SET lease_owner = %s, lease_until = NOW() + INTERVAL %s MINUTE "
+               "WHERE task = %s AND " + LEASE_FREE, (owner, int(lease_minutes), task))
+    return conn.affected_rows == 1
+
+
+def return_lease(conn, task, owner):
+    conn.query("UPDATE kodi_shared.tasks SET lease_owner = NULL, lease_until = NULL "
+               "WHERE task = %s AND lease_owner = %s", (task, owner))
+
+
+def last_finished(conn, task):
+    return conn.scalar("SELECT last_finished FROM kodi_shared.tasks WHERE task = %s", (task,))
+
+
+# -- TV shows with no episodes (see emptyshows.py) ----------------------------------
+_EMPTY_SHOWS = ("FROM {db}.tvshow s WHERE IFNULL(s.c00, '') <> '' "
+                "AND NOT EXISTS (SELECT 1 FROM {db}.episode e WHERE e.idShow = s.idShow)")
+_EPISODE_INFO = re.compile(r'^(.*?) S[\d?]+E[\d?]+(?: - .*)?$', re.DOTALL)
+
+
+def empty_shows_count(conn, db_name):
+    return int(conn.scalar('SELECT COUNT(*) ' + _EMPTY_SHOWS.format(db=quote_ident(db_name))) or 0)
+
+
+def empty_shows(conn, db_name):
+    """TV shows with no episodes in the library: [{id, title, paths, since, days}], by title. since/days come from the
+    last removal recorded for an episode of the show (kept for a year); None when there is no record."""
+    db_q = quote_ident(db_name)
+    shows = {}
+    for r in conn.query('SELECT s.idShow, s.c00 AS title, (SELECT GROUP_CONCAT(p.strPath SEPARATOR \'\\n\') FROM '
+                        '{db}.tvshowlinkpath l JOIN {db}.path p ON p.idPath = l.idPath WHERE l.idShow = s.idShow) AS paths '
+                        .format(db=db_q) + _EMPTY_SHOWS.format(db=db_q) + ' ORDER BY s.c00'):
+        shows[int(r['idShow'])] = {'id': int(r['idShow']), 'title': r['title'], 'since': None, 'days': None,
+                                   'paths': [p for p in (r['paths'] or '').split('\n') if p]}
+    if not shows:
+        return []
+    # Matched here and not in SQL: Kodi's tables and ours can have different collations.
+    last = {}
+    for r in conn.query("SELECT info, LEFT(ts, 10) AS since, TIMESTAMPDIFF(DAY, ts, NOW()) AS days "
+                        "FROM kodi_shared.delete_log WHERE tbl = 'episode' AND blocked = 0 ORDER BY ts DESC"):
+        m = _EPISODE_INFO.match(clean_info(r['info']))
+        if m:
+            last.setdefault(m.group(1).strip().lower(), (r['since'], int(r['days'])))
+    for s in shows.values():
+        s['since'], s['days'] = last.get(s['title'].strip().lower(), (None, None))
+    return list(shows.values())
+
+
+def show_exists(conn, db_name, show_id):
+    return bool(int(conn.scalar('SELECT COUNT(*) FROM %s.tvshow WHERE idShow = %%s' % quote_ident(db_name),
+                                (int(show_id),)) or 0))
+
+
+def show_removals_left(conn, most):
+    """How many TV shows can be removed now without reaching the mass-delete limit: at most `most` per window, and
+    always one less than the limit, so a normal clean meanwhile still has room."""
+    limit, window = 5, 30
+    for r in conn.query("SELECT max_deletes, window_min FROM kodi_shared.guard_config WHERE tbl = 'tvshow'"):
+        limit, window = int(r['max_deletes']), int(r['window_min'])
+    used = conn.scalar("SELECT COUNT(*) FROM kodi_shared.delete_log WHERE tbl = 'tvshow' AND blocked = 0 "
+                       "AND ts > NOW() - INTERVAL %s MINUTE", (window,))
+    return max(0, min(most, limit - 1) - int(used or 0))
+
+
 # -- dashboard ------------------------------------------------------------------
 ONLINE_MINUTES = 12   # a TV whose service checked in within this time counts as "on"
 

@@ -6,7 +6,7 @@ import time
 import xbmc
 import xbmcvfs
 
-from . import actions, discovery, kodi, library, netcheck, server, xmlfiles
+from . import actions, discovery, emptyshows, kodi, library, netcheck, server, xmlfiles
 from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
@@ -46,6 +46,8 @@ class Service(xbmc.Monitor):
         self.waited_for_network = False
         self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
         self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
+        self.empty_checked = None      # the last clean after which the empty TV shows were looked at
+        self.empty_retry_at = 0.0      # a removal was refused: try again after this
         self.last_problems = []        # sent again with the status outside the 5-minute check-in
 
     # -- Kodi callbacks ---------------------------------------------------
@@ -370,6 +372,35 @@ class Service(xbmc.Monitor):
             hours = kodi.CLEAN_HOURS[min(max(kodi.setting_int("clean_interval", 1), 0), len(kodi.CLEAN_HOURS) - 1)]
             if server.try_acquire(conn, 'clean', owner, name, hours * 60):
                 self.start_task(conn, 'clean', owner)
+                return
+        self.remove_empty_shows(conn, owner)
+
+    def remove_empty_shows(self, conn, owner):
+        """TV shows with no episodes: the ones chosen on this TV, a few at each check-in, and (when turned on) after
+        each clean the ones empty for long enough. See emptyshows.py."""
+        saved = emptyshows.load()
+        if not (saved['queue'] or saved['days']) or time.time() < self.empty_retry_at:
+            return
+        if server.lease_active(conn, 'scan'):
+            return
+        last_clean = server.last_finished(conn, 'clean')
+        auto = bool(saved['days']) and last_clean is not None and last_clean != self.empty_checked
+        if not (saved['queue'] or auto):
+            return
+        db = server.video_db_name(conn, kodi.kodi_version()[1], kodi.VIDEO_DB_VERSIONS)
+        if not db:
+            return
+        removed, failed, more = emptyshows.run(
+            conn, db, owner, lambda: self.safe_to_clean(conn, 'Removing empty TV shows'), auto)
+        if auto and not more:
+            self.empty_checked = last_clean
+        if removed:
+            kodi.log('Empty TV shows removed: %s' % ', '.join(removed))
+            if saved['queue'] and not emptyshows.load()['queue']:
+                kodi.notify('The TV shows with no episodes you chose are out of the library.')
+        if failed:
+            self.empty_retry_at = time.time() + 1800
+            raise RuntimeError('the server did not remove %s' % ', '.join(failed))
 
     def sync_kodi_startup_update(self, conn):
         """One switch: when the add-on updates the library at start, Kodi's own 'Update library on startup'
@@ -415,21 +446,22 @@ class Service(xbmc.Monitor):
             self.running = None
             server.finish(conn, task, owner, 'failed to start: %s' % e)
 
-    def safe_to_clean(self, conn):
+    @staticmethod
+    def safe_to_clean(conn, what='Automatic clean'):
         """Only clean when every source is reachable and this TV has exactly the shared sources."""
         mine = xmlfiles.read_video_sources(actions.sources_path())
         canonical = server.canonical_sources(conn)
         missing, extra = server.compare_sources(mine, canonical)
         if missing or extra or not mine:
-            kodi.log('Automatic clean skipped: sources differ from the shared list')
+            kodi.log('%s skipped: sources differ from the shared list' % what)
             return False
         if discovery.marker_reachable(kodi.state().get('marker_path')) is False:
-            kodi.log('Automatic clean skipped: NFS share unreachable')
+            kodi.log('%s skipped: NFS share unreachable' % what)
             return False
         for s in mine:
             try:
                 if not xbmcvfs.exists(s['path'] if s['path'].endswith('/') else s['path'] + '/'):
-                    kodi.log('Automatic clean skipped: source unreachable %s' % s['path'])
+                    kodi.log('%s skipped: source unreachable %s' % (what, s['path']))
                     return False
             except Exception:
                 return False

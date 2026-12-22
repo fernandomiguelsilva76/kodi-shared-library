@@ -911,8 +911,134 @@ def _updates_info(conn):
     return summary, rows
 
 
+# -- TV shows with no episodes ---------------------------------------------------------
+def _empty_since(s):
+    if s['days'] is None:
+        return 'Empty for an unknown time'
+    return 'Empty since %s (%s)' % (s['since'], 'today' if s['days'] < 1 else
+                                    '1 day' if s['days'] == 1 else '%d days' % s['days'])
+
+
+def _load_empty_shows():
+    """(shows that can go, shows that stay with the reason), or None after saying why the folders cannot be checked."""
+    from . import emptyshows, service_main
+    _, major = kodi.kodi_version()
+    progress = xbmcgui.DialogProgress()
+    progress.create(kodi.ADDON_NAME, 'Checking the folders of the TV shows with no episodes...')
+
+    def body(conn):
+        db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
+        shows = server.empty_shows(conn, db) if db else []
+        sources_ok = service_main.Service.safe_to_clean
+        if shows and not sources_ok(conn, 'Empty TV shows'):
+            return False
+        sources = xmlfiles.read_video_sources(sources_path())
+        go, stay = [], []
+        for s in shows:
+            state = emptyshows.folder_state(s['paths'], sources)
+            if state == emptyshows.GONE:
+                go.append(s)
+            else:
+                stay.append((s, 'its folder is still there: Kodi could add it again' if state == emptyshows.PRESENT
+                             else 'its folder is not in the shared sources'))
+        # Checked again: if the share stopped answering meanwhile, the folders only look gone.
+        return (go, stay) if not go or sources_ok(conn, 'Empty TV shows') else False
+    try:
+        res = _with_conn(body)
+    finally:
+        progress.close()
+    if res is False:
+        kodi.ok('The shared folders do not all answer, or this TV does not have the same sources as the others, so it '
+                'is not possible to tell which TV shows were deleted. Nothing was changed. Check that the PC is on '
+                'and try again.')
+        return None
+    return res
+
+
+def _choose_empty_shows(shows):
+    from . import emptyshows
+    ticked = [i for i, s in enumerate(shows) if s['days'] is not None and s['days'] >= emptyshows.SUGGESTED_DAYS]
+    chosen = xbmcgui.Dialog().multiselect('Remove from the library (ticked: empty for %d days or more)'
+                                          % emptyshows.SUGGESTED_DAYS,
+                                          [_item(s['title'], _empty_since(s), 'DefaultTVShows.png') for s in shows],
+                                          preselect=ticked, useDetails=True)
+    if not chosen:
+        return
+    picked = [shows[i] for i in chosen]
+    n = len(picked)
+    names = ', '.join(s['title'] for s in picked[:4]) + (' and %d more' % (n - 4) if n > 4 else '')
+    if not kodi.yesno('Remove %s from the library, on every TV?\n%s\n\nNo files are deleted. If a show comes back later, '
+                      'your rating and the posters you chose for it are lost.'
+                      % ('this TV show' if n == 1 else 'these %d TV shows' % n, names), yes='Remove', no='Cancel'):
+        return
+    emptyshows.enqueue(picked)
+    minutes = 30 * ((n - 1) // emptyshows.BATCH)
+    kodi.ok('This TV starts within 5 minutes, when nothing is playing.%s'
+            % ('' if not minutes else ' It removes %d every 30 minutes, to stay under the safeguard limit: about %s with '
+               'Kodi open. If you close Kodi, it goes on the next time.'
+               % (emptyshows.BATCH, '%d minutes' % minutes if minutes < 60 else '%.1f hours' % (minutes / 60.0))))
+
+
+def _choose_empty_days():
+    from . import emptyshows
+    saved = emptyshows.load()
+    if not saved['confirmed'] and not saved['days']:
+        kodi.ok('First choose and remove the TV shows in the list yourself. After that you can let the add-on do it.')
+        return
+    labels = ['Off' if not d else 'When empty for %d days' % d for d in emptyshows.AUTO_DAYS]
+    idx = xbmcgui.Dialog().select('Remove automatically (this TV, after a clean)', labels,
+                                  preselect=emptyshows.AUTO_DAYS.index(saved['days']))
+    if idx >= 0:
+        emptyshows.save(days=emptyshows.AUTO_DAYS[idx])
+
+
+def _forget_empty_queue():
+    from . import emptyshows
+    if kodi.yesno('Keep the TV shows still waiting to be removed?', yes='Keep them', no='Go back'):
+        emptyshows.save(queue=[])
+
+
+def empty_shows_screen():
+    """Library updates > TV shows with no episodes: Kodi's clean leaves them behind when their folder is deleted."""
+    from . import emptyshows
+    res = _load_empty_shows()
+    while res:
+        go, stay = res
+        saved = emptyshows.load()
+        waiting = {q['id'] for q in saved['queue']}
+        free = [s for s in go if s['id'] not in waiting]
+        rows = []
+        if free:
+            rows.append(('Choose what to remove (%d)' % len(free), 'TV shows with no episodes whose folder was deleted',
+                         'DefaultTVShows.png', lambda f=free: _choose_empty_shows(f)))
+        if waiting:
+            rows.append(('Waiting to be removed: %d' % len(waiting),
+                         ', '.join(q['title'] for q in saved['queue']) + '  |  Select to keep them',
+                         'DefaultIconInfo.png', _forget_empty_queue))
+        if not go and not stay:
+            rows.append(('Nothing to remove', 'Every TV show in the library has episodes', 'DefaultIconInfo.png', None))
+        rows.append(('Remove automatically: %s' % ('after %d days' % saved['days'] if saved['days'] else 'OFF'),
+                     'On this TV, after a library clean; only when the folder was deleted', 'DefaultAddonsUpdates.png',
+                     _choose_empty_days))
+        rows += [('Stays: %s' % s['title'], '%s  |  %s' % (_empty_since(s), why), 'DefaultTVShows.png', None)
+                 for s, why in stay]
+        action = _pick('TV shows with no episodes', rows)
+        if action is False:
+            return
+        if action:
+            action()
+        xbmc.sleep(150)
+
+
 def updates_screen():
-    res = _with_conn(_updates_info)
+    def body(conn):
+        summary, rows = _updates_info(conn)
+        db = server.video_db_name(conn, kodi.kodi_version()[1], kodi.VIDEO_DB_VERSIONS)
+        n = server.empty_shows_count(conn, db) if db else 0
+        rows.insert(len(rows) - 1, ('TV shows with no episodes: %d' % n, 'Left behind when their folder is deleted; see and '
+                                    'remove them', 'DefaultTVShows.png', empty_shows_screen))
+        return summary, rows
+    res = _with_conn(body)
     if not res:
         return
     while True:

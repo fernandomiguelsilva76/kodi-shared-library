@@ -56,6 +56,13 @@ turns Kodi's own setting off (so the two never run together) and offers once to 
 - A clean only runs when every source is reachable and the TV has exactly the shared sources;
   the mass-delete guard still applies.
 - Nothing starts while something is playing.
+- **TV shows with no episodes** (add-on 1.5.82): when a show's folder is deleted, Kodi's clean removes its episodes but
+  usually leaves the show itself, with 0 episodes. *Library updates > TV shows with no episodes* lists them, since when
+  they are empty (from the removals recorded in the last year) and whether the folder is gone. You choose which ones to
+  remove; after that first time you can also let a TV remove them by itself, after a clean, when they have been empty for
+  30, 60 or 90 days (off by default). Only shows whose folder is gone from a source that answers are removed (Kodi could
+  add the others again), at most 4 every 30 minutes, so the mass-delete guard stays as it is. No files are deleted.
+  If a show comes back later, your rating and the posters you chose for it are lost.
 
 Settings (per TV): Add-ons > My add-ons > Services > Shared Video Library > Configure. Leaving the defaults
 on every TV is fine.
