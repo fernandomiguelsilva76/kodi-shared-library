@@ -268,9 +268,6 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 
 ## Pendentes
 
-- **Legendas no arranque (add-on 1.5.89):** por confirmar numa TV (só testado com respostas simuladas). O log diz
-  "went back 1 s from ... to show the first ones".
-
 - **Fix match (1.5.84 e 1.5.85):** por confirmar com o MariaDB, o Kodi, o TMDB e o Sonarr reais (só testado com
   respostas simuladas e na demo). Primeiro caso: "One Hundred Years of Solitude" (S02E02 a S02E07 e S01E16).
 
