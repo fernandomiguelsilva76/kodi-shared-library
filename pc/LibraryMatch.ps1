@@ -25,6 +25,11 @@ function Get-EpisodeNumbers([string]$Name) {
 
 function Format-Episode([int]$Season, [int]$Episode) { return 'S{0:00}E{1:00}' -f $Season, $Episode }
 
+# A path to compare with another: whole (no short names such as PROGRA~1, which are the same folder) and in lower case.
+function Get-PathKey([string]$Path) {
+    try { return [IO.Path]::GetFullPath($Path).TrimEnd('\', '/').ToLowerInvariant() } catch { return "$Path".TrimEnd('\', '/').ToLowerInvariant() }
+}
+
 function Get-ShowFiles([string]$Dir) {
     $out = @(); $root = $Dir.TrimEnd('\').Length + 1
     foreach ($f in @(Get-ChildItem -LiteralPath $Dir -Recurse -File -ErrorAction SilentlyContinue | Where-Object { Test-IsVideo $_ } | Sort-Object FullName)) {
@@ -339,9 +344,10 @@ function Invoke-RenamePlan($Plan) {
 # Returns the ids of the episodes it stopped monitoring.
 function Stop-SonarrEpisodes([string]$Dir, [string[]]$Paths) {
     if (-not (Test-SonarrSet)) { return ,@() }
-    $series = @(Invoke-Arr 'sonarr' '/api/v3/series' -TimeoutSec 20) | Where-Object { $_ -and "$($_.path)".TrimEnd('\', '/') -ieq $Dir } | Select-Object -First 1
+    $series = @(Invoke-Arr 'sonarr' '/api/v3/series' -TimeoutSec 20) | Where-Object { $_ -and (Get-PathKey $_.path) -eq (Get-PathKey $Dir) } | Select-Object -First 1
     if (-not $series) { return ,@() }
-    $files = @(Invoke-Arr 'sonarr' "/api/v3/episodefile?seriesId=$($series.id)" -TimeoutSec 20 | Where-Object { $_ -and $Paths -contains "$($_.path)" } | ForEach-Object { [int]$_.id })
+    $keys = @($Paths | ForEach-Object { Get-PathKey $_ })
+    $files = @(Invoke-Arr 'sonarr' "/api/v3/episodefile?seriesId=$($series.id)" -TimeoutSec 20 | Where-Object { $_ -and $keys -contains (Get-PathKey $_.path) } | ForEach-Object { [int]$_.id })
     if (-not $files.Count) { return ,@() }
     $ids = @(Invoke-Arr 'sonarr' "/api/v3/episode?seriesId=$($series.id)" -TimeoutSec 20 | Where-Object { $_ -and $_.monitored -and $files -contains [int]$_.episodeFileId } | ForEach-Object { [int]$_.id })
     if ($ids.Count) { Set-SonarrMonitored $ids $false }
@@ -443,20 +449,20 @@ function Join-Renames($Show, $Plan, $Waiting) {
         foreach ($w in (Q ("SELECT p.strPath, f.strFilename, f.playCount, IFNULL(f.lastPlayed, '') FROM $($Show.db).episode e JOIN $($Show.db).files f ON f.idFile = e.idFile " +
                            "JOIN $($Show.db).path p ON p.idPath = f.idPath WHERE e.idShow = $($Show.id) AND f.playCount > 0"))) {
             $local = ConvertTo-LocalPath ($w[0] + $w[1]) $shares
-            if ($local) { $watched[$local.ToLower()] = @((Int $w[2]), "$($w[3])") }
+            if ($local) { $watched[(Get-PathKey $local)] = @((Int $w[2]), "$($w[3])") }
         }
     }
     $out = @(); $used = @{}
-    $now = @{}; foreach ($p in $Plan) { $now[(Join-Path $p.dir $p.old).ToLower()] = $p }
+    $now = @{}; foreach ($p in $Plan) { $now[(Get-PathKey (Join-Path $p.dir $p.old))] = $p }
     foreach ($o in @($(if ($Waiting) { $Waiting.files }))) {
         if (-not $o) { continue }
-        $key = (Join-Path (Join-Path $Show.dir ("$($o.dir)" -replace '/', '\')) $o.new).ToLower()
+        $key = Get-PathKey (Join-Path (Join-Path $Show.dir ("$($o.dir)" -replace '/', '\')) $o.new)
         $n = $now[$key]
         if ($n) { $used[$key] = $true; $o.new = $n.new }
         if ($o.new -cne $o.old) { $out += $o }
     }
     foreach ($p in $Plan) {
-        $key = (Join-Path $p.dir $p.old).ToLower()
+        $key = Get-PathKey (Join-Path $p.dir $p.old)
         if ($used[$key]) { continue }
         $rel = $p.dir.Substring($Show.dir.Length).Trim('\') -replace '\\', '/'
         $w = $watched[$key]
@@ -518,13 +524,13 @@ function Get-UnmatchedEpisodes {
     if ($scan -and (Q "SHOW TABLES FROM kodi_shared LIKE 'match_requests'")) {
         $before = [datetime]::ParseExact($scan[0][0], 'yyyy-MM-dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture).AddMinutes(-15)
         $shares = @(Get-Shares); $known = @{}
-        foreach ($r in (Q "SELECT strPath, strFileName FROM $db.episode_view")) { $l = ConvertTo-LocalPath ($r[0] + $r[1]) $shares; if ($l) { $known[$l.ToLower()] = $true } }
+        foreach ($r in (Q "SELECT strPath, strFileName FROM $db.episode_view")) { $l = ConvertTo-LocalPath ($r[0] + $r[1]) $shares; if ($l) { $known[(Get-PathKey $l)] = $true } }
         $shows = Rows ("SELECT v.idShow, v.c00, v.strPath FROM $db.tvshow_view v WHERE IFNULL(v.strPath, '') <> '' AND NOT EXISTS (SELECT 1 FROM kodi_shared.match_requests m " +
                        "WHERE m.path = v.strPath AND m.status IN ('pending', 'waiting', 'running'))") @('id', 'title', 'path')
         foreach ($s in $shows) {
             $dir = ConvertTo-LocalPath $s.path $shares
             if (-not $dir -or @($shares | Where-Object { $_.TrimEnd('\') -ieq $dir.TrimEnd('\') }).Count -or -not (Test-Path -LiteralPath $dir -PathType Container)) { continue }
-            $names = @(Get-ShowFiles $dir | ForEach-Object { $_ } | Where-Object { $_.numbers.Count -and $_.created -lt $before -and -not $known[$_.full.ToLower()] -and
+            $names = @(Get-ShowFiles ([IO.Path]::GetFullPath($dir)) | ForEach-Object { $_ } | Where-Object { $_.numbers.Count -and $_.created -lt $before -and -not $known[(Get-PathKey $_.full)] -and
                        "\$($_.rel)" -notmatch '(?i)\\(extras|featurettes|behind the scenes|deleted scenes|trailers|samples?)\\' } | ForEach-Object { $_.name })
             if ($names.Count) { $out += [pscustomobject]@{ id = $s.id; title = $s.title; files = $names } }
         }
