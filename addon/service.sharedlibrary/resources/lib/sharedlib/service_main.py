@@ -46,6 +46,8 @@ class Service(xbmc.Monitor):
         self.waited_for_network = False
         self.library_missing = False   # Kodi could not open the shared library at start: no automatic tasks
         self.wait_for_network_set = False   # this start turned on Kodi's "Wait for network"
+        self.match_supported = None    # server has the "Fix match" requests (PC setup with schema 10)
+        self.match_thread = None       # runs one of those requests (see rematch.py)
         self.empty_checked = None      # the last clean after which the empty TV shows were looked at
         self.empty_retry_at = 0.0      # a removal was refused: try again after this
         self.last_problems = []        # sent again with the status outside the 5-minute check-in
@@ -135,9 +137,12 @@ class Service(xbmc.Monitor):
                     self.check_new_titles()     # between check-ins, so a new title is announced sooner
                 if loops % 60 == 59 and self.np_supported is False:
                     self.np_supported = None   # check again hourly, in case the PC setup was updated
+                if loops % 60 == 59 and self.match_supported is False:
+                    self.match_supported = None
                 self.update_now_playing()
                 if loops >= 1:      # a minute after Kodi starts, then once a day, never during a video
                     self.check_network()
+                    self.check_match_requests()
             except Exception as e:  # never let the service die
                 if self.stopping():
                     break    # stopped mid-way (Kodi closing or updating the add-on): not an error
@@ -239,6 +244,28 @@ class Service(xbmc.Monitor):
                 self.np_sent = info is not None
         except (MySQLError, OSError) as e:
             kodi.log('Could not send now playing: %s' % e, xbmc.LOGDEBUG)
+
+    # -- "Fix match" on the PC dashboard -----------------------------------------------------
+    def check_match_requests(self):
+        """Every minute, unless something plays or Kodi is busy with the library: runs the next request, if any."""
+        if (self.first_tick or self.library_missing or self.running or self.match_supported is False or kodi.is_playing()
+                or (self.match_thread and self.match_thread.is_alive()) or xbmc.getCondVisibility('Library.IsScanningVideo')):
+            return
+        cfg = actions.current_cfg()
+        if not cfg:
+            return
+        from . import rematch
+        try:
+            with server.connect(cfg, timeout=5) as conn:
+                if self.match_supported is None:
+                    self.match_supported = server.match_supported(conn)
+                if not self.match_supported:
+                    return
+                db = server.video_db_name(conn, kodi.kodi_version()[1], kodi.VIDEO_DB_VERSIONS)
+                if db:
+                    self.match_thread = rematch.start_next(conn, db, kodi.state()['device_id'], self.waitForAbort)
+        except (MySQLError, OSError) as e:
+            kodi.log('Could not look for match requests: %s' % e, xbmc.LOGWARNING)
 
     def clear_now_playing(self):
         if self.np_sent:

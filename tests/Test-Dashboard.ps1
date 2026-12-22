@@ -18,6 +18,7 @@ foreach ($f in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Lan
 }
 . (Join-Path $repo 'pc\DashboardFeatures.ps1')
 . (Join-Path $repo 'pc\LibraryMedia.ps1')
+. (Join-Path $repo 'pc\LibraryMatch.ps1')
 $HistoryKinds = @{ added = "'added'" }
 $AppVersion = 'test'
 $NotFound = '__ksl_not_found__'
@@ -252,6 +253,90 @@ foreach ($bad in @(@(5, 'short'), @(5, "abc'; DROP x"), @(0, 'm08TxIsFTRI'))) {
 }
 if ((Restore-ChosenTrailers) -ne 0) { Write-Host 'FAIL Restore-ChosenTrailers with no choices'; $fail++ }
 Write-Host 'checked trailers'
+# ---------------------------------------------------------------- fix match (TV shows)
+foreach ($t in @(@('Show - S01E09 - Title', 'S01E09'), @('show.s1e2.1080p', 'S01E02'), @('Show S01E01E02', 'S01E01,S01E02'), @('Show S01E01-E02 x', 'S01E01,S01E02'), @('Show 1x03', 'S01E03'),
+                 @('Show S01E05-1080p', 'S01E05'), @('Show 1920x1080', ''), @('Behind the scenes', ''))) {
+    $got = @((Get-EpisodeNumbers $t[0]) | ForEach-Object { Format-Episode $_.season $_.episode }) -join ','
+    if ($got -ne $t[1]) { Write-Host "FAIL Get-EpisodeNumbers '$($t[0])' -> '$got'"; $fail++ }
+}
+& {
+    $dir = "$tmp\MEDIA\SERIES\Solitude (2024)"
+    New-Item -ItemType Directory -Force -Path "$dir\Season 01" | Out-Null
+    1..16 | ForEach-Object { 'x' | Set-Content ("$dir\Season 01\Solitude - S01E{0:00}.mkv" -f $_) }
+    'x' | Set-Content "$dir\Season 01\Solitude - S01E01.nfo"
+    $good = '6a7364220da84991ce9c8198'
+    $script:mt = @{ sql = @(); episodes = '8'; folders = '1'; scraper = 'metadata.tvshows.themoviedb.org.python'; path = 'nfs://pc/x/MEDIA/SERIES/Solitude (2024)/'; status = ''; newId = '5'; allowed = '0' }
+    function Get-DashConfig { [pscustomobject]@{ shares = @("$tmp\MEDIA"); tmdb = [pscustomobject]@{ key = ('a' * 32) } } }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:mt.sql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match '^SHOW TABLES') { return ,@(,@('match_requests')) }
+        if ($Sql -match "^SELECT IFNULL\(v\.c00") { return ,@(,@('Solitude', $script:mt.path, $script:mt.episodes, $script:mt.folders, '207333', $script:mt.scraper)) }
+        if ($Sql -match 'guard_config') { return ,@(,@('200', $script:mt.allowed)) }
+        if ($Sql -match '^SELECT id, status') { if ($script:mt.status) { return ,@(,@('4', $script:mt.status, '', 'KODI SALA', '', '1')) }; return ,@() }
+        if ($Sql -match 'FROM kodi_shared\.clients') { return ,@(@('KODI SALA', $script:MatchAddon, '1'), @('KODI PAIS', '1.5.20', '1'), @('OFF', '9.0.0', '0')) }
+        if ($Sql -match 'INSERT INTO kodi_shared\.match_requests') { if ($script:mt.newId) { return ,@(,@($script:mt.newId)) }; return ,@() }
+        return ,@()
+    }
+    function Invoke-Tmdb([string]$Path) {
+        switch -Regex ($Path) {
+            '^/tv/207333/episode_groups$' { return [pscustomobject]@{ results = @([pscustomobject]@{ id = '6a7364220da84991ce9c8198'; name = 'Absolute' }) } }
+            '^/tv/episode_group/' { return [pscustomobject]@{ groups = @([pscustomobject]@{ order = 1; episodes = @(0..15 | ForEach-Object { [pscustomobject]@{ order = $_; name = "Chapter $($_ + 1)" } }) }) } }
+            '^/tv/207333(\?append_to_response=season/1)?$' {
+                return [pscustomobject]@{ id = 207333; name = 'Solitude'; original_name = 'Soledad'; first_air_date = '2024-12-11'; number_of_seasons = 2; number_of_episodes = 16; poster_path = '/p.jpg'
+                    'season/1' = [pscustomobject]@{ episodes = @(1..8 | ForEach-Object { [pscustomobject]@{ season_number = 1; episode_number = $_; name = "Chapter $_" } }) } } }
+            '^/search/tv\?query=Solitude&first_air_date_year=2024$' { return [pscustomobject]@{ results = @([pscustomobject]@{ id = 207333; name = 'Solitude'; original_name = 'Solitude'; first_air_date = '' }) } }
+            default { throw "unexpected TMDB call $Path" }
+        }
+    }
+    function Bad([string]$What, [scriptblock]$Do, [string]$Expect) {
+        try { & $Do | Out-Null; Write-Host "FAIL fix match accepted $What"; $script:fail++ }
+        catch { if ($_.Exception.Message -notmatch $Expect) { Write-Host "FAIL fix match, ${What}: $($_.Exception.Message)"; $script:fail++ } }
+    }
+    $Req.QueryString = @{ id = '7'; tmdb = '207333'; q = 'Solitude (2024)' }
+    $i = ConvertTo-Json -InputObject (Get-Data '/api/match' $Req) -Depth 6 | ConvertFrom-Json
+    Assert-List $i 'notes' 'match'; Assert-List $i 'tvs.on' 'match'
+    if ($i.files -ne 16 -or $i.tmdb -ne '207333' -or $i.too_big -or @($i.tvs.on).Count -ne 1 -or $i.tvs.on[0] -ne 'KODI SALA' -or "$($i.notes)" -notmatch '1 episode file') { Write-Host "FAIL match info: $(ConvertTo-Json $i -Compress)"; $script:fail++ }
+    $raw = ConvertTo-Json -InputObject (Get-Data '/api/match/search' $Req) -Depth 5 -Compress
+    if ($raw -notmatch '^\[.*207333') { Write-Host "FAIL match search: $raw"; $script:fail++ }
+    $o = Get-Data '/api/match/orders' $Req
+    if ($o.orders.Count -ne 2 -or $o.orders[0].group -ne $good -or $o.orders[0].matched -ne 16 -or $o.orders[1].matched -ne 8 -or $o.orders[0].rows[8].title -ne 'Chapter 9' -or $o.orders[1].rows[8].ok) {
+        Write-Host "FAIL episode orders: $(ConvertTo-Json $o -Depth 3 -Compress)"; $script:fail++ }
+
+    # refusals leave no file behind
+    Bad 'a bad group' { Set-ShowMatch 7 '207333' "x' OR 1" } 'Unknown episode order'
+    Bad 'a group of another series' { Set-ShowMatch 7 '207333' ('b' * 24) } 'not of this series'
+    $script:mt.episodes = '300'; Bad 'a show above the safeguard' { Set-ShowMatch 7 '207333' $good } 'safeguard'
+    $script:mt.allowed = '1'; if (Test-MatchTooBig 300) { Write-Host 'FAIL mass removal allowed but still too big'; $script:fail++ }; $script:mt.allowed = '0'; $script:mt.episodes = '8'
+    $script:mt.folders = '2'; Bad 'two folders' { Set-ShowMatch 7 '207333' $good } '2 folders'; $script:mt.folders = '1'
+    $script:mt.scraper = 'metadata.tvshows.thetvdb.com'; Bad 'another scraper' { Set-ShowMatch 7 '207333' $good } 'only works with'; $script:mt.scraper = ''
+    $script:mt.status = 'running'; Bad 'a show being fixed' { Set-ShowMatch 7 '207333' $good } 'still working'; $script:mt.status = ''
+    foreach ($p in 'nfs://pc/x/MEDIA/', 'nfs://pc/x/MEDIA/../', 'nfs://pc/x/OTHER/Show/') { $script:mt.path = $p; Bad "the folder $p" { Set-ShowMatch 7 '207333' $good } 'was not found on this PC' }
+    $script:mt.path = 'nfs://pc/x/MEDIA/SERIES/Solitude (2024)/'
+    $script:mt.newId = ''; Bad 'a request that was not saved' { Set-ShowMatch 7 '207333' $good } 'could not be saved'; $script:mt.newId = '5'
+    if (Test-Path -LiteralPath "$dir\tvshow.nfo") { Write-Host 'FAIL a refused fix left a tvshow.nfo'; $script:fail++ }
+
+    # another program's tvshow.nfo is kept once, and comes back when the request fails
+    [IO.File]::WriteAllText("$dir\tvshow.nfo", '<tvshow><title>Old</title></tvshow>')
+    $script:mt.newId = ''; Bad 'a request that was not saved' { Set-ShowMatch 7 '207333' $good } 'could not be saved'; $script:mt.newId = '5'
+    if ([IO.File]::ReadAllText("$dir\tvshow.nfo") -notmatch 'Old') { Write-Host 'FAIL the old tvshow.nfo did not come back'; $script:fail++ }
+    $script:mt.sql = @()
+    $r = Set-ShowMatch 7 '207333' $good
+    Set-ShowMatch 7 '207333' '' | Out-Null
+    $ins = @($script:mt.sql | Where-Object { $_ -match 'INSERT INTO kodi_shared\.match_requests' })
+    if ($r.request -ne 5 -or $ins.Count -ne 2 -or $ins[0] -notmatch "'207333', '$good', NOW\(\)" -or $ins[1] -notmatch "'207333', NULL, NOW\(\)" -or $ins[0] -match '"') { Write-Host "FAIL match request: $($ins -join ' / ')"; $script:fail++ }
+    if (@($script:mt.sql | Where-Object { $_ -match '(?i)\bDELETE\b|UPDATE myvideos' }).Count) { Write-Host 'FAIL fix match changed Kodi data from the PC'; $script:fail++ }
+    if ([IO.File]::ReadAllText("$dir\tvshow.nfo") -cne 'https://www.themoviedb.org/tv/207333' -or [IO.File]::ReadAllText("$dir\tvshow.nfo.before-fix-match") -notmatch 'Old' -or @(Get-ChildItem $dir -Filter '*.tmp').Count) {
+        Write-Host 'FAIL tvshow.nfo files after the fix'; $script:fail++ }
+    Write-MatchNfo $dir (Get-MatchUrl '207333' $good) | Out-Null
+    $n = Read-MatchNfo $dir
+    if (-not $n.ours -or $n.group -ne $good -or [IO.File]::ReadAllText("$dir\tvshow.nfo") -cne "https://www.themoviedb.org/tv/207333/episode_group/$good") { Write-Host 'FAIL tvshow.nfo with an episode order'; $script:fail++ }
+    $ReadOnlyServer = $true
+    foreach ($ep in '/api/match', '/api/match/search', '/api/match/orders', '/api/match/status') { if ((Get-Data $ep $Req) -ne $NotFound) { Write-Host "FAIL $ep must not exist on the phone"; $script:fail++ } }
+    $ReadOnlyServer = $false
+}
+$Req.QueryString = @{ days = '90'; group = 'all'; q = '' }
+Write-Host 'checked fix match'
 # ---------------------------------------------------------------- history repair (additions missed by add-ons before 1.5.7)
 & {
     $script:repairSql = @()

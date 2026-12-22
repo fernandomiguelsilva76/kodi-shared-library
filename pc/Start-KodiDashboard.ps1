@@ -81,6 +81,7 @@ function Rows([string]$Sql, [string[]]$Cols) {
 
 . (Join-Path $PSScriptRoot 'DashboardFeatures.ps1')
 . (Join-Path $PSScriptRoot 'LibraryMedia.ps1')
+. (Join-Path $PSScriptRoot 'LibraryMatch.ps1')
 . (Join-Path $PSScriptRoot 'ManualDownloads.ps1')
 
 function Get-VideoDb {
@@ -233,7 +234,7 @@ $HistoryKinds = @{
     added   = "'added'"
     removed = "'removed', 'blocked'"
     watched = "'watched', 'unwatched'"
-    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer'"
+    system  = "'update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer', 'match'"
 }
 
 function Get-History([string]$Group, [string]$Search) {
@@ -396,6 +397,7 @@ function Read-Json($Ctx) {
 }
 
 function Invoke-Action([string]$Path, $Body) {
+    if ($Demo -and $Path -eq '/api/match/apply') { return @{ ok = $true; request = 1; message = 'Demo: a TV would now read the show again.' } }
     if ($Demo) { Start-Sleep -Milliseconds 600; return @{ ok = $true; message = "Demo: '$Path' would run now." } }
     switch ($Path) {
         '/api/backup-now' {
@@ -457,6 +459,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/ratings/main' { return @{ ok = $true; message = (Save-MainRating ([string]$Body.main)) } }
         '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
+        '/api/match/apply' { return (Set-ShowMatch ([int]$Body.id) ([string]$Body.tmdb) ([string]$Body.group)) }
         '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
     }
@@ -724,6 +727,28 @@ function Get-Data([string]$Path, $Req) {
             $id = 0
             if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
             return $(if ($Demo) { Get-DemoTrailers } else { Get-TrailerOptions $id })
+        }
+        # Fix match (TV shows): what the library has, the search, the episode orders, and how a request is going.
+        '/api/match' {
+            $id = 0
+            if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            return $(if ($Demo) { Get-DemoMatchInfo $id } else { Get-MatchInfo $id })
+        }
+        '/api/match/search' {
+            if ($ReadOnlyServer) { return $NotFound }
+            return ,@($(if ($Demo) { Find-DemoMatchSeries ([string]$q['q']) } else { Find-MatchSeries ([string]$q['q']) }))
+        }
+        '/api/match/orders' {
+            $id = 0
+            if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            return $(if ($Demo) { Get-DemoMatchOrders ([string]$q['tmdb']) } else { Get-MatchOrders $id ([string]$q['tmdb']) })
+        }
+        '/api/match/status' {
+            $id = 0
+            if ($ReadOnlyServer -or -not [int]::TryParse("$($q['request'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            if ($Demo) { return [ordered]@{ id = $id; status = 'done'; result = '16 episodes in the library.'; by = 'KODI SALA'; new_id = '2'; mins = 0 } }
+            $r = Get-LastMatchRequest "id = $id"
+            return $(if ($r) { $r } else { $NotFound })
         }
         '/api/art'      {
             if ($Demo) { return $NotFound }

@@ -1299,6 +1299,138 @@ class NetCheckTests(unittest.TestCase):
             kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json, netcheck.last = old
 
 
+class RematchTests(unittest.TestCase):
+    """"Fix match" of the PC dashboard, carried out by a TV."""
+    REQUEST = {'id': '3', 'show_id': '12', 'path': "nfs://pc/G/SERIES/Cien a\u00f1os's/", 'title': 'Solitude', 'tmdb_id': '207333'}
+
+    class Conn(object):
+        """Answers by the first text found in the query; remembers every query."""
+        affected_rows = 1
+
+        def __init__(self, answers):
+            self.answers, self.sql = answers, []
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def query(self, sql, params=None):
+            sql = mysql.format_query(sql, params)
+            self.sql.append(sql)
+            self.affected_rows = 1
+            for text, rows in self.answers:
+                if text in sql:
+                    if isinstance(rows, int):
+                        self.affected_rows, rows = rows, []
+                    return rows
+            return []
+
+        def scalar(self, sql, params=None):
+            rows = self.query(sql, params)
+            return list(rows[0].values())[0] if rows else None
+
+        def sent(self, text):
+            return [q for q in self.sql if text in q]
+
+    def test_outcome(self):
+        from sharedlib import rematch
+        show = {'id': 40, 'tmdb': '207333', 'episodes': 16}
+        self.assertIsNone(rematch.outcome(self.REQUEST, None, 50))                       # removed, not back yet
+        self.assertIsNone(rematch.outcome(self.REQUEST, dict(show, id=12), 50))          # Kodi has not started
+        self.assertIsNone(rematch.outcome(self.REQUEST, show, 1))                        # still adding episodes
+        self.assertEqual(rematch.outcome(self.REQUEST, show, 5), (True, '16 episodes in the library.', 40))
+        self.assertFalse(rematch.outcome(self.REQUEST, dict(show, tmdb='9'), 5)[0])
+        self.assertIsNone(rematch.outcome(self.REQUEST, dict(show, episodes=0), 5))      # waits longer when empty
+        self.assertFalse(rematch.outcome(self.REQUEST, dict(show, episodes=0), 24)[0])
+
+    def test_guard_room(self):
+        def room(episodes, used, allowed='0'):
+            return server.guard_room(self.Conn([
+                ('guard_override', [{'a': allowed}]),
+                ('guard_config', [{'tbl': 'tvshow', 'max_deletes': '5', 'used': '0'},
+                                  {'tbl': 'episode', 'max_deletes': '200', 'used': str(used)}])]), episodes)
+        self.assertEqual(room(16, 0), 'ok')
+        self.assertEqual(room(200, 0), 'ok')
+        self.assertEqual(room(16, 190), 'wait')
+        self.assertEqual(room(201, 0), 'never')
+        self.assertEqual(room(201, 0, allowed='1'), 'ok')
+
+    def _start(self, *answers):
+        from sharedlib import kodi, rematch
+        conn, ran = self.Conn(list(answers)), []
+        saved = kodi.device_name, rematch.run
+        try:
+            kodi.device_name = lambda: 'KODI SALA'
+            rematch.run = lambda request, db, device_id, abort: ran.append(request['id'])
+            t = rematch.start_next(conn, 'myvideos131', 'dev1', lambda s: False)
+            if t:
+                t.join(5)
+        finally:
+            kodi.device_name, rematch.run = saved
+        return conn, ran
+
+    def test_claims_only_when_it_is_safe(self):
+        pending = ("status = 'pending' AND db_name", [self.REQUEST])
+        show = ('tvshowlinkpath', [{'id': '12', 'tmdb': '1', 'episodes': '8'}])
+        limits = ('guard_config', [{'tbl': 'episode', 'max_deletes': '200', 'used': '0'}])
+        conn, ran = self._start(pending, show, limits)
+        self.assertEqual(ran, ['3'])
+        self.assertIn("status = 'pending'", conn.sent("SET status = 'running'")[0])      # atomic: one TV gets it
+        self.assertEqual(self._start()[1], [])                                           # nothing asked
+        for refused in ("WHERE task = 'clean' AND (", "WHERE task = 'scan' AND (", "SET status = 'running'"):
+            conn, ran = self._start(pending, show, limits, (refused, 0))                 # busy, or another TV got it
+            self.assertEqual(ran, [], refused)
+            self.assertEqual(bool(conn.sent('SET lease_owner = NULL')), 'clean' not in refused, refused)
+        conn, ran = self._start(pending, ('tvshowlinkpath', [{'id': '13', 'tmdb': '1', 'episodes': '8'}]), limits)
+        self.assertEqual(ran, [])                                                        # another show there now
+        self.assertTrue(conn.sent("SET status = 'failed', result = 'The show changed"))
+        conn, ran = self._start(pending, ('tvshowlinkpath', [{'id': '12', 'tmdb': '1', 'episodes': '300'}]), limits)
+        self.assertEqual(ran, [])
+        self.assertTrue(conn.sent('Allow a mass removal and try again'))
+
+    def _run(self, shows, rpc_error=None, abort=lambda s: False):
+        from sharedlib import actions, kodi, rematch
+        conn, calls = self.Conn([('playCount > 0', [{'path': 'p/', 'file': "it's.mkv", 'plays': '2', 'last': '2026-12-01 21:00:00'}]),
+                                 ('information_schema.ROUTINES', [{'n': '1'}])]), []
+        saved = actions.current_cfg, kodi.rpc, kodi.log, kodi.device_name, server.connect, server.show_at
+
+        def rpc(method, params=None):
+            calls.append((method, params))
+            if rpc_error:
+                raise kodi.RpcError(rpc_error)
+        try:
+            actions.current_cfg = lambda: {'host': 'pc'}
+            kodi.rpc, kodi.log, kodi.device_name = rpc, lambda *a, **k: None, lambda: 'KODI SALA'
+            server.connect = lambda cfg, timeout=8.0: conn
+            server.show_at = lambda c, db, path: shows.pop(0) if len(shows) > 1 else shows[0]
+            rematch.run(self.REQUEST, 'myvideos131', 'dev1', abort)
+        finally:
+            actions.current_cfg, kodi.rpc, kodi.log, kodi.device_name, server.connect, server.show_at = saved
+        return conn, calls
+
+    def test_refreshes_waits_and_reports(self):
+        new = {'id': 40, 'tmdb': '207333', 'episodes': 16}
+        conn, calls = self._run([{'id': 12, 'tmdb': '1', 'episodes': 8}, None, dict(new, episodes=3), new])
+        self.assertEqual(calls, [('VideoLibrary.RefreshTVShow', {'tvshowid': 12, 'ignorenfo': False, 'refreshepisodes': True})])
+        done = conn.sent("SET status = 'done'")
+        self.assertEqual(len(done), 1)
+        self.assertIn('16 episodes in the library.', done[0])
+        self.assertIn('new_show_id = 40', done[0])
+        put_back = conn.sent('UPDATE `myvideos131`.files')[0]                # only where Kodi lost it
+        self.assertIn('IFNULL(f.playCount, 0) = 0', put_back)
+        self.assertIn("it\\'s.mkv", put_back)
+        self.assertTrue(conn.sent('log_activity'))
+        self.assertEqual(len(conn.sent('SET lease_owner = NULL')), 2)        # scan and clean are free again
+
+    def test_failures_are_reported_and_closing_kodi_is_not(self):
+        conn, _ = self._run([None], rpc_error='Invalid params')
+        self.assertIn('Kodi refused the refresh', conn.sent("SET status = 'failed'")[0])
+        conn, _ = self._run([None], abort=lambda s: True)
+        self.assertEqual(conn.sent('SET status'), [])
+
+
 class MenuTests(unittest.TestCase):
     def test_main_screen_order_and_tvs_summary(self):
         from sharedlib import actions, kodi, server

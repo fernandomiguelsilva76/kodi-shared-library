@@ -149,6 +149,16 @@ YouTube videos TMDB has for it (trailers first, official first, English then Por
 preview that plays on the page. *Use this* saves it for every TV (Kodi plays it with its YouTube add-on), writes it to
 the movie's `.nfo` when there is one, and the PC agent puts it back if a library refresh replaces it.
 
+**Fixing a TV show** (setup and add-on 1.5.84, needs the TMDB key): when a show has the wrong name, or episodes are
+missing or have the wrong number, open its details and choose *Fix match*. Pick the right series (it searches TMDB) and
+the episode order: TMDB keeps several for some shows (its own seasons, absolute, DVD...), and each one shows how many of
+your files it matches, file by file. *Fix match* writes the choice to `tvshow.nfo` in the show's folder (one written by
+another program is kept as `tvshow.nfo.before-fix-match`) and one of the TVs, with nothing playing, has Kodi read the
+show again. No video file is renamed and what you watched is kept. Kodi removes and adds the episodes again, so they show
+up in the History and may be announced as new. Not for shows kept in several folders, shows with more episodes than the
+mass-delete guard lets through, or shows that do not use Kodi's *TMDb TV Shows* scraper. If Sonarr also writes
+`tvshow.nfo` files, it can undo the choice.
+
 **Choosing the trailer on the TV** (add-on and setup 1.5.4): in Kodi's *Movies*, open a movie's context menu
 (menu key, or long press OK) > **Choose trailer** (and **Watch trailer**, 1.5.6, to play the one in use); or in the add-on: *Library > Movies >* a movie *> Choose trailer*.
 The same list as on the PC, a full-screen preview (stop it to come back to the list), and *Use this trailer on every

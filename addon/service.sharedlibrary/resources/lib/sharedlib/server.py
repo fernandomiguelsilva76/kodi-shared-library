@@ -282,7 +282,7 @@ HISTORY_KINDS = {
     'added': ('added',),
     'removed': ('removed', 'blocked'),
     'watched': ('watched', 'unwatched'),
-    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer'),
+    'system': ('update', 'clean', 'backup', 'restore', 'guard', 'tv', 'setting', 'cleanup', 'ratings', 'trailer', 'match'),
 }
 
 
@@ -638,3 +638,93 @@ def last_activity_id(conn):
 def additions_since(conn, last_id, limit=50):
     return conn.query("SELECT id, item, detail FROM kodi_shared.activity WHERE kind = 'added' "
                       "AND detail IN ('movie', 'episode') AND id > %s ORDER BY id LIMIT " + str(int(limit)), (int(last_id),))
+
+
+# -- TV shows matched again from the PC dashboard ("Fix match") ---------------------------------
+# The PC writes tvshow.nfo and a row in match_requests; one TV claims it and has Kodi read the show again.
+MATCH_STALE_MINUTES = 20    # a TV switched off half-way: the request is given up and can be sent again
+
+
+def match_supported(conn):
+    return bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'match_requests'", ()))
+
+
+def match_running(conn):
+    v = conn.scalar("SELECT COUNT(*) FROM kodi_shared.match_requests WHERE status = 'running' "
+                    "AND started_at > NOW() - INTERVAL %d MINUTE" % MATCH_STALE_MINUTES)
+    return bool(v and int(v))
+
+
+def expire_matches(conn):
+    conn.query("UPDATE kodi_shared.match_requests SET status = 'failed', done_at = NOW(), "
+               "result = 'The TV was switched off before it finished. Try again.' "
+               "WHERE status = 'running' AND started_at < NOW() - INTERVAL %d MINUTE" % MATCH_STALE_MINUTES)
+
+
+def next_match(conn, db_name):
+    rows = conn.query("SELECT id, show_id, path, title, tmdb_id FROM kodi_shared.match_requests "
+                      "WHERE status = 'pending' AND db_name = %s ORDER BY id LIMIT 1", (db_name,))
+    return rows[0] if rows else None
+
+
+def claim_match(conn, request_id, device_id, name):
+    """True when this TV got it (one atomic UPDATE, so two TVs never run the same request)."""
+    conn.query("UPDATE kodi_shared.match_requests SET status = 'running', device_id = %s, run_by = %s, "
+               "started_at = NOW() WHERE id = %s AND status = 'pending'", (device_id, name[:128], int(request_id)))
+    return conn.affected_rows == 1
+
+
+def finish_match(conn, request_id, ok, result, new_show_id=None):
+    conn.query("UPDATE kodi_shared.match_requests SET status = %s, result = %s, new_show_id = %s, done_at = NOW() "
+               "WHERE id = %s AND status IN ('pending', 'running')",
+               ('done' if ok else 'failed', result[:255], new_show_id, int(request_id)))
+
+
+def show_at(conn, db_name, path):
+    """The TV show Kodi has for this folder now: {id, tmdb, episodes}, or None."""
+    db_q = quote_ident(db_name)
+    rows = conn.query("SELECT l.idShow AS id, (SELECT u.value FROM {0}.uniqueid u WHERE u.media_type = 'tvshow' "
+                      "AND u.media_id = l.idShow AND u.type = 'tmdb' LIMIT 1) AS tmdb, "
+                      "(SELECT COUNT(*) FROM {0}.episode e WHERE e.idShow = l.idShow) AS episodes "
+                      "FROM {0}.tvshowlinkpath l JOIN {0}.`path` p ON p.idPath = l.idPath "
+                      "WHERE p.strPath = %s ORDER BY l.idShow DESC LIMIT 1".format(db_q), (path,))
+    if not rows:
+        return None
+    r = rows[0]
+    return {'id': int(r['id']), 'tmdb': str(r['tmdb'] or ''), 'episodes': int(r['episodes'] or 0)}
+
+
+def guard_room(conn, episodes):
+    """Whether the mass-delete guard lets Kodi rebuild a show with this many episodes (it removes and adds them
+    again): 'ok', 'wait' (not now, after other recent removals) or 'never' (more than the limit allows)."""
+    allowed = conn.scalar("SELECT IF(allow_until > NOW(), 1, 0) FROM kodi_shared.guard_override WHERE id = 1")
+    if allowed and int(allowed):
+        return 'ok'
+    need, answer = {'tvshow': 1, 'episode': int(episodes)}, 'ok'
+    for r in conn.query("SELECT g.tbl, g.max_deletes, (SELECT COUNT(*) FROM kodi_shared.delete_log d WHERE d.tbl = g.tbl "
+                        "AND d.blocked = 0 AND d.ts > NOW(3) - INTERVAL g.window_min MINUTE) AS used "
+                        "FROM kodi_shared.guard_config g WHERE g.tbl IN ('tvshow', 'episode')"):
+        limit = int(r['max_deletes'])
+        if need[r['tbl']] > limit:
+            return 'never'
+        if need[r['tbl']] + int(r['used'] or 0) > limit:
+            answer = 'wait'
+    return answer
+
+
+def watched_files(conn, db_name, show_id):
+    db_q = quote_ident(db_name)
+    return conn.query("SELECT p.strPath AS path, f.strFilename AS file, f.playCount AS plays, f.lastPlayed AS last "
+                      "FROM {0}.episode e JOIN {0}.files f ON f.idFile = e.idFile JOIN {0}.`path` p ON p.idPath = f.idPath "
+                      "WHERE e.idShow = %s AND f.playCount > 0".format(db_q), (int(show_id),))
+
+
+def restore_watched(conn, db_name, rows):
+    """Marks again as watched the files that lost it. Kodi keeps the watched state by file, so normally none did."""
+    db_q, n = quote_ident(db_name), 0
+    for r in rows:
+        conn.query("UPDATE {0}.files f JOIN {0}.`path` p ON p.idPath = f.idPath SET f.playCount = %s, f.lastPlayed = %s "
+                   "WHERE p.strPath = %s AND f.strFilename = %s AND IFNULL(f.playCount, 0) = 0".format(db_q),
+                   (int(r['plays']), r['last'], r['path'], r['file']))
+        n += conn.affected_rows
+    return n

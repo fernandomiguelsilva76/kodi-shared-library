@@ -111,6 +111,28 @@ CREATE TABLE IF NOT EXISTS trailer_choice (
   chosen_at DATETIME NOT NULL
 ) ENGINE=InnoDB;
 
+-- TV shows matched again from the PC dashboard ("Fix match", schema 10). The PC writes the show's tvshow.nfo and
+-- leaves the request here; a TV with Kodi open has Kodi read the show again (the PC never deletes Kodi data).
+-- show_id is the show before the refresh, new_show_id after it: Kodi gives it a new number.
+CREATE TABLE IF NOT EXISTS match_requests (
+  id           INT AUTO_INCREMENT PRIMARY KEY,
+  db_name      VARCHAR(64)  NOT NULL,
+  show_id      INT          NOT NULL,
+  path         VARCHAR(700) NOT NULL,
+  title        VARCHAR(255) NULL,
+  tmdb_id      VARCHAR(20)  NOT NULL,
+  group_id     VARCHAR(40)  NULL,
+  requested_at DATETIME     NOT NULL,
+  status       VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  device_id    VARCHAR(64)  NULL,
+  run_by       VARCHAR(128) NULL,
+  started_at   DATETIME     NULL,
+  done_at      DATETIME     NULL,
+  new_show_id  INT          NULL,
+  result       VARCHAR(255) NULL,
+  KEY k_status (status)
+) ENGINE=InnoDB;
+
 -- (removals are in delete_log). Filled by triggers on the video database through log_activity,
 -- by the TVs and by the PC. Kept for a year.
 CREATE TABLE IF NOT EXISTS activity (
@@ -253,7 +275,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '9') ON DUPLICATE KEY UPDATE v = '9';
+INSERT INTO meta (k, v) VALUES ('schema_version', '10') ON DUPLICATE KEY UPDATE v = '10';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.
@@ -268,6 +290,7 @@ GRANT UPDATE ON kodi_shared.tasks TO 'kodi'@'__KODI_HOST__';
 GRANT UPDATE (v) ON kodi_shared.backup_settings TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT ON kodi_shared.backup_requests TO 'kodi'@'__KODI_HOST__';
 GRANT INSERT, UPDATE ON kodi_shared.trailer_choice TO 'kodi'@'__KODI_HOST__';
+GRANT UPDATE (status, device_id, run_by, started_at, done_at, new_show_id, result) ON kodi_shared.match_requests TO 'kodi'@'__KODI_HOST__';
 GRANT EXECUTE ON kodi_shared.* TO 'kodi'@'__KODI_HOST__';
 
 -- Local read-only account used by the backups.

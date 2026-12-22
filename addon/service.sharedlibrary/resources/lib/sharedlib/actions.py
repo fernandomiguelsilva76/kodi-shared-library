@@ -773,6 +773,7 @@ KIND_LABELS = {
     'cleanup': ('Cleanup', ORANGE, 'DefaultIconWarning.png'),
     'ratings': ('Ratings', GREY, 'DefaultIconInfo.png'),
     'trailer': ('Trailer', GREY, 'DefaultVideo.png'),
+    'match': ('Match', GREY, 'DefaultTVShows.png'),
 }
 HISTORY_FILTERS = [('all', 'Everything'), ('added', 'Added'), ('removed', 'Removed and blocked'),
                    ('watched', 'Watched'), ('system', 'Updates, backups and settings')]

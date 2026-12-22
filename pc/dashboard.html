@@ -271,6 +271,16 @@
   .trthumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
   .trthumb span { position: absolute; inset: 0; display: grid; place-items: center; color: #fff; font-size: 22px; background: rgba(0, 0, 0, .25); }
   .trthumb:hover span { background: rgba(0, 0, 0, .05); }
+  /* Fix match (TV show details) */
+  .fixm { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; margin-top: 14px; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2); }
+  .fixm .md-hit:hover, .fixm .md-hit.on { background: var(--surface); }
+  .fixm .md-hit:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+  .fixm fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 6px; min-width: 0; }
+  .fixm legend { padding: 0; } .fixm .status { white-space: normal; }
+  .fixm .ord { display: flex; gap: 10px; align-items: center; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); cursor: pointer; flex-wrap: wrap; }
+  .fixm .ord:has(:checked) { border-color: var(--brand); }
+  .fixm .files { max-height: 280px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); }
+  .fixm .files td, .fixm .files th { padding: 7px 12px; font-size: 13px; } .fixm .files td:first-child { word-break: break-word; }
   @media (max-width: 640px) {
     .trthumb { width: 100px; } .trlist { grid-template-columns: minmax(0, 1fr); }
     .hero { flex-direction: column; align-items: flex-start; padding: 20px; gap: 14px; }
@@ -1062,10 +1072,10 @@ const KINDS = {
   added: ['Added', 'ok'], removed: ['Removed', 'warn'], blocked: ['Blocked', 'bad'], watched: ['Watched', 'ok'],
   unwatched: ['Unwatched', ''], update: ['Library update', ''], clean: ['Library clean', ''], backup: ['Backup', 'brand'],
   restore: ['Restore', 'warn'], guard: ['Safeguard', 'warn'], tv: ['TV', 'brand'], setting: ['Setting', ''], cleanup: ['Cleanup', 'warn'],
-  ratings: ['Ratings', 'brand'], trailer: ['Trailer', 'brand'],
+  ratings: ['Ratings', 'brand'], trailer: ['Trailer', 'brand'], match: ['Match', 'brand'],
 };
 const KIND_ICON = {added: 'i-plus', removed: 'i-trash', blocked: 'i-shield', watched: 'i-play', unwatched: 'i-eyeoff', update: 'i-refresh',
-  clean: 'i-broom', backup: 'i-db', restore: 'i-undo', guard: 'i-shield', tv: 'i-tv', setting: 'i-gear', cleanup: 'i-broom', ratings: 'i-star', trailer: 'i-film'};
+  clean: 'i-broom', backup: 'i-db', restore: 'i-undo', guard: 'i-shield', tv: 'i-tv', setting: 'i-gear', cleanup: 'i-broom', ratings: 'i-star', trailer: 'i-film', match: 'i-tv'};
 const MEDIA = {movie: ['Movie', 'i-film'], tvshow: ['TV show', 'i-tv'], episode: ['Episode', 'i-tv'], musicvideo: ['Music video', 'i-play']};
 const LIB_KINDS = ['added', 'removed', 'blocked', 'watched', 'unwatched'];
 const histType = r => !LIB_KINDS.includes(r.kind) || !MEDIA[r.detail] ? 'other' : r.detail === 'movie' ? 'movie' : 'tv';
@@ -1672,6 +1682,9 @@ async function openTitle(key) {
       ${kind === 'movie' ? `<div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <p class="section-title" style="margin:0">Trailer</p><span class="muted">${t.trailer ? 'The TVs play the one linked above.' : 'None set.'}</span>
         <button class="btn sm" id="trChoose" data-id="${esc(t.id)}">Choose trailer</button></div><div id="trPick"></div></div>` : ''}
+      ${kind === 'tvshow' ? `<div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <p class="section-title" style="margin:0">Match</p><span class="muted">Wrong series, or episodes missing or with the wrong number?</span>
+        <button class="btn sm" id="mtOpen" data-id="${esc(t.id)}">Fix match</button></div><div id="mtBox"></div></div>` : ''}
       <dl class="kv">${t.director ? `<dt>Director</dt><dd>${esc(t.director)}</dd>` : ''}
         <dt>Added</dt><dd>${esc(t.added)}</dd><dt>${kind === 'movie' ? 'File' : 'Folder'}</dt><dd style="word-break:break-all" class="muted">${esc(t.file)}</dd></dl>
       ${seasons.length ? `<div><p class="section-title">Seasons</p><table><tbody>${seasons.map(s => `<tr><td class="strong">${+s.season ? 'Season ' + esc(s.season) : 'Specials'}</td>
@@ -1715,8 +1728,118 @@ document.addEventListener('click', e => {
     act(b, '/api/trailer/set', {id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle('movie:' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(id); }); });
   }
 });
+/* ---------- fix match (in the TV show details) ---------- */
+let mt = null, mtTimer = null;      // the show being fixed: {id, info, tmdb, orders, group}
+const mtPlural = (n, w) => `${n} ${w}${+n === 1 ? '' : 's'}`;
+const mtApi = async (path, body) => { const r = await api(path, body); if (r && r.ok === false) throw new Error(r.message); return r; };
+async function mtStart(id) {
+  const box = $('#mtBox'), mine = mt = {id};
+  box.innerHTML = '<p class="muted" role="status">Looking at the files…</p>';
+  try { mine.info = await mtApi('/api/match?id=' + id); }
+  catch (e) { if (mt === mine) box.innerHTML = `<p class="muted" role="alert">${esc(e.message)}</p>`; return; }
+  if (mt !== mine) return;
+  const i = mine.info, notes = [].concat(i.notes || []);
+  if (!i.has_key) { box.innerHTML = '<p class="muted">Add your TMDB key in Settings (TMDB and ratings) to fix a match.</p>'; return; }
+  box.innerHTML = `<div class="fixm"><div id="mtStatus" role="status"></div>
+    ${i.too_big ? `<div class="health warn"><svg class="i"><use href="#i-alert"/></svg><div><strong>This show has ${esc(i.episodes)} episodes</strong><span class="msg">Kodi removes them and adds them again, and the safeguard does not allow that many at once. On the TVs page choose "Allow a mass removal for 15 min", then come back here.</span></div></div>` : ''}
+    <div><p class="section-title">1. Series</p><div id="mtSeries"></div>
+      <div id="mtFind" hidden><form id="mtForm" style="display:flex;gap:8px;align-items:end;flex-wrap:wrap"><div class="field" style="flex:1;min-width:200px"><label for="mtQ">Name of the series</label>
+        <input type="text" id="mtQ" value="${esc(i.folder)}" autocomplete="off"></div><button class="btn">Search</button></form><div id="mtHits" style="margin-top:8px" aria-live="polite"></div></div></div>
+    <div id="mtOrders" aria-live="polite"></div>
+    ${notes.map(n => `<p class="muted" style="margin:0">${esc(n)}</p>`).join('')}</div>`;
+  const q = i.request;
+  if (q && (q.status === 'pending' || q.status === 'running')) mtFollow(q.id);
+  else if (q && q.status === 'failed' && +q.mins < 1440) $('#mtStatus').innerHTML = `<span class="status bad">The last fix did not work</span> <span class="muted">${esc(q.result)}</span>`;
+  if (i.tmdb) mtOrders(i.tmdb); else mtSearch();
+}
+async function mtSearch() {
+  const mine = mt, hits = $('#mtHits');
+  $('#mtFind').hidden = false;
+  hits.innerHTML = '<p class="muted">Searching…</p>';
+  let list;
+  try { list = [].concat(await mtApi('/api/match/search?q=' + encodeURIComponent($('#mtQ').value))); }
+  catch (e) { if (mt === mine) hits.innerHTML = `<p class="muted">${esc(e.message)}</p>`; return; }
+  if (mt !== mine) return;
+  hits.innerHTML = list.length ? list.map(h => `<button type="button" class="md-hit${h.tmdb === mine.tmdb ? ' on' : ''}" data-mtpick="${esc(h.tmdb)}">${thumb(h.poster, h.title)}
+    <span style="min-width:0"><span class="strong">${esc(h.title)}</span> <span class="muted">${esc([h.year, h.original].filter(Boolean).join(' · '))}</span>
+    <span class="muted" style="display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(h.plot)}</span></span></button>`).join('')
+    : '<p class="muted">TMDB found nothing. Try the original name, or without the year.</p>';
+}
+async function mtOrders(tmdb) {
+  const mine = mt, box = $('#mtOrders');
+  mine.tmdb = tmdb; mine.orders = null;
+  box.innerHTML = '<p class="muted">Comparing the episode orders with your files…</p>';
+  let r;
+  try { r = await mtApi(`/api/match/orders?id=${mine.id}&tmdb=${encodeURIComponent(tmdb)}`); }
+  catch (e) { if (mt === mine && mine.tmdb === tmdb) { box.innerHTML = `<p class="muted">Could not get the episodes from TMDB: ${esc(e.message)}</p>`; $('#mtFind').hidden = false; } return; }
+  if (mt !== mine || mine.tmdb !== tmdb) return;
+  const s = r.series, i = mine.info; mine.orders = [].concat(r.orders);
+  $('#mtFind').hidden = true;
+  $('#mtSeries').innerHTML = `<div class="t-cell">${thumb(s.poster, s.title)}<span style="min-width:0;flex:1"><span class="strong">${esc(s.title)}</span> <span class="muted">${esc([s.year, s.original].filter(Boolean).join(' · '))}</span></span>
+    <button type="button" class="btn sm" id="mtOther">Another series</button></div>`;
+  // The best fit comes first; the order in use stays chosen when it fits as well.
+  const used = o => i.tmdb === tmdb && i.group === o.group, best = mine.orders[0];
+  const pick = mine.orders.find(o => used(o) && o.matched === best.matched) || best;
+  mine.group = pick.group;
+  box.innerHTML = `<fieldset><legend class="section-title">2. Episode order</legend>${mine.orders.map((o, n) => `<label class="ord"><input type="radio" name="mtOrd" value="${n}"${o === pick ? ' checked' : ''}>
+      <span style="flex:1;min-width:150px"><span class="strong">${esc(o.name)}</span> <span class="muted">${mtPlural(o.seasons, 'season')}, ${mtPlural(o.episodes, 'episode')}</span></span>
+      ${used(o) ? '<span class="badge brand">In use</span>' : ''}<span class="badge ${o.total && o.matched === o.total ? 'ok' : 'warn'}">${o.matched} of ${mtPlural(o.total, 'file')} match</span></label>`).join('')}</fieldset>
+    <div id="mtFiles" style="margin-top:12px"></div>
+    <div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-top:14px"><button type="button" class="btn primary" id="mtGo">Fix match</button>
+      <span class="muted" style="flex:1;min-width:220px">No file is renamed and what you watched is kept. The show leaves the TVs for a minute or two while Kodi reads it again.</span></div>`;
+  mtFiles();
+}
+function mtFiles() {
+  const o = mt.orders.find(x => x.group === mt.group), rows = [].concat(o.rows || []), none = rows.filter(x => !x.ok).length;
+  $('#mtFiles').innerHTML = rows.length ? `${none ? `<p style="margin:0 0 8px"><span class="status warn">${mtPlural(none, 'file')} without a match in this order: Kodi will not show ${none === 1 ? 'it' : 'them'}.</span></p>` : ''}
+    <div class="files" tabindex="0" role="region" aria-label="Files and their episodes"><table><thead><tr><th>File</th><th>Number</th><th>Episode</th></tr></thead><tbody>${rows.map(x => `<tr><td>${esc(x.file)}</td>
+    <td class="nowrap">${esc(x.code || '–')}</td><td>${x.ok ? esc(x.title) : '<span class="status warn">No match</span>'}</td></tr>`).join('')}</tbody></table></div>` : '<p class="muted">There are no video files in this folder.</p>';
+  $('#mtGo').disabled = !o.matched || mt.info.too_big || !!mt.busy;
+}
+async function mtApply() {
+  const mine = mt, b = $('#mtGo');
+  b.disabled = true; b.textContent = 'Saving…';
+  try {
+    const r = await mtApi('/api/match/apply', {id: +mine.id, tmdb: mine.tmdb, group: mine.group});
+    if (mt === mine) { mtFollow(r.request); $('#mtStatus').scrollIntoView({block: 'nearest', behavior: 'smooth'}); }
+  } catch (e) { if (mt === mine) { $('#mtStatus').innerHTML = `<span class="status bad">Not saved</span> <span class="muted">${esc(e.message)}</span>`; $('#mtStatus').scrollIntoView({block: 'nearest', behavior: 'smooth'}); } }
+  finally { if (mt === mine) { b.textContent = 'Fix match'; mtFiles(); } }
+}
+async function mtFollow(request) {
+  const mine = mt; mine.busy = true; clearTimeout(mtTimer);
+  if ($('#mtGo')) $('#mtGo').disabled = true;
+  let r = null;
+  try { r = await mtApi('/api/match/status?request=' + request); } catch (e) { }
+  if (mt !== mine) return;
+  const tvs = mine.info.tvs || {}, on = [].concat(tvs.on || []), box = $('#mtStatus');
+  let html;
+  if (r && r.status === 'done') {
+    toast('Match fixed: ' + r.result); titles.tvshows = null; load().catch(() => {}); loadTitles().catch(() => {}); loadHistory().catch(() => {});
+    if (/^\d+$/.test(r.new_id)) openTitle('tvshow:' + r.new_id);
+    return;
+  }
+  if (r && r.status === 'failed') {
+    mine.busy = false; html = `<span class="status bad">It did not work</span> <span class="muted">${esc(r.result)}</span>`;
+    if (mine.orders) mtFiles();
+  } else {
+    html = r && r.status === 'running' ? `<span class="status warn">${esc(r.by)} is reading the show again…</span>`
+      : `<span class="status warn">Waiting for a TV</span> <span class="muted">${esc(tvs.message || on.join(' or ') + ' does it within a minute or two, when nothing is playing.')} You can close this window.</span>`;
+    mtTimer = setTimeout(() => mtFollow(request), 5000);
+  }
+  if (box.dataset.h !== html) { box.innerHTML = html; box.dataset.h = html; }   // announced only when it changes
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('#mtOpen, #mtOther, #mtGo, [data-mtpick]');
+  if (!b || !b.closest('#detailDlg')) return;
+  if (b.id === 'mtOpen') { b.hidden = true; mtStart(b.dataset.id); }
+  else if (b.id === 'mtOther') { $('#mtFind').hidden = false; $('#mtQ').focus(); $('#mtQ').select(); }
+  else if (b.id === 'mtGo') mtApply();
+  else mtOrders(b.dataset.mtpick);
+});
+document.addEventListener('submit', e => { if (e.target.id === 'mtForm') { e.preventDefault(); mtSearch(); } });
+document.addEventListener('change', e => { if (e.target.name === 'mtOrd') { mt.group = mt.orders[+e.target.value].group; mtFiles(); } });
 // Closing the details stops a playing preview.
-$('#detailDlg').addEventListener('close', () => { $('#detailBody').innerHTML = ''; });
+$('#detailDlg').addEventListener('close', () => { mt = null; clearTimeout(mtTimer); $('#detailBody').innerHTML = ''; });
 document.addEventListener('click', e => {
   const row = e.target.closest('[data-open]');
   if (row && !e.target.closest('a, button, input')) openTitle(row.dataset.open);
