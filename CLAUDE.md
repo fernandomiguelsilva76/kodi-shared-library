@@ -259,7 +259,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 - **Fix match (1.5.84 e 1.5.85):** por confirmar com o MariaDB, o Kodi, o TMDB e o Sonarr reais (só testado com
   respostas simuladas e na demo). Primeiro caso: "One Hundred Years of Solitude" (S02E02 a S02E07 e S01E16).
 
-- **Séries sem episódios (1.5.82):** por confirmar com o MariaDB e o Kodi reais (só testado com respostas simuladas).
+- **Séries sem episódios (1.5.86):** a remoção foi confirmada na KODI SALA (22-12). Por confirmar: o ecrã com a barra de
+  progresso e a remoção automática aos 30 dias.
 
 - **Validar no hardware real.** Nada da 1.5.x foi confirmado nas TVs ou no PC do utilizador, só com os testes e o
   modo demo. Em especial:
