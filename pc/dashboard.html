@@ -563,7 +563,8 @@
           <div class="two"><div><p class="strong" style="margin:0 0 6px">TV shows</p><div id="statGenresTv"></div></div>
             <div><p class="strong" style="margin:0 0 6px">Movies</p><div id="statGenresMovies"></div></div></div></div>
         <div class="two" style="margin-top:24px">
-          <div><p class="section-title">Watched per TV (last year)</p><div id="statTvs"></div></div>
+          <div><p class="section-title">Watched per TV (last year)</p><div id="statTvs"></div>
+            <div id="statOld" class="act" hidden style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px"><span class="muted" id="statOldText" style="font-size:13px;flex:1;min-width:180px"></span><button class="btn sm" id="statOldBtn"></button></div></div>
           <div><p class="section-title">Waiting longest to be watched</p><div id="statWaiting"></div></div>
         </div>
         <div id="statDiskBox" hidden style="margin-top:24px"><p class="section-title">Disk space</p><div id="statDisks"></div></div>
@@ -731,6 +732,14 @@
     <p class="muted" style="margin:0">Install downloads the installer from the project's GitHub page and opens it on this PC. Settings, library and backups are kept. This page stops while it installs and comes back by itself.</p>
   </div>
   <div class="d-f"><a class="btn" id="upPage" target="_blank" rel="noopener">Release page</a><span style="flex:1"></span><button class="btn" id="upClose">Later</button><button class="btn primary" id="upGo">Install now</button></div>
+</dialog>
+<dialog id="addrDlg" aria-labelledby="adTitle">
+  <div class="d-b">
+    <h3 id="adTitle" style="color:var(--ink)">Old TV addresses</h3>
+    <p class="muted" style="margin-top:0">The history has entries from addresses no TV uses now, usually because the router gave the TV a new one. Choose the TV each address belonged to. You can change it here later.</p>
+    <div id="adList" style="max-height:46vh;overflow:auto"></div>
+  </div>
+  <div class="d-f"><button class="btn" id="adCancel">Cancel</button><button class="btn primary" id="adSave">Save</button></div>
 </dialog>
 <dialog id="mdDirDlg" aria-labelledby="mdDirTitle" style="width:min(640px,94vw)">
   <div class="d-b">
@@ -934,7 +943,7 @@ function render() {
   const clean = s => String(s || '').replace(/^ksl-guard-v\d+\s*(\|\s*)?/, '').trim() || '?';
   $('#removals').innerHTML = `<thead><tr><th>Latest removals</th><th>Type</th><th class="hide-sm">TV</th><th></th></tr></thead><tbody>` +
     (g.recent.length ? g.recent.map(r => `<tr><td><div class="t-cell">${thumb(r.poster, clean(r.info))}<div style="min-width:0">${what(r.info)}<div class="muted nowrap" style="font-size:12px">${esc(r.ts)}</div></div></div></td>
-      <td class="nowrap">${kind[r.tbl] || esc(r.tbl)}</td><td class="hide-sm muted nowrap">${tvLabel(tvName(r.client))}</td>
+      <td class="nowrap">${kind[r.tbl] || esc(r.tbl)}</td><td class="hide-sm muted nowrap">${tvLabel(tvName(r.client, r.tv))}</td>
       <td class="num">${+r.blocked ? '<span class="badge bad">Blocked</span>' : ''}</td></tr>`).join('')
       : '<tr><td colspan="4" class="empty">No removals yet.</td></tr>') + '</tbody>';
 
@@ -959,7 +968,9 @@ function render() {
   if (lib) $('#libSub').textContent = `${lib.movies} movies · ${lib.tvshows} TV shows · ${lib.episodes} episodes`;
 }
 
-function tvName(client) {
+// tv: the TV that had this address at the time, when the PC knows it (setup 1.5.88).
+function tvName(client, tv) {
+  if (tv) return tv;
   const ip = String(client || '').replace(/^kodi@/, '');
   const c = data.clients.find(x => x.ip === ip);
   return c ? c.name : ip || '—';
@@ -1108,7 +1119,7 @@ const KIND_ICON = {added: 'i-plus', removed: 'i-trash', blocked: 'i-shield', wat
 const MEDIA = {movie: ['Movie', 'i-film'], tvshow: ['TV show', 'i-tv'], episode: ['Episode', 'i-tv'], musicvideo: ['Music video', 'i-play']};
 const LIB_KINDS = ['added', 'removed', 'blocked', 'watched', 'unwatched'];
 const histType = r => !LIB_KINDS.includes(r.kind) || !MEDIA[r.detail] ? 'other' : r.detail === 'movie' ? 'movie' : 'tv';
-const histWhere = r => r.client === 'PC' ? 'PC' : tvName(r.client);
+const histWhere = r => r.client === 'PC' ? 'PC' : tvName(r.client, r.tv);
 let histGroup = 'all', histTimer = null, histRows = [];
 async function loadHistory() {
   const q = $('#histFilter').value.trim();
@@ -1158,6 +1169,28 @@ function chart(el, rows) {
 const hbars = (rows, label, value, html = false) => { const max = Math.max(1, ...rows.map(value));
   return rows.length ? rows.map(r => `<div class="hbar"><span class="nowrap" style="overflow:hidden;text-overflow:ellipsis">${html ? label(r) : esc(label(r))}</span>
     <div class="track"><span style="width:${100 * value(r) / max}%"></span></div><span class="muted num">${value(r)}</span></div>`).join('') : '<p class="muted">Nothing yet.</p>'; };
+// Addresses in the history from before the PC kept which TV had each one: the user says which TV it was.
+let oldAddr = {list: [], tvs: []};
+function renderOldAddresses(st) {
+  oldAddr = {list: st.old_addresses || [], tvs: st.tvs || []};
+  const n = oldAddr.list.filter(a => !a.device).length, box = $('#statOld');
+  box.hidden = !oldAddr.list.length || !oldAddr.tvs.length; box.style.display = box.hidden ? 'none' : 'flex';
+  $('#statOldText').textContent = n ? `${n === 1 ? 'One old address has' : n + ' old addresses have'} no TV name.` : '';
+  $('#statOldBtn').textContent = n ? 'Choose the TV' : 'Old addresses';
+}
+$('#statOldBtn').onclick = () => {
+  $('#adList').innerHTML = oldAddr.list.map((a, i) => `<div class="field" style="margin:12px 0"><label for="ad${i}">${esc(a.ip)}</label>
+    <select id="ad${i}" data-ip="${esc(a.ip)}" data-was="${esc(a.device)}" aria-describedby="adh${i}"><option value="">Not known</option>${oldAddr.tvs.map(t =>
+      `<option value="${esc(t.device)}" ${t.device === a.device ? 'selected' : ''}>${esc(t.name)} (now ${esc(t.ip)})</option>`).join('')}</select>
+    <span class="help" id="adh${i}">Used from ${esc(String(a.first).slice(0, 16))} to ${esc(String(a.last).slice(0, 16))}, ${a.count} ${a.count === 1 ? 'entry' : 'entries'}</span></div>`).join('');
+  $('#addrDlg').showModal(); $('#ad0').focus();
+};
+$('#adCancel').onclick = () => $('#addrDlg').close();
+$('#adSave').onclick = e => {
+  const items = [...document.querySelectorAll('#adList select')].filter(s => s.value !== s.dataset.was).map(s => ({ip: s.dataset.ip, device: s.value}));
+  if (!items.length) { $('#addrDlg').close(); return; }
+  act(e.currentTarget, '/api/tv/address', {items}, r => { if (!r.ok) return; $('#addrDlg').close(); $('#statOldBtn').focus(); loadStats().catch(() => {}); });
+};
 async function loadStats() {
   const st = await api('/api/stats');
   if (!st.available) { $('#statsSub').textContent = 'No library yet.'; return; }
@@ -1209,7 +1242,8 @@ async function loadStats() {
       <div class="meter" style="margin-top:6px;height:8px"><span style="width:${used}%;${used >= 90 ? 'background:var(--bad)' : ''}"></span></div>
       <div class="muted" style="font-size:13px;margin-top:6px">${fc}</div></div>`; }).join('');
   chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
-  $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvLabel(tvName(r.client)), r => (+r.movies) + (+r.episodes), true);
+  $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvLabel(tvName(r.client, r.tv)), r => (+r.movies) + (+r.episodes), true);
+  renderOldAddresses(st);
   const genres = rows => (rows || []).length ? hbars(rows, r => r.genre, r => +r.count)
     : '<p class="muted">Nothing yet. Genres are recorded as things are watched on TVs with the add-on 1.5.21 or newer (titles deleted before that have no genre).</p>';
   $('#statGenresTv').innerHTML = genres((st.genres || {}).shows); $('#statGenresMovies').innerHTML = genres((st.genres || {}).movies);

@@ -140,6 +140,10 @@ try {
     try { if (Get-Command Get-ManualDownloads -ErrorAction SilentlyContinue) { Get-ManualDownloads | Out-Null } }
     catch { Log "downloads added by hand: $($_.Exception.Message)" }
 
+    # Which TV has each address, so the history keeps the TV's name after its address changes.
+    try { if (Get-Command Update-ClientAddresses -ErrorAction SilentlyContinue) { Update-ClientAddresses } }
+    catch { Log "TV addresses: $($_.Exception.Message)" }
+
     # Posters of the library's titles, kept so removed titles still show theirs in the dashboard.
     try { if (Get-Command Update-ArtCache -ErrorAction SilentlyContinue) { Update-ArtCache } }
     catch { Log "poster copy failed: $($_.Exception.Message)" }

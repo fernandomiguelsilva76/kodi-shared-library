@@ -149,8 +149,7 @@ function Get-Stats {
                      "WHERE m >= $since GROUP BY m ORDER BY m") @('month', 'movies', 'episodes')
     $byTv = @()
     if (Q "SHOW TABLES FROM kodi_shared LIKE 'activity'") {
-        $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
-                      "WHERE $w AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
+        $byTv = Get-WatchedByTv $w
     }
     $genres = Get-WatchedGenres $db $first $details
     # With the poster and fanart, for the banner and the list on the Statistics page (Kodi's own art addresses).
@@ -162,12 +161,13 @@ function Get-Stats {
         foreach ($r in $waiting) { $r.poster = Convert-ArtUrl $r.poster 'w154'; $r.fanart = Convert-ArtUrl $r.fanart 'w1280' }
     }
     # The last 7 days and the disks: each on its own, so a problem there does not hide the rest of the page.
-    $week = $null; $disks = @()
+    $week = $null; $disks = @(); $old = @(); $tvs = @()
+    if ($act) { try { $old = Get-OldAddresses; $tvs = Rows "SELECT device_id, IFNULL(name, ''), IFNULL(ip, '') FROM kodi_shared.clients ORDER BY name" @('device', 'name', 'ip') } catch { } }
     if ($act) { try { $week = Get-WeekSummary $details } catch { } }
     try { $disks = Get-DiskForecast } catch { }
     return [ordered]@{ available = $true; week = $week; disks = $disks; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
                        episode_hours = [math]::Round(([double]$h[1] + [double]$h[3]) / 3600, 1)
-                       added = $added; watched = $watched; by_tv = $byTv; genres = $genres; waiting = $waiting }
+                       added = $added; watched = $watched; by_tv = $byTv; old_addresses = $old; tvs = $tvs; genres = $genres; waiting = $waiting }
 }
 
 # ---------------------------------------------------------------- disk space and the last 7 days
@@ -357,6 +357,145 @@ function Get-Health {
     }
     return [ordered]@{ available = $true; checked = (Get-Date -Format 'yyyy-MM-dd HH:mm'); files = $rows.Count; unmapped = $unmapped
                        shares = @($shares); missing = $missing; duplicates = $dups; no_subtitles = $noSubs; not_in_library = $notIn }
+}
+
+# ---------------------------------------------------------------- which TV had each address (setup 1.5.88)
+# The history and the removals record the address of the TV ("kodi@192.0.2.7"), not the TV. kodi_shared.client_addresses
+# keeps which TV had each address and when, so old entries keep their TV's name after the router gives it another one.
+function ConvertTo-When([string]$Text) {
+    $d = [datetime]::MinValue
+    $ok = [datetime]::TryParseExact($Text, [string[]]@('yyyy-MM-dd HH:mm:ss', 'yyyy-MM-dd HH:mm'), [Globalization.CultureInfo]::InvariantCulture,
+                                    [Globalization.DateTimeStyles]::None, [ref]$d)
+    if ($ok) { return $d } else { return $null }
+}
+# The address in a history entry; empty for the PC and for anything that is not a TV's account.
+function Get-ClientIp([string]$Client) {
+    if ($Client -match '^kodi@([0-9A-Fa-f:.]{3,45})$') { return $Matches[1] } else { return '' }
+}
+
+# address -> its periods, each with the TV and the name the TV has now (the last known one if it no longer checks in).
+function Get-AddressBook {
+    $book = @{}
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'client_addresses'")) { return $book }
+    foreach ($r in (Q ("SELECT a.ip, a.device_id, DATE_FORMAT(a.first_seen, '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(a.last_seen, '%Y-%m-%d %H:%i:%s'), " +
+                       "IFNULL(NULLIF(c.name, ''), IFNULL(a.name, '')), a.source FROM kodi_shared.client_addresses a " +
+                       "LEFT JOIN kodi_shared.clients c ON c.device_id = a.device_id ORDER BY a.last_seen"))) {
+        $from = ConvertTo-When $r[2]; $to = ConvertTo-When $r[3]
+        if ($null -eq $from -or $null -eq $to) { continue }
+        if (-not $book.ContainsKey($r[0])) { $book[$r[0]] = New-Object System.Collections.ArrayList }
+        [void]$book[$r[0]].Add([pscustomobject]@{ device = $r[1]; from = $from; to = $to; name = $r[4]; source = $r[5] })
+    }
+    return $book
+}
+
+# The TV that had this address at that time: the period it falls in, or else the nearest one. $null when unknown.
+function Find-AddressTv($Book, [string]$Client, [string]$Ts) {
+    $ip = Get-ClientIp $Client
+    if (-not $ip -or -not $Book.ContainsKey($ip)) { return $null }
+    $when = ConvertTo-When $Ts
+    if ($null -eq $when) { return $null }
+    $best = $null; $bestGap = 0
+    foreach ($p in $Book[$ip]) {
+        $gap = [math]::Max(0, [math]::Max(($p.from - $when).TotalSeconds, ($when - $p.to).TotalSeconds))
+        if ($null -eq $best -or $gap -le $bestGap) { $best = $p; $bestGap = $gap }   # the latest period wins a tie
+    }
+    return $best
+}
+
+# Adds "tv" (the TV's name, or empty) to rows with "client" and "ts". Never stops the page: without it the address shows.
+function Add-TvNames($Rows) {
+    $book = @{}
+    try { Update-ClientAddresses 5; $book = Get-AddressBook } catch { }
+    foreach ($r in $Rows) {
+        $p = Find-AddressTv $book $r.client $r.ts
+        $r | Add-Member -NotePropertyName tv -NotePropertyValue $(if ($p) { $p.name } else { '' }) -Force
+    }
+}
+
+# Records the address each TV checked in from. A TV back on an address that another one used meanwhile gets a new period.
+# $EveryMinutes: skip when this process did it less than that long ago.
+function Update-ClientAddresses([int]$EveryMinutes = 0) {
+    if ($EveryMinutes -and $script:AddressesAt -and ((Get-Date) - $script:AddressesAt).TotalMinutes -lt $EveryMinutes) { return }
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'client_addresses'")) { return }
+    $script:AddressesAt = Get-Date
+    $book = Get-AddressBook
+    foreach ($c in (Q ("SELECT device_id, IFNULL(name, ''), IFNULL(ip, ''), DATE_FORMAT(last_seen, '%Y-%m-%d %H:%i:%s') FROM kodi_shared.clients " +
+                       "WHERE last_seen IS NOT NULL ORDER BY last_seen"))) {
+        $seen = ConvertTo-When $c[3]
+        if (-not (Get-ClientIp "kodi@$($c[2])") -or $null -eq $seen) { continue }
+        $periods = @(if ($book.ContainsKey($c[2])) { $book[$c[2]] | Where-Object { $_.source -eq 'seen' } })
+        $mine = $periods | Where-Object { $_.device -eq $c[0] } | Select-Object -Last 1
+        if ($mine -and $seen -le $mine.to) { continue }
+        $other = $mine -and @($periods | Where-Object { $_.device -ne $c[0] -and $_.to -gt $mine.to }).Count
+        $from = if ($mine -and -not $other) { $mine.from } else { $seen }
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        Q ("INSERT INTO kodi_shared.client_addresses (ip, device_id, first_seen, last_seen, name, source) VALUES " +
+           "('$($c[2])', '$(ConvertTo-SqlText $c[0] 64)', '$($from.ToString('yyyy-MM-dd HH:mm:ss', $inv))', '$($c[3])', '$(ConvertTo-SqlText $c[1] 128)', 'seen') " +
+           "ON DUPLICATE KEY UPDATE last_seen = VALUES(last_seen), name = VALUES(name), source = 'seen'") | Out-Null
+    }
+    Q "DELETE FROM kodi_shared.client_addresses WHERE last_seen < NOW() - INTERVAL 400 DAY" | Out-Null
+}
+
+# Addresses in the history that no TV has checked in from since the table exists, with when they were used and the TV
+# chosen for them, if any.
+function Get-OldAddresses {
+    $out = @()
+    if (-not (Q "SHOW TABLES FROM kodi_shared LIKE 'client_addresses'")) { return ,$out }
+    $book = Get-AddressBook
+    foreach ($r in (Q ("SELECT h.client, DATE_FORMAT(MIN(h.ts), '%Y-%m-%d %H:%i:%s'), DATE_FORMAT(MAX(h.ts), '%Y-%m-%d %H:%i:%s'), COUNT(*) FROM " +
+                       "(SELECT client, ts FROM kodi_shared.activity UNION ALL SELECT client_host, ts FROM kodi_shared.delete_log) h " +
+                       "WHERE h.client LIKE 'kodi@%' GROUP BY h.client ORDER BY MAX(h.ts) DESC"))) {
+        $ip = Get-ClientIp $r[0]
+        if (-not $ip) { continue }
+        $periods = @(if ($book.ContainsKey($ip)) { $book[$ip] })
+        if (@($periods | Where-Object { $_.source -ne 'manual' }).Count) { continue }
+        $out += [pscustomobject]@{ ip = $ip; first = $r[1]; last = $r[2]; count = [int]$r[3]; device = $(if ($periods.Count) { $periods[0].device } else { '' }) }
+    }
+    return ,$out
+}
+
+# Saves the TV chosen for old addresses ("" = not known, which undoes it). The history itself is not changed.
+function Set-AddressTv($Items) {
+    $old = Get-OldAddresses
+    $todo = @()
+    foreach ($i in $Items) {
+        $a = $old | Where-Object { $_.ip -eq [string]$i.ip } | Select-Object -First 1
+        if (-not $a) { throw 'That address is no longer in the list. Open Statistics again.' }
+        $device = [string]$i.device; $name = ''
+        if ($device) {
+            $tv = $null
+            foreach ($c in (Q "SELECT device_id, IFNULL(name, '') FROM kodi_shared.clients")) { if ($c[0] -eq $device) { $tv = $c } }
+            if (-not $tv) { throw 'That TV is no longer registered.' }
+            $name = $tv[1]
+        }
+        $todo += [pscustomobject]@{ a = $a; device = $device; name = $name }
+    }
+    foreach ($t in $todo) {
+        $del = "DELETE FROM kodi_shared.client_addresses WHERE ip = '$($t.a.ip)' AND source = 'manual'"
+        if ($t.device) {
+            # One call, so a failure cannot leave the address without its TV.
+            Q ("START TRANSACTION; $del; INSERT INTO kodi_shared.client_addresses (ip, device_id, first_seen, last_seen, name, source) VALUES " +
+               "('$($t.a.ip)', '$(ConvertTo-SqlText $t.device 64)', '$($t.a.first)', '$($t.a.last)', '$(ConvertTo-SqlText $t.name 128)', 'manual'); COMMIT") | Out-Null
+        } else { Q $del | Out-Null }
+        Add-Activity $bin $cnf 'setting' $(if ($t.device) { "Old address $($t.a.ip) belongs to $($t.name)" } else { "Old address $($t.a.ip) has no TV" }) 'PC dashboard'
+    }
+    return 'Saved. The history now shows the TV.'
+}
+
+# What each TV watched in the last year, by TV and not by address: a TV that changed address is one line.
+function Get-WatchedByTv([string]$Where) {
+    $rows = Rows ("SELECT client, DATE_FORMAT(ts, '%Y-%m-%d %H:00') AS h, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
+                  "WHERE $Where AND ts > NOW() - INTERVAL 365 DAY GROUP BY client, h") @('client', 'ts', 'movies', 'episodes')
+    $book = @{}
+    try { Update-ClientAddresses 5; $book = Get-AddressBook } catch { }
+    $sum = [ordered]@{}
+    foreach ($r in $rows) {
+        $p = Find-AddressTv $book $r.client $r.ts
+        $key = if ($p) { "tv:$($p.device)" } else { "$($r.client)" }
+        if (-not $sum.Contains($key)) { $sum[$key] = [pscustomobject]@{ client = $r.client; tv = $(if ($p) { $p.name } else { '' }); movies = 0; episodes = 0 } }
+        $sum[$key].movies += [int]$r.movies; $sum[$key].episodes += [int]$r.episodes
+    }
+    return ,@($sum.Values | Sort-Object { $_.movies + $_.episodes } -Descending)
 }
 
 # ---------------------------------------------------------------- posters of removed titles
@@ -593,7 +732,10 @@ function Get-DemoStats {
                   [pscustomobject]@{ drive = 'H:'; free = 1610612736000; total = 2000398934016; since = '2026-12-04'; days = 3; per_week = $null; full_in_days = $null })
         added = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 3) % 7 + 1); episodes = [string](($i * 5) % 11 + 2) } })
         watched = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 2) % 5); episodes = [string](($i * 7) % 13) } })
-        by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' })
+        by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' },
+                  [pscustomobject]@{ client = 'kodi@192.168.1.230'; movies = '2'; episodes = '5' })
+        old_addresses = @([pscustomobject]@{ ip = '192.168.1.230'; first = '2026-10-02 21:14:00'; last = '2026-11-09 23:02:00'; count = 46; device = '' })
+        tvs = @([pscustomobject]@{ device = 'demo-1'; name = 'KODI SALA'; ip = '192.168.1.216' }, [pscustomobject]@{ device = 'demo-2'; name = 'KODI PAIS'; ip = '192.168.1.212' })
         genres = [pscustomobject]@{
             shows = @(@(@('Drama', 4), @('Crime', 2), @('Mystery', 2), @('Action', 1), @('Comedy', 1), @('Horror', 1), @('Science Fiction', 1)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } })
             movies = @(@(@('Thriller', 3), @('Comedy', 2), @('Drama', 2), @('Horror', 2), @('Science Fiction', 2), @('Crime', 1)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } }) }

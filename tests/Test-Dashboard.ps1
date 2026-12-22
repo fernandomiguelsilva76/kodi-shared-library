@@ -46,6 +46,7 @@ function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
     $row = if ($Sql -match '^SELECT idMovie') { @('5', 'One', '2020', '2026-01-01', '300', 'nfs://pc/x/MEDIA/MOVIES/One (2020)/', 'One (2020).mkv') }
            elseif ($Sql -match '^SELECT idShow') { @('7', 'Show', '2026-01-01', '300', 'nfs://pc/x/MEDIA/SERIES/Show/', '10') }
            elseif ($Sql -match "^SELECT 'movie'") { @('movie', 'One (2020)', 'nfs://pc/x/MEDIA/MOVIES/One (2020)/', 'One (2020).mkv', '11') }
+           elseif ($Sql -match '^SELECT client, DATE_FORMAT') { @("kodi@192.0.2.$(10 + $script:Rows)", '2026-11-01 10:00', '1', '2') }
            else { @('Title', '2020', '1', '2026-11-01', '120', '600', '2026-11-01 10:00:00', 'nfs://pc/x/MEDIA/MOVIES/One (2020)/', 'One (2020).mkv', '3', 'Drama / Thriller', '7') }
     for ($i = 0; $i -lt $script:Rows; $i++) { $rows += ,$row }
     return ,$rows
@@ -127,7 +128,7 @@ foreach ($n in 0, 1, 2) {
     $ov = ConvertTo-Json -InputObject (Get-Overview) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'in_progress', 'clients', 'tasks', 'sources', 'guard.limits', 'guard.recent', 'backups.copies') { Assert-List $ov $p "overview $label" }
     $st = ConvertTo-Json -InputObject (Get-Stats) -Depth 6 | ConvertFrom-Json
-    foreach ($p in 'added', 'watched', 'by_tv', 'genres.shows', 'genres.movies', 'waiting') { Assert-List $st $p "stats $label" }
+    foreach ($p in 'added', 'watched', 'by_tv', 'old_addresses', 'tvs', 'genres.shows', 'genres.movies', 'waiting') { Assert-List $st $p "stats $label" }
     $hl = ConvertTo-Json -InputObject (Get-Health) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'missing', 'duplicates', 'no_subtitles', 'not_in_library', 'shares') { Assert-List $hl $p "health $label" }
     $ar = ConvertTo-Json -InputObject (Get-ArrOverview) -Depth 6 | ConvertFrom-Json
@@ -625,6 +626,75 @@ Write-Host 'checked slow query log'
     if ($json -notlike '{"up_next":`[{*"show":"Reacher"*}`]}') { Write-Host "FAIL Get-UpNext: $json"; $script:fail++ }
 }
 Write-Host 'checked disk forecast, last 7 days and up next'
+
+# ---------------------------------------------------------------- which TV had each address (setup 1.5.88)
+& {
+    $script:addrSql = @(); $script:periods = @(); $script:tvs = @(); $script:hist = @(); $script:watched = @(); $script:noTable = $false
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -like 'SHOW TABLES*client_addresses*') { return ,@(if (-not $script:noTable) { ,@('client_addresses') }) }
+        if ($Sql -like 'SELECT a.ip*') { return ,$script:periods }
+        if ($Sql -like 'SELECT device_id*') { return ,$script:tvs }
+        if ($Sql -like 'SELECT h.client*') { return ,$script:hist }
+        if ($Sql -like 'SELECT client, DATE_FORMAT*') { return ,$script:watched }
+        if ($Sql -like '*client_addresses*' -or $Sql -like '*kodi_shared.activity*') { $script:addrSql += $Sql; return ,@() }
+        throw "unexpected $Sql"
+    }
+    function Check([string]$What, $Got, $Want) { if ("$Got" -ne "$Want") { Write-Host "FAIL addresses, ${What}: '$Got' instead of '$Want'"; $script:fail++ } }
+    $inserts = { @($script:addrSql | Where-Object { $_ -like '*INSERT INTO kodi_shared.client_addresses*' }) }
+
+    # An address two TVs had, one after the other: each entry goes to the TV of its time, or the nearest.
+    $script:periods = @(@('192.0.2.7', 'A', '2026-12-01 10:00:00', '2026-12-05 10:00:00', 'Room A', 'seen'),
+                        @('192.0.2.7', 'B', '2026-12-10 10:00:00', '2026-12-20 10:00:00', 'Room B', 'seen'))
+    $book = Get-AddressBook
+    foreach ($t in @(@('2026-12-03 09:00', 'A'), @('2026-11-01 09:00', 'A'), @('2026-12-06 09:00', 'A'), @('2026-12-09 09:00', 'B'), @('2026-12-15 09:00', 'B'), @('2026-12-22 09:00', 'B'))) {
+        Check "TV at $($t[0])" (Find-AddressTv $book 'kodi@192.0.2.7' $t[0]).device $t[1]
+    }
+    foreach ($c in 'PC', 'root@localhost', 'kodi@192.0.2.99', '') { if (Find-AddressTv $book $c '2026-12-03 09:00') { Write-Host "FAIL addresses: a TV for '$c'"; $script:fail++ } }
+
+    # Check-ins: same TV extends its period; back on an address another TV used, a new period; nothing new, nothing written.
+    $script:tvs = @(@('A', 'Room A', '192.0.2.7', '2026-12-21 08:00:00'), @('B', 'Room B', '192.0.2.8', '2026-12-21 08:00:00'))
+    Update-ClientAddresses
+    $i = & $inserts
+    Check 'periods written' $i.Count 2
+    if ("$($i[0])" -notlike "*'192.0.2.7', 'A', '2026-12-21 08:00:00', '2026-12-21 08:00:00', 'Room A', 'seen'*") { Write-Host "FAIL addresses, back on an address: $($i[0])"; $script:fail++ }
+    $script:addrSql = @(); $script:tvs = @(,@('B', 'Room B', '192.0.2.7', '2026-12-21 08:00:00'))
+    Update-ClientAddresses
+    if ("$(& $inserts)" -notlike "*'B', '2026-12-10 10:00:00', '2026-12-21 08:00:00'*") { Write-Host "FAIL addresses, period extended: $(& $inserts)"; $script:fail++ }
+    $script:addrSql = @(); $script:tvs = @(@('B', 'Room B', '192.0.2.7', '2026-12-20 10:00:00'), @('C', 'No address', '', '2026-12-21 08:00:00'))
+    Update-ClientAddresses
+    Check 'nothing new' (& $inserts).Count 0
+
+    # Watched per TV: the old and the new address of one TV are one line; an unknown address stays apart.
+    $script:periods = @(@('192.0.2.7', 'A', '2026-12-01 10:00:00', '2026-12-05 10:00:00', 'Room A', 'manual'), @('192.0.2.8', 'A', '2026-12-10 10:00:00', '2026-12-20 10:00:00', 'Room A', 'seen'))
+    $script:watched = @(@('kodi@192.0.2.9', '2026-12-02 20:00', '0', '1'), @('kodi@192.0.2.7', '2026-12-02 20:00', '1', '2'), @('kodi@192.0.2.8', '2026-12-12 20:00', '3', '4'))
+    $by = Get-WatchedByTv '1 = 1'
+    Check 'watched per TV' (@($by | ForEach-Object { "$($_.tv)=$($_.movies)+$($_.episodes)" }) -join ',') 'Room A=4+6,=0+1'
+    $rows = @([pscustomobject]@{ client = 'kodi@192.0.2.7'; ts = '2026-12-02 20:00' }, [pscustomobject]@{ client = 'PC'; ts = '2026-12-02 20:00' })
+    Add-TvNames $rows
+    Check 'names in the history' "$($rows[0].tv)|$($rows[1].tv)" 'Room A|'
+
+    # Old addresses: only those no TV checked in from; the choice stays changeable, and only listed addresses and known TVs count.
+    $script:hist = @(@('kodi@192.0.2.8', '2026-12-10 10:00:00', '2026-12-20 10:00:00', '9'), @('kodi@192.0.2.9', '2026-12-02 20:00:00', '2026-12-03 20:00:00', '4'),
+                     @('kodi@192.0.2.7', '2026-12-01 10:00:00', '2026-12-05 10:00:00', '3'))
+    Check 'old addresses' (@(Get-OldAddresses | ForEach-Object { $_ } | ForEach-Object { "$($_.ip)=$($_.device)" }) -join ',') '192.0.2.9=,192.0.2.7=A'
+    $script:addrSql = @(); $script:tvs = @(,@('A', 'Room A'))
+    Set-AddressTv @([pscustomobject]@{ ip = '192.0.2.9'; device = 'A' }) | Out-Null
+    if ("$(& $inserts)" -notlike "START TRANSACTION; DELETE*'192.0.2.9'*source = 'manual'; INSERT*'192.0.2.9', 'A', '2026-12-02 20:00:00', '2026-12-03 20:00:00', 'Room A', 'manual'*COMMIT") { Write-Host "FAIL addresses, choice: $(& $inserts)"; $script:fail++ }
+    $script:addrSql = @()
+    Set-AddressTv @([pscustomobject]@{ ip = '192.0.2.7'; device = '' }) | Out-Null
+    Check 'choice undone' "$((& $inserts).Count)|$($script:addrSql[0])" "0|DELETE FROM kodi_shared.client_addresses WHERE ip = '192.0.2.7' AND source = 'manual'"
+    $script:addrSql = @()
+    foreach ($bad in @(@('192.0.2.8', 'A'), @("x' OR '1", 'A'), @('192.0.2.9', 'Z'))) {
+        $threw = $false; try { Set-AddressTv @([pscustomobject]@{ ip = $bad[0]; device = $bad[1] }) | Out-Null } catch { $threw = $true }
+        if (-not $threw -or $script:addrSql.Count) { Write-Host "FAIL addresses: accepted $($bad -join ' / ')"; $script:fail++ }
+    }
+
+    # Before the setup created the table: addresses as before, nothing fails.
+    $script:noTable = $true; $script:addrSql = @()
+    Update-ClientAddresses; Add-TvNames $rows
+    Check 'without the table' "$($rows[0].tv)|$($script:addrSql.Count)|$((Get-OldAddresses).Count)" '|0|0'
+}
+Write-Host 'checked which TV had each address'
 
 # ---------------------------------------------------------------- download history (setup 1.5.54)
 & {

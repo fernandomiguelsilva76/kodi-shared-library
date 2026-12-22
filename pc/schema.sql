@@ -155,6 +155,19 @@ ALTER TABLE activity
   ADD COLUMN IF NOT EXISTS genre   VARCHAR(255) NULL,
   ADD COLUMN IF NOT EXISTS runtime INT NULL;
 
+-- Which TV had each address, and when (written by the PC: agent and dashboard, setup 1.5.88). The history and the
+-- removals record the address a TV had at the time, and the router can give the TV another one later.
+-- source: 'seen' (from the TVs' check-ins) or 'manual' (an address from before this table, chosen in Statistics).
+CREATE TABLE IF NOT EXISTS client_addresses (
+  ip         VARCHAR(64) NOT NULL,
+  device_id  VARCHAR(64) NOT NULL,
+  first_seen DATETIME NOT NULL,
+  last_seen  DATETIME NOT NULL,
+  name       VARCHAR(128),
+  source     VARCHAR(16) NOT NULL DEFAULT 'seen',
+  PRIMARY KEY (ip, device_id, first_seen)
+) ENGINE=InnoDB;
+
 -- Free space of each disk that holds the library, one row a day (written by the PC: agent and dashboard), for the
 -- forecast of when a disk is full and the change in the last 7 days (setup 1.5.46).
 CREATE TABLE IF NOT EXISTS disk_space (
@@ -279,7 +292,7 @@ END $$
 
 DELIMITER ;
 
-INSERT INTO meta (k, v) VALUES ('schema_version', '11') ON DUPLICATE KEY UPDATE v = '11';
+INSERT INTO meta (k, v) VALUES ('schema_version', '12') ON DUPLICATE KEY UPDATE v = '12';
 INSERT IGNORE INTO meta (k, v) VALUES ('created', NOW());
 
 -- TV account: can only touch Kodi's databases and the registry; it cannot change the guard.

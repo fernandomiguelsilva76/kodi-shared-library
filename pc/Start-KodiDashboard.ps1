@@ -205,6 +205,7 @@ function Get-RecentRemovals {
                   "FROM kodi_shared.delete_log d WHERE d.tbl IN ('movie', 'tvshow', 'episode', 'musicvideo') " +
                   "ORDER BY d.id DESC LIMIT 20") @('ts', 'tbl', 'info', 'client', 'blocked', 'poster')
     foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    Add-TvNames $rows
     return ,$rows
 }
 
@@ -253,6 +254,7 @@ function Get-History([string]$Group, [string]$Search) {
     $sql += " ORDER BY h.ts DESC LIMIT 500"
     $rows = Rows $sql @('ts', 'kind', 'item', 'detail', 'client', 'mins', 'poster')
     foreach ($r in $rows) { $r.poster = Convert-ArtUrl $r.poster 'w92' }
+    Add-TvNames $rows
     return ,$rows
 }
 
@@ -455,6 +457,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/manual/remove' { return @{ ok = $true; message = (Remove-ManualDownload ([string]$Body.id)) } }
         '/api/arr/save' { return @{ ok = $true; message = (Save-ArrConfig $Body.service $Body.url $Body.key ([bool]$Body.disconnect)) } }
         '/api/phone/save' { return @{ ok = $true; message = (Set-PhoneAccess ([bool]$Body.enabled) ([string]$Body.pin)) } }
+        '/api/tv/address' { return @{ ok = $true; message = (Set-AddressTv @($Body.items)) } }
         '/api/tmdb/save' { return @{ ok = $true; message = (Save-TmdbConfig ([string]$Body.key) ([bool]$Body.disconnect) $Body.auto) } }
         '/api/ratings/main' { return @{ ok = $true; message = (Save-MainRating ([string]$Body.main)) } }
         '/api/update/install' { return @{ ok = $true; message = (Install-Update) } }

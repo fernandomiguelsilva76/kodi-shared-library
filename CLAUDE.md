@@ -68,7 +68,7 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 11) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 12) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
@@ -99,6 +99,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `match_requests` | pedidos "Fix match" do PC e o que a TV respondeu (1.5.84); `renames`: ficheiros a que o PC mudou o nome (1.5.85) |
 | `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
 | `activity` | histórico |
+| `client_addresses` | que TV teve cada endereço e quando (setup 1.5.88) |
 | `guard_config`, `guard_override`, `delete_log` | salvaguardas contra apagamentos em massa |
 
 - **Permissões:** a conta das TVs só tem as permissões listadas no fim de `schema.sql`.
@@ -257,7 +258,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
       add-on antigo, atualize, limpe ou retire a série enquanto está sem episódios.
     - O Kodi responde OK antes de acabar: o resultado confirma-se na base de dados, e o visto que falte é reposto.
 
+20. **Nome da TV no histórico** (`client_addresses`, setup 1.5.88). `activity` e `delete_log` guardam o endereço da TV, que o
+    router pode mudar. O PC regista que TV teve cada endereço e quando (agente e dashboard, a partir de `clients`), e cada
+    registo recebe o nome da TV desse período, ou do mais próximo (`Find-AddressTv`).
+    - O histórico nunca é reescrito: os endereços anteriores à tabela são escolhidos pelo utilizador em Statistics
+      (`source = 'manual'`), e a escolha pode ser desfeita.
+    - "Watched per TV" soma por TV (`device_id`), não por endereço.
+
 ## Pendentes
+
+- **Nome da TV no histórico (setup 1.5.88):** por publicar e por confirmar com o MariaDB real (só testado com respostas
+  simuladas e na demo). Primeiro caso: o endereço antigo da KODI SALA, a escolher em Statistics.
 
 - **Géneros vistos (setup 1.5.87):** por confirmar com o histórico real (só testado com respostas simuladas e na demo).
 

@@ -85,7 +85,7 @@ marked *New* in the PC dashboard (also a filter) and *NEW* in the add-on's Libra
 made by Radarr, Sonarr, Janitor or by hand are included. Needs the PC setup 1.3.3 or newer.
 
 **PC dashboard extras** (setup 1.4.0):
-- *Statistics*: hours watched, watched and added per month, watched per TV, most watched genres of the last 12 months (TV shows and movies apart; each show or movie counts once in each of its genres, setup 1.5.87), movies waiting longest. What was watched is counted from the history, so it stays in the statistics after the file is deleted (genres and hours need add-on and setup 1.5.21 or newer).
+- *Statistics*: hours watched, watched and added per month, watched per TV (a TV keeps its name when its address changes; for addresses from before setup 1.5.88, choose the TV there), most watched genres of the last 12 months (TV shows and movies apart; each show or movie counts once in each of its genres, setup 1.5.87), movies waiting longest. What was watched is counted from the history, so it stays in the statistics after the file is deleted (genres and hours need add-on and setup 1.5.21 or newer).
 - *Last 7 days* and *Disk space* (setup 1.5.46), in Statistics: what was added, watched and removed in the last week, the change in free space, and for each disk of the library when it is full at the current pace (measured every day; the forecast appears after 7 days).
 - *Up next* (setup 1.5.46), on the main page and the phone: the next episode in the library of each TV show watched in the last 60 days.
 - *Posters* (setup 1.5.47): *Continue watching* and *Up next* are rows of posters, and the *Library* can show posters or a list (the choice is remembered in the browser).
