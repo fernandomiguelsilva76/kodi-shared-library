@@ -134,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.85 (add-on 1.5.85, setup 1.5.85).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.86 (add-on 1.5.86, setup 1.5.85).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -227,7 +227,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
       depois). Com a pasta presente, mesmo vazia, o Kodi volta a adicioná-la.
     - Remove-se pelo Kodi da TV (`VideoLibrary.RemoveTVShow`), nunca pelo PC. O Kodi responde OK mesmo quando o trigger
       recusa: confirmar sempre na base de dados.
-    - No máximo 4 por 30 minutos e sempre uma abaixo do limite da salvaguarda. Não usar `allow_mass_delete` para isto.
+    - As escolhidas pelo utilizador saem logo, todas (1.5.86): esperar com o Kodi aberto durante horas não é viável. Acima
+      do limite, a salvaguarda é suspensa (`allow_mass_delete`, 1 minuto) só à volta de cada remoção e reposta a seguir,
+      sem mexer numa autorização que o utilizador tenha dado.
+    - A automática nunca suspende a salvaguarda: até 4 a seguir a um clean, sempre uma abaixo do limite; o resto fica para
+      outra vez.
     - A data vem de `delete_log` (último episódio removido com o nome da série). Sem data, nunca é automático.
     - O lease do `clean` é só emprestado (`borrow_lease`), para não contar como um clean feito.
 

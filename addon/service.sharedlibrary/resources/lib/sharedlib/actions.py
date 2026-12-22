@@ -974,12 +974,48 @@ def _choose_empty_shows(shows):
                       'your rating and the posters you chose for it are lost.'
                       % ('this TV show' if n == 1 else 'these %d TV shows' % n, names), yes='Remove', no='Cancel'):
         return
-    emptyshows.enqueue(picked)
-    minutes = 30 * ((n - 1) // emptyshows.BATCH)
-    kodi.ok('This TV starts within 5 minutes, when nothing is playing.%s'
-            % ('' if not minutes else ' It removes %d every 30 minutes, to stay under the safeguard limit: about %s with '
-               'Kodi open. If you close Kodi, it goes on the next time.'
-               % (emptyshows.BATCH, '%d minutes' % minutes if minutes < 60 else '%.1f hours' % (minutes / 60.0))))
+    _remove_empty_shows(picked)
+
+
+EMPTY_STOPPED = {
+    'sources': 'The shared folders stopped answering. Check that the PC is on and try again.',
+    'busy': 'The library is being updated or cleaned right now. Try again in a few minutes.',
+    'cancelled': 'Stopped. The rest stay in the library.',
+}
+
+
+def _remove_empty_shows(picked):
+    from . import emptyshows, service_main
+    n = len(picked)
+    _, major = kodi.kodi_version()
+    progress = xbmcgui.DialogProgress()
+    progress.create(kodi.ADDON_NAME, 'Checking the shared folders...')
+
+    def step(i, title):
+        progress.update(100 * i // n, 'Removing %d of %d: %s' % (i + 1, n, title))
+        return not progress.iscanceled()
+
+    def body(conn):
+        db = server.video_db_name(conn, major, kodi.VIDEO_DB_VERSIONS)
+        return emptyshows.remove(conn, db, kodi.state()['device_id'], picked,
+                                 lambda: service_main.Service.safe_to_clean(conn, 'Empty TV shows'), by_hand=True, step=step)
+    try:
+        res = _with_conn(body)
+    finally:
+        progress.close()
+    if not res:
+        return      # _with_conn already said why
+    done = len(res['removed'])
+    if done:
+        emptyshows.save(confirmed=True)
+    lines = ['%d TV show%s removed from the library.' % (done, '' if done == 1 else 's')]
+    if res['kept']:
+        lines.append('Not removed, because something changed since the list was made: %s.' % ', '.join(res['kept']))
+    if res['failed']:
+        lines.append('The server did not remove %s. Look at Safeguards and try again.' % ', '.join(res['failed']))
+    elif res['stopped']:
+        lines.append(EMPTY_STOPPED[res['stopped']])
+    kodi.ok('\n'.join(lines))
 
 
 def _choose_empty_days():
@@ -995,30 +1031,20 @@ def _choose_empty_days():
         emptyshows.save(days=emptyshows.AUTO_DAYS[idx])
 
 
-def _forget_empty_queue():
-    from . import emptyshows
-    if kodi.yesno('Keep the TV shows still waiting to be removed?', yes='Keep them', no='Go back'):
-        emptyshows.save(queue=[])
-
-
 def empty_shows_screen():
     """Library updates > TV shows with no episodes: Kodi's clean leaves them behind when their folder is deleted."""
     from . import emptyshows
-    res = _load_empty_shows()
-    while res:
+    while True:
+        res = _load_empty_shows()       # read again each time: what was just removed is gone from the list
+        if not res:
+            return
         go, stay = res
         saved = emptyshows.load()
-        waiting = {q['id'] for q in saved['queue']}
-        free = [s for s in go if s['id'] not in waiting]
         rows = []
-        if free:
-            rows.append(('Choose what to remove (%d)' % len(free), 'TV shows with no episodes whose folder was deleted',
-                         'DefaultTVShows.png', lambda f=free: _choose_empty_shows(f)))
-        if waiting:
-            rows.append(('Waiting to be removed: %d' % len(waiting),
-                         ', '.join(q['title'] for q in saved['queue']) + '  |  Select to keep them',
-                         'DefaultIconInfo.png', _forget_empty_queue))
-        if not go and not stay:
+        if go:
+            rows.append(('Choose what to remove (%d)' % len(go), 'TV shows with no episodes whose folder was deleted',
+                         'DefaultTVShows.png', lambda: _choose_empty_shows(go)))
+        elif not stay:
             rows.append(('Nothing to remove', 'Every TV show in the library has episodes', 'DefaultIconInfo.png', None))
         rows.append(('Remove automatically: %s' % ('after %d days' % saved['days'] if saved['days'] else 'OFF'),
                      'On this TV, after a library clean; only when the folder was deleted', 'DefaultAddonsUpdates.png',

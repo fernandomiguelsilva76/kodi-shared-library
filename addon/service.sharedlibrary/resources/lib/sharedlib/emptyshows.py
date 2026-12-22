@@ -6,16 +6,19 @@ clears the hash of the show's folder, and the clean only checks folders that hav
 episodes and later cleans skip it too.
 
 A show is removed only when it has no episodes AND its folder is gone from a source that answers: while the folder
-exists, even empty, Kodi can add the show again at the next update. Removals go through Kodi itself, a few at a time,
-so they stay under the mass-delete limit (5 TV shows in 30 minutes) instead of asking for permission to exceed it."""
+exists, even empty, Kodi can add the show again at the next update. Removals go through Kodi itself.
+
+The ones the user chose and confirmed go all at once (1.5.86): past the mass-delete limit (5 TV shows in 30 minutes) the
+safeguard is paused for each single removal and put back at once. The automatic ones, which nobody confirms, never pause
+it: a few after a clean, and the rest another time."""
 import xbmcvfs
 
 from . import actions, kodi, server, xmlfiles
 
-FILE = 'empty-shows.json'       # this TV: days (0: off), confirmed, queue [{'id', 'title'}]
+FILE = 'empty-shows.json'       # this TV: days (0: off), confirmed, queue [{'id', 'title'}] (left by 1.5.82-1.5.85)
 AUTO_DAYS = (0, 30, 60, 90)
 SUGGESTED_DAYS = 30             # ticked beforehand in the list when empty for at least this long
-BATCH = 4                       # at most, per safeguard window (see server.show_removals_left)
+BATCH = 4                       # automatic ones: at most, per safeguard window (see server.show_removals_left)
 
 GONE, PRESENT, OUTSIDE = 'gone', 'present', 'outside'
 
@@ -33,17 +36,6 @@ def save(**changes):
     data.update(changes)
     kodi.save_json(FILE, data)
     return data
-
-
-def enqueue(shows):
-    waiting = load()['queue']
-    known = {q['id'] for q in waiting}
-    waiting += [{'id': s['id'], 'title': s['title']} for s in shows if s['id'] not in known]
-    save(queue=waiting, confirmed=True)
-
-
-def _dequeue(ids):
-    save(queue=[q for q in load()['queue'] if q['id'] not in ids])
 
 
 # -- which shows ----------------------------------------------------------------------
@@ -77,56 +69,78 @@ def _still_empty_in_kodi(show):
     return d.get('title') == show['title'] and d.get('episode') == 0
 
 
-def run(conn, db, owner, sources_ok, auto):
-    """Removes what is waiting (chosen by hand) and, when auto, what is due. Returns (removed titles, failed titles,
-    whether some are left for later). sources_ok: function telling that every shared source answers."""
-    saved = load()
-    queued = {q['id']: q['title'] for q in saved['queue']}
-    if not queued and not (auto and saved['days']):
-        return [], [], False
-    empty = {s['id']: s for s in server.empty_shows(conn, db)}
-    # Chosen by hand but no longer empty, or gone already: forget them.
-    stale = {i for i, title in queued.items() if i not in empty or empty[i]['title'] != title}
-    if stale:
-        _dequeue(stale)
-    wanted = [empty[i] for i in queued if i not in stale]
-    if auto:
-        wanted += [s for s in due(empty.values(), saved['days']) if s['id'] not in queued]
-    if not wanted:
-        return [], [], False
-    left = server.show_removals_left(conn, BATCH)
+def _remove_one(conn, show, by_hand):
+    """Asks Kodi to remove it. Chosen by hand and no room left under the mass-delete limit: the safeguard is paused only
+    for this removal (if this TV stops half-way, the permission ends by itself after a minute)."""
+    no_room = server.show_removals_left(conn, 1000) <= 0      # 1000: only the server's own limit counts here
+    pause = by_hand and no_room and server.guard_status(conn)[1].get('active') != '1'
+    if pause:
+        server.allow_mass_delete(conn, 1, kodi.device_name())
+    try:
+        kodi.rpc('VideoLibrary.RemoveTVShow', {'tvshowid': show['id']})
+    finally:
+        if pause:
+            server.allow_mass_delete(conn, 0, kodi.device_name())
+
+
+def remove(conn, db, owner, shows, sources_ok, by_hand=False, step=None):
+    """Removes these shows, checking each one again. Returns {'removed', 'kept', 'failed': titles, 'stopped': why it
+    ended before the last one ('' when it did not)}. sources_ok: function telling that every shared source answers.
+    step(number, title): called before each one; returns False to stop."""
+    res = {'removed': [], 'kept': [], 'failed': [], 'stopped': ''}
+    left = len(shows) if by_hand else server.show_removals_left(conn, BATCH)
     if left <= 0:
-        return [], [], True
-    if not sources_ok():
-        return [], [], True
-    if not server.borrow_lease(conn, 'clean', owner):
-        return [], [], True     # another TV is cleaning or removing
-    removed, failed, more = [], [], False
+        res['stopped'] = 'limit'
+    elif not sources_ok():
+        res['stopped'] = 'sources'
+    elif server.lease_active(conn, 'scan') or not server.borrow_lease(conn, 'clean', owner):
+        res['stopped'] = 'busy'
+    if res['stopped']:
+        return res
     try:
         sources = xmlfiles.read_video_sources(actions.sources_path())
-        for show in wanted:
-            if len(removed) >= left:
-                more = True
+        for n, show in enumerate(shows):
+            if len(res['removed']) >= left:
+                res['stopped'] = 'limit'
+                break
+            if step and not step(n, show['title']):
+                res['stopped'] = 'cancelled'
                 break
             state = folder_state(show['paths'], sources)
             if state == GONE and not sources_ok():
-                more = True     # the share stopped answering meanwhile: "gone" means nothing
+                res['stopped'] = 'sources'      # the share stopped answering meanwhile: "gone" means nothing
                 break
             if state != GONE or not _still_empty_in_kodi(show):
                 kodi.log('Empty TV show kept: %s (folder %s)' % (show['title'], state))
-                _dequeue({show['id']})
+                res['kept'].append(show['title'])
                 continue
-            kodi.rpc('VideoLibrary.RemoveTVShow', {'tvshowid': show['id']})
+            _remove_one(conn, show, by_hand)
             # Kodi answers OK even when the database refused: look.
             if server.show_exists(conn, db, show['id']):
-                failed.append(show['title'])
-                _dequeue({show['id']})
+                res['failed'].append(show['title'])
+                res['stopped'] = 'refused'
                 break
-            removed.append(show['title'])
-            _dequeue({show['id']})
+            res['removed'].append(show['title'])
     finally:
         server.return_lease(conn, 'clean', owner)
-        if removed:
-            server.log_event(conn, 'cleanup', 'TV shows with no episodes removed: %s' % ', '.join(removed),
-                             'on %s' % kodi.device_name())
-    return removed, failed, more
+        if res['removed']:
+            kodi.log('Empty TV shows removed: %s' % ', '.join(res['removed']))
+            server.log_event(conn, 'cleanup', 'TV shows with no episodes removed: %s' % ', '.join(res['removed']),
+                             '%s on %s' % ('chosen' if by_hand else 'automatic', kodi.device_name()))
+    return res
+
+
+def run_queue(conn, db, owner, sources_ok):
+    """The shows chosen with 1.5.82 to 1.5.85, which waited for their turn: all at once, like the ones chosen now."""
+    queued = {q['id']: q['title'] for q in load()['queue']}
+    shows = [s for s in server.empty_shows(conn, db) if queued.get(s['id']) == s['title']]
+    res = remove(conn, db, owner, shows, sources_ok, by_hand=True) if shows else None
+    if not res or res['stopped'] not in ('sources', 'busy'):
+        save(queue=[])
+    return res
+
+
+def run_auto(conn, db, owner, sources_ok):
+    """After a clean: the shows empty for long enough."""
+    shows = due(server.empty_shows(conn, db), load()['days'])
+    return remove(conn, db, owner, shows, sources_ok) if shows else None

@@ -403,31 +403,32 @@ class Service(xbmc.Monitor):
         self.remove_empty_shows(conn, owner)
 
     def remove_empty_shows(self, conn, owner):
-        """TV shows with no episodes: the ones chosen on this TV, a few at each check-in, and (when turned on) after
-        each clean the ones empty for long enough. See emptyshows.py."""
+        """TV shows with no episodes: after each clean, when turned on, the ones empty for long enough (a few; the rest
+        another time). Also the ones chosen before 1.5.86, which were still waiting. See emptyshows.py."""
         saved = emptyshows.load()
         if not (saved['queue'] or saved['days']) or time.time() < self.empty_retry_at:
             return
-        if server.lease_active(conn, 'scan'):
-            return
-        last_clean = server.last_finished(conn, 'clean')
-        auto = bool(saved['days']) and last_clean is not None and last_clean != self.empty_checked
+        last_clean = server.last_finished(conn, 'clean') if saved['days'] else None
+        auto = last_clean is not None and last_clean != self.empty_checked
         if not (saved['queue'] or auto):
             return
         db = server.video_db_name(conn, kodi.kodi_version()[1], kodi.VIDEO_DB_VERSIONS)
         if not db:
             return
-        removed, failed, more = emptyshows.run(
-            conn, db, owner, lambda: self.safe_to_clean(conn, 'Removing empty TV shows'), auto)
-        if auto and not more:
-            self.empty_checked = last_clean
-        if removed:
-            kodi.log('Empty TV shows removed: %s' % ', '.join(removed))
-            if saved['queue'] and not emptyshows.load()['queue']:
+
+        def sources_ok():
+            return self.safe_to_clean(conn, 'Removing empty TV shows')
+        if saved['queue']:
+            res = emptyshows.run_queue(conn, db, owner, sources_ok)
+            if res and res['removed'] and not res['stopped']:
                 kodi.notify('The TV shows with no episodes you chose are out of the library.')
-        if failed:
+        else:
+            res = emptyshows.run_auto(conn, db, owner, sources_ok)
+            if not res or res['stopped'] not in ('limit', 'sources', 'busy'):
+                self.empty_checked = last_clean
+        if res and res['failed']:
             self.empty_retry_at = time.time() + 1800
-            raise RuntimeError('the server did not remove %s' % ', '.join(failed))
+            raise RuntimeError('the server did not remove %s' % ', '.join(res['failed']))
 
     def sync_kodi_startup_update(self, conn):
         """One switch: when the add-on updates the library at start, Kodi's own 'Update library on startup'

@@ -1509,6 +1509,7 @@ class EmptyShowsConn(object):
     def __init__(self, shows, log=(), used=0, limit=5, lease=1, refuses=()):
         self.shows, self.log, self.used, self.limit, self.lease = dict(shows), list(log), used, limit, lease
         self.refuses, self.affected_rows, self.sql = refuses, 0, []
+        self.allowed, self.scanning, self.permissions = False, False, []
 
     def query(self, sql, params=None):
         self.sql.append(sql)
@@ -1518,6 +1519,11 @@ class EmptyShowsConn(object):
             return [{'info': i, 'since': d, 'days': str(n)} for i, d, n in self.log]
         if 'guard_config' in sql:
             return [{'max_deletes': str(self.limit), 'window_min': '30'}]
+        if 'guard_override' in sql:
+            return [{'active': '1' if self.allowed else '0'}]
+        if 'allow_mass_delete' in sql:
+            self.allowed = params[0] > 0
+            self.permissions.append(params[0])
         self.affected_rows = self.lease if 'lease_owner = %s, lease_until' in sql else 1
         return []
 
@@ -1527,6 +1533,8 @@ class EmptyShowsConn(object):
             return str(self.used)
         if 'WHERE idShow' in sql:
             return '1' if params[0] in self.shows else '0'
+        if 'AND NOT (lease_until' in sql:
+            return '1' if self.scanning else '0'
         return None
 
 
@@ -1561,7 +1569,7 @@ class EmptyShowsTests(unittest.TestCase):
             i = params['tvshowid']
             if method == 'VideoLibrary.RemoveTVShow':
                 self.removed.append(i)
-                if i not in conn.refuses:
+                if i not in conn.refuses and (conn.used < conn.limit or conn.allowed):    # the safeguard's rule
                     del conn.shows[i]
                     conn.used += 1
                 return 'OK'
@@ -1570,11 +1578,9 @@ class EmptyShowsTests(unittest.TestCase):
         self.kodi.rpc = rpc
         return conn
 
-    def _choose(self, conn, *ids):
-        self.es.enqueue([{'id': i, 'title': conn.shows[i][0]} for i in ids])
-
-    def _run(self, conn, auto=False, ok=lambda: True):
-        return self.es.run(conn, 'myvideos131', 'dev1', ok, auto)
+    def _remove(self, conn, ids, ok=lambda: True, by_hand=True, step=None):
+        shows = [s for s in server.empty_shows(conn, 'db') if s['id'] in ids]
+        return self.es.remove(conn, 'myvideos131', 'dev1', shows, ok, by_hand, step)
 
     def test_date_comes_from_the_last_episode_removed(self):
         conn = EmptyShowsConn({1: ('Dark', 'a\nb'), 2: ('Dark Matter', 'c'), 3: ('No record', '')}, log=[
@@ -1597,17 +1603,55 @@ class EmptyShowsTests(unittest.TestCase):
                              (['nfs://pc/tv2/Gone/'], 'outside'), ([], 'outside')):
             self.assertEqual(self.es.folder_state(paths, sources), state, paths)
 
-    def test_a_few_at_a_time_until_the_queue_is_empty(self):
+    def test_chosen_by_hand_go_all_at_once(self):
+        conn = self._library(7)
+        res = self._remove(conn, range(1, 8))
+        self.assertEqual((len(res['removed']), res['stopped'], conn.shows), (7, '', {}))
+        # The first four fit under the limit; for each of the others the safeguard is paused and put back.
+        self.assertEqual(conn.permissions, [1, 0] * 3)
+        self.assertFalse(conn.allowed)
+        self.assertEqual([k for k, _ in self.events], ['cleanup'])
+
+    def test_a_permission_given_by_the_user_is_left_alone(self):
         conn = self._library(6)
-        self._choose(conn, 1, 2, 3, 4, 5, 6)
-        removed, failed, more = self._run(conn)
-        self.assertEqual((len(removed), failed, more), (4, [], True))
-        self.assertEqual(self._run(conn), ([], [], True))             # nothing left in this half hour
+        conn.allowed = True
+        self.assertEqual(len(self._remove(conn, range(1, 7))['removed']), 6)
+        self.assertEqual((conn.permissions, conn.allowed), ([], True))
+
+    def test_the_safeguard_is_put_back_when_kodi_fails(self):
+        conn = self._library(1, used=5)
+        rpc = self.kodi.rpc
+
+        def broken(method, params=None):
+            if method == 'VideoLibrary.RemoveTVShow':
+                raise self.kodi.RpcError('boom')
+            return rpc(method, params)
+        self.kodi.rpc = broken
+        self.assertRaises(self.kodi.RpcError, self._remove, conn, [1])
+        self.assertEqual((conn.permissions, conn.allowed), ([1, 0], False))
+        self.assertTrue([q for q in conn.sql if 'lease_owner = NULL' in q])
+
+    def test_can_be_stopped_half_way(self):
+        conn = self._library(3)
+        steps = []
+        res = self._remove(conn, [1, 2, 3], step=lambda n, title: steps.append((n, title)) or n < 1)
+        self.assertEqual((res['removed'], res['stopped'], steps), (['Show 1'], 'cancelled', [(0, 'Show 1'), (1, 'Show 2')]))
+
+    def test_automatic_never_pauses_the_safeguard(self):
+        conn = self._library(6)
+        res = self._remove(conn, range(1, 7), by_hand=False)
+        self.assertEqual((len(res['removed']), res['stopped'], conn.permissions), (4, 'limit', []))
+        self.assertEqual(self._remove(conn, [5, 6], by_hand=False)['stopped'], 'limit')     # no room for now
         conn.used = 0
-        self.assertEqual(self._run(conn), (['Show 5', 'Show 6'], [], False))
-        self.assertEqual((self.file['queue'], conn.shows), ([], {}))
-        self.assertEqual([k for k, _ in self.events], ['cleanup', 'cleanup'])
-        self.assertFalse([q for q in conn.sql if 'allow_mass_delete' in q])
+        self.assertEqual(self._remove(conn, [5, 6], by_hand=False)['removed'], ['Show 5', 'Show 6'])
+
+    def test_the_old_queue_goes_all_at_once(self):
+        conn = self._library(6)
+        self.es.save(queue=[{'id': i, 'title': 'Show %d' % i} for i in range(1, 6)] + [{'id': 6, 'title': 'Other'}])
+        self.assertEqual(self.es.run_queue(conn, 'db', 'dev1', lambda: False)['stopped'], 'sources')
+        self.assertEqual(len(self.file['queue']), 6)                    # still waiting for a better moment
+        self.assertEqual(len(self.es.run_queue(conn, 'db', 'dev1', lambda: True)['removed']), 5)
+        self.assertEqual((self.file['queue'], list(conn.shows)), ([], [6]))     # 6 is another show now: kept
 
     def test_stays_under_the_limit_set_on_the_server(self):
         for used, limit, left in ((0, 5, 4), (3, 5, 1), (9, 5, 0), (0, 3, 2), (0, 1, 0), (0, 50, 4)):
@@ -1615,72 +1659,93 @@ class EmptyShowsTests(unittest.TestCase):
 
     def test_kept_when_anything_does_not_fit(self):
         conn = self._library(3)
-        self._choose(conn, 1, 2, 3)
-        self.assertEqual(self._run(conn, ok=lambda: False), ([], [], True))     # a source does not answer
+        self.assertEqual(self._remove(conn, [1, 2, 3], ok=lambda: False)['stopped'], 'sources')
         answers = [True, False]
-        self.assertEqual(self._run(conn, ok=lambda: answers.pop(0)), ([], [], True))    # stopped answering meanwhile
-        self.assertEqual(len(self.file['queue']), 3)                    # still waiting for a better moment
+        self.assertEqual(self._remove(conn, [1, 2, 3], ok=lambda: answers.pop(0))['stopped'], 'sources')  # meanwhile
         conn.lease = 0
-        self.assertEqual(self._run(conn), ([], [], True))               # another TV is cleaning
-        conn.lease = 1
+        self.assertEqual(self._remove(conn, [1, 2, 3])['stopped'], 'busy')      # another TV is cleaning
+        conn.lease, conn.scanning = 1, True
+        self.assertEqual(self._remove(conn, [1, 2, 3])['stopped'], 'busy')
+        conn.scanning = False
+        shows = server.empty_shows(conn, 'db')
         self.folders = {self.ROOT + 'Show 1/'}                          # the folder is back
         self.episodes = {2: 1}                                          # Kodi has an episode of it now
         conn.shows[3] = ('Renamed', self.ROOT + 'Show 3/')              # the number is another show now
-        self.assertEqual(self._run(conn), ([], [], False))
-        self.assertEqual((self.removed, self.file['queue']), ([], []))
+        res = self.es.remove(conn, 'db', 'dev1', shows, lambda: True, True)
+        self.assertEqual((res['kept'], res['removed'], self.removed), (['Show 1', 'Show 2', 'Show 3'], [], []))
 
     def test_a_refused_removal_is_noticed(self):
         conn = self._library(2, refuses=(1,))
-        self._choose(conn, 1, 2)
-        self.assertEqual(self._run(conn), ([], ['Show 1'], False))      # Kodi said OK, the show is still there
-        self.assertEqual([q['id'] for q in self.file['queue']], [2])
+        res = self._remove(conn, [1, 2])
+        self.assertEqual((res['failed'], res['removed'], res['stopped']), (['Show 1'], [], 'refused'))
         self.assertTrue([q for q in conn.sql if 'lease_owner = NULL' in q])     # the lease is always given back
 
     def test_automatic_only_when_on_and_old_enough(self):
         log = [('ksl-guard-v2 | Show 1 S01E01', '2026-11-01', 51), ('ksl-guard-v2 | Show 2 S01E01', '2026-12-10', 12)]
         conn = self._library(3, log=log)
-        self.assertEqual(self._run(conn, auto=True), ([], [], False))   # off by default
+        self.assertIsNone(self.es.run_auto(conn, 'db', 'dev1', lambda: True))   # off by default
         self.es.save(days=30)
-        self.assertEqual(self._run(conn, auto=False), ([], [], False))
-        self.assertEqual(self._run(conn, auto=True), (['Show 1'], [], False))
+        self.assertEqual(self.es.run_auto(conn, 'db', 'dev1', lambda: True)['removed'], ['Show 1'])
         self.file['days'] = 7                                           # not one of the choices
         self.assertEqual(self.es.load()['days'], 0)
 
     def test_service_looks_once_after_each_clean(self):
         from sharedlib import service_main
-        saved = (server.last_finished, server.lease_active, server.video_db_name, self.es.run, self.kodi.kodi_version)
-        calls, clean, result = [], ['2026-12-22 04:00:00'], [([], [], False)]
+        saved = (server.last_finished, server.video_db_name, self.es.run_auto, self.es.run_queue, self.kodi.kodi_version)
+
+        def res(stopped='', failed=()):
+            return {'removed': ['A'], 'kept': [], 'failed': list(failed), 'stopped': stopped}
+        calls, clean, result = [], ['2026-12-22 04:00:00'], [None]
         try:
             server.last_finished = lambda conn, task: clean[0]
-            server.lease_active = lambda conn, task: False
             server.video_db_name = lambda *a: 'myvideos131'
             self.kodi.kodi_version = lambda: ('21.2', 21)
-            self.es.run = lambda conn, db, owner, ok, auto: calls.append(auto) or result[0]
+            self.es.run_auto = lambda *a: calls.append('auto') or result[0]
+            self.es.run_queue = lambda *a: calls.append('queue') or result[0]
             svc = service_main.Service()
             svc.remove_empty_shows(None, 'dev1')
-            self.assertEqual(calls, [])                                 # off and nothing chosen: nothing is asked
+            self.assertEqual(calls, [])                                 # off and nothing waiting: nothing is asked
             self.es.save(days=30)
-            result[0] = (['A'], [], True)
+            result[0] = res('limit')
             svc.remove_empty_shows(None, 'dev1')
-            result[0] = ([], [], False)
-            svc.remove_empty_shows(None, 'dev1')                        # some were left: goes on
+            result[0] = None
+            svc.remove_empty_shows(None, 'dev1')                        # some were left: looks again
             svc.remove_empty_shows(None, 'dev1')                        # done until the next clean
-            self.assertEqual(calls, [True, True])
+            self.assertEqual(calls, ['auto', 'auto'])
             clean[0] = '2026-12-23 04:00:00'
-            result[0] = ([], ['B'], False)
+            result[0] = res('refused', ['B'])
             self.assertRaises(RuntimeError, svc.remove_empty_shows, None, 'dev1')   # reported to the PC
             self.es.save(queue=[{'id': 1, 'title': 'C'}])
             svc.remove_empty_shows(None, 'dev1')                        # refused: waits half an hour
-            self.assertEqual(calls, [True, True, True])
+            self.assertEqual(calls, ['auto'] * 3)
+            svc.empty_retry_at, result[0] = 0, res('busy')
+            svc.remove_empty_shows(None, 'dev1')
+            self.assertEqual(calls[-1], 'queue')
         finally:
-            (server.last_finished, server.lease_active, server.video_db_name, self.es.run,
+            (server.last_finished, server.video_db_name, self.es.run_auto, self.es.run_queue,
              self.kodi.kodi_version) = saved
 
     def test_screen_choice(self):
-        from sharedlib import actions
+        from sharedlib import actions, service_main
         gui = sys.modules['xbmcgui']
-        saved = (getattr(gui, 'Dialog', None), self.kodi.yesno, self.kodi.ok, actions._item)
-        shown, asked, said = {}, [], []
+        conn = self._library(3)
+        saved = (getattr(gui, 'Dialog', None), getattr(gui, 'DialogProgress', None), self.kodi.yesno, self.kodi.ok,
+                 actions._item, actions._with_conn, service_main.Service.safe_to_clean, server.video_db_name,
+                 self.kodi.kodi_version, self.kodi.state)
+        shown, asked, said, bar = {}, [], [], []
+
+        class Progress(object):
+            def create(self, *a):
+                bar.append('open')
+
+            def update(self, percent, text):
+                bar.append(text)
+
+            def iscanceled(self):
+                return False
+
+            def close(self):
+                bar.append('closed')
 
         class Dialog(object):
             def multiselect(self, heading, options, preselect=None, useDetails=False):
@@ -1690,11 +1755,16 @@ class EmptyShowsTests(unittest.TestCase):
             def select(self, heading, options, preselect=-1):
                 shown['days'] = options
                 return 1
-        shows = [{'id': 1, 'title': 'Old', 'since': '2026-11-01', 'days': 51},
-                 {'id': 2, 'title': 'Recent', 'since': '2026-12-21', 'days': 1},
-                 {'id': 3, 'title': 'Unknown', 'since': None, 'days': None}]
+        shows = server.empty_shows(conn, 'db')
+        shows[0].update(since='2026-11-01', days=51)
+        shows[1].update(since='2026-12-21', days=1)
         try:
-            gui.Dialog = Dialog
+            gui.Dialog, gui.DialogProgress = Dialog, Progress
+            actions._with_conn = lambda fn: fn(conn)
+            service_main.Service.safe_to_clean = staticmethod(lambda c, what='': True)
+            server.video_db_name = lambda *a: 'myvideos131'
+            self.kodi.kodi_version = lambda: ('21.2', 21)
+            self.kodi.state = lambda: {'device_id': 'dev1'}
             actions._item = lambda label, label2, icon, poster=None: (label, label2)
             self.kodi.ok = said.append
             self.kodi.yesno = lambda msg, **k: asked.append(msg) or len(asked) > 1
@@ -1702,15 +1772,19 @@ class EmptyShowsTests(unittest.TestCase):
             self.assertEqual((self.es.load()['days'], len(said)), (0, 1))       # not before the first choice by hand
             actions._choose_empty_shows(shows)
             self.assertEqual(shown['preselect'], [0])                           # only empty for 30 days or more
-            self.assertEqual(shown['options'][1], ('Recent', 'Empty since 2026-12-21 (1 day)'))
-            self.assertEqual(self.es.load()['queue'], [])                       # answered Cancel
+            self.assertEqual(shown['options'][1], ('Show 2', 'Empty since 2026-12-21 (1 day)'))
+            self.assertEqual(self.removed, [])                                  # answered Cancel
             actions._choose_empty_shows(shows)
-            self.assertEqual([q['id'] for q in self.es.load()['queue']], [1, 2])
+            self.assertEqual(self.removed, [1, 2])                              # at once, nothing waits
+            self.assertEqual(bar, ['open', 'Removing 1 of 2: Show 1', 'Removing 2 of 2: Show 2', 'closed'])
+            self.assertEqual(said[-1], '2 TV shows removed from the library.')
             self.assertIn('these 2 TV shows', asked[1])
             actions._choose_empty_days()
             self.assertEqual(self.es.load()['days'], 30)
         finally:
-            gui.Dialog, self.kodi.yesno, self.kodi.ok, actions._item = saved
+            service_main.Service.safe_to_clean = staticmethod(saved[6])
+            (gui.Dialog, gui.DialogProgress, self.kodi.yesno, self.kodi.ok, actions._item, actions._with_conn, _,
+             server.video_db_name, self.kodi.kodi_version, self.kodi.state) = saved
 
 
 class NetworkStatusTests(unittest.TestCase):
