@@ -83,6 +83,43 @@ function Get-MovieTargets([string]$LocalFile, [string[]]$Shares) {
 }
 
 # ---------------------------------------------------------------- statistics
+# Most watched genres of the last 12 months, TV shows and movies apart. Each show counts once in each of its genres
+# from its first episode watched (not once per episode: a long show would hide everything else), and each movie once
+# even when watched again. From the history, which keeps the genres of titles deleted since (setup 1.5.21 / add-on
+# 1.5.21), plus the library for plays from before the history began ($First).
+function Get-WatchedGenres([string]$Db, [string]$First, [bool]$Details) {
+    $seen = @{ movie = @{}; episode = @{} }   # kind -> genre -> the titles that have it
+    $rows = @()
+    $recent = "> NOW() - INTERVAL 12 MONTH"
+    foreach ($r in (Q ("SELECT DISTINCT 'movie', CONCAT_WS(' ', m.c00, CONCAT('(', NULLIF(LEFT(m.premiered, 4), ''), ')')), g.name FROM $Db.movie_view m " +
+                       "JOIN $Db.genre_link gl ON gl.media_type = 'movie' AND gl.media_id = m.idMovie JOIN $Db.genre g ON g.genre_id = gl.genre_id " +
+                       "WHERE m.playCount > 0 AND m.lastPlayed < '$First' AND m.lastPlayed $recent UNION " +
+                       "SELECT DISTINCT 'episode', t.c00, g.name FROM $Db.episode_view e JOIN $Db.tvshow t ON t.idShow = e.idShow " +
+                       "JOIN $Db.genre_link gl ON gl.media_type = 'tvshow' AND gl.media_id = e.idShow JOIN $Db.genre g ON g.genre_id = gl.genre_id " +
+                       "WHERE e.playCount > 0 AND e.lastPlayed < '$First' AND e.lastPlayed $recent"))) { $rows += ,$r }
+    if ($Details) {
+        foreach ($r in (Q ("SELECT DISTINCT detail, item, genre FROM kodi_shared.activity WHERE kind = 'watched' AND detail IN ('movie', 'episode') " +
+                           "AND item NOT LIKE 'plugin://%' AND IFNULL(genre, '') <> '' AND ts $recent"))) { $rows += ,$r }
+    }
+    foreach ($r in $rows) {
+        $kind = "$($r[0])"; $title = "$($r[1])"
+        if (-not $title -or -not $seen.ContainsKey($kind)) { continue }
+        # The history names an episode "Show S01E08 - Title": the show is what comes before.
+        if ($kind -eq 'episode') { $title = $title -replace ' S[\d?]+E[\d?]+( - .*)?$', '' }
+        foreach ($g in ("$($r[2])" -split '\s*/\s*')) {
+            if (-not $g) { continue }
+            if (-not $seen[$kind].ContainsKey($g)) { $seen[$kind][$g] = @{} }
+            $seen[$kind][$g][$title] = $true
+        }
+    }
+    $top = @{}
+    foreach ($kind in 'movie', 'episode') {
+        $top[$kind] = @($seen[$kind].GetEnumerator() | Sort-Object @{ Expression = { $_.Value.Count }; Descending = $true }, @{ Expression = { $_.Key } } |
+                        Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value.Count } })
+    }
+    return [pscustomobject]@{ shows = $top['episode']; movies = $top['movie'] }
+}
+
 function Get-Stats {
     $db = Get-VideoDb
     if (-not $db) { return @{ available = $false } }
@@ -115,23 +152,7 @@ function Get-Stats {
         $byTv = Rows ("SELECT client, SUM(detail = 'movie'), SUM(detail = 'episode') FROM kodi_shared.activity " +
                       "WHERE $w AND ts > NOW() - INTERVAL 365 DAY GROUP BY client ORDER BY COUNT(*) DESC") @('client', 'movies', 'episodes')
     }
-    # Genres of what was watched (each movie or episode watched counts once): from the history, which keeps them
-    # for titles deleted since (setup 1.5.21 / add-on 1.5.21), plus the library's genres for older plays.
-    $genres = @{}
-    foreach ($r in (Q ("SELECT g.name, COUNT(*) FROM (" +
-                       "SELECT gl.genre_id FROM $db.movie_view m JOIN $db.genre_link gl ON gl.media_type = 'movie' AND gl.media_id = m.idMovie " +
-                       "WHERE m.playCount > 0 AND m.lastPlayed < '$first' UNION ALL " +
-                       "SELECT gl.genre_id FROM $db.episode_view e JOIN $db.genre_link gl ON gl.media_type = 'tvshow' AND gl.media_id = e.idShow " +
-                       "WHERE e.playCount > 0 AND e.lastPlayed < '$first') x JOIN $db.genre g ON g.genre_id = x.genre_id GROUP BY g.name"))) {
-        if ($r[0]) { $genres[$r[0]] = [int]$r[1] + [int]$genres[$r[0]] }
-    }
-    if ($details) {
-        foreach ($r in (Q "SELECT genre, COUNT(*) FROM kodi_shared.activity WHERE $w AND IFNULL(genre, '') <> '' AND ts > NOW() - INTERVAL 365 DAY GROUP BY genre")) {
-            foreach ($g in ($r[0] -split '\s*/\s*')) { if ($g) { $genres[$g] = [int]$r[1] + [int]$genres[$g] } }
-        }
-    }
-    $topGenres = @($genres.GetEnumerator() | Sort-Object @{ Expression = { $_.Value }; Descending = $true }, @{ Expression = { $_.Key } } |
-                   Select-Object -First 8 | ForEach-Object { [pscustomobject]@{ genre = $_.Key; count = $_.Value } })
+    $genres = Get-WatchedGenres $db $first $details
     # With the poster and fanart, for the banner and the list on the Statistics page (Kodi's own art addresses).
     $waiting = Rows ("SELECT v.c00, IFNULL(LEFT(v.premiered, 4), ''), LEFT(v.dateAdded, 10), DATEDIFF(NOW(), v.dateAdded), v.idMovie, " +
                      "IFNULL((SELECT a.url FROM $db.art a WHERE a.media_id = v.idMovie AND a.media_type = 'movie' AND a.type = 'poster' LIMIT 1), ''), " +
@@ -146,7 +167,7 @@ function Get-Stats {
     try { $disks = Get-DiskForecast } catch { }
     return [ordered]@{ available = $true; week = $week; disks = $disks; movie_hours = [math]::Round(([double]$h[0] + [double]$h[2]) / 3600, 1)
                        episode_hours = [math]::Round(([double]$h[1] + [double]$h[3]) / 3600, 1)
-                       added = $added; watched = $watched; by_tv = $byTv; genres = $topGenres; waiting = $waiting }
+                       added = $added; watched = $watched; by_tv = $byTv; genres = $genres; waiting = $waiting }
 }
 
 # ---------------------------------------------------------------- disk space and the last 7 days
@@ -573,7 +594,9 @@ function Get-DemoStats {
         added = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 3) % 7 + 1); episodes = [string](($i * 5) % 11 + 2) } })
         watched = @($months | ForEach-Object { $i++; [pscustomobject]@{ month = $_; movies = [string](($i * 2) % 5); episodes = [string](($i * 7) % 13) } })
         by_tv = @([pscustomobject]@{ client = 'kodi@192.168.1.216'; movies = '9'; episodes = '31' }, [pscustomobject]@{ client = 'kodi@192.168.1.212'; movies = '4'; episodes = '12' })
-        genres = @(@('Drama', 9), @('Thriller', 7), @('Science Fiction', 5), @('Comedy', 3), @('Action', 3)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } }
+        genres = [pscustomobject]@{
+            shows = @(@(@('Drama', 4), @('Crime', 2), @('Mystery', 2), @('Action', 1), @('Comedy', 1), @('Horror', 1), @('Science Fiction', 1)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } })
+            movies = @(@(@('Thriller', 3), @('Comedy', 2), @('Drama', 2), @('Horror', 2), @('Science Fiction', 2), @('Crime', 1)) | ForEach-Object { [pscustomobject]@{ genre = $_[0]; count = $_[1] } }) }
         waiting = @([pscustomobject]@{ title = 'The Ugly Stepsister'; year = '2025'; added = '2025-05-23'; days = '190'; id = '3'; poster = '/logo.png'; fanart = $null },
                     [pscustomobject]@{ title = 'The Secret Agent'; year = '2025'; added = '2026-03-27'; days = '247'; id = '5'; poster = $null; fanart = $null }) }
 }

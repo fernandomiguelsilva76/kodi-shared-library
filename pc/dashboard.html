@@ -558,9 +558,12 @@
           <div><p class="section-title">Watched per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartWatched"></div></div>
           <div><p class="section-title">Added per month</p><div class="legend"><span><i style="background:var(--brand)"></i>Movies</span><span><i style="background:var(--amber)"></i>Episodes</span></div><div class="chart" id="chartAdded"></div></div>
         </div>
-        <div class="grid3" style="margin-top:24px">
+        <div style="margin-top:24px"><p class="section-title" style="margin-bottom:2px">Most watched genres (last 12 months)</p>
+          <p class="muted" style="font-size:13px;margin:0 0 12px">Each TV show and each movie counts once in each of its genres, however many episodes were watched.</p>
+          <div class="two"><div><p class="strong" style="margin:0 0 6px">TV shows</p><div id="statGenresTv"></div></div>
+            <div><p class="strong" style="margin:0 0 6px">Movies</p><div id="statGenresMovies"></div></div></div></div>
+        <div class="two" style="margin-top:24px">
           <div><p class="section-title">Watched per TV (last year)</p><div id="statTvs"></div></div>
-          <div><p class="section-title">Most watched genres</p><div id="statGenres"></div></div>
           <div><p class="section-title">Waiting longest to be watched</p><div id="statWaiting"></div></div>
         </div>
         <div id="statDiskBox" hidden style="margin-top:24px"><p class="section-title">Disk space</p><div id="statDisks"></div></div>
@@ -1207,8 +1210,9 @@ async function loadStats() {
       <div class="muted" style="font-size:13px;margin-top:6px">${fc}</div></div>`; }).join('');
   chart($('#chartWatched'), st.watched); chart($('#chartAdded'), st.added);
   $('#statTvs').innerHTML = hbars(st.by_tv || [], r => tvLabel(tvName(r.client)), r => (+r.movies) + (+r.episodes), true);
-  $('#statGenres').innerHTML = (st.genres || []).length ? hbars(st.genres, r => r.genre, r => +r.count)
+  const genres = rows => (rows || []).length ? hbars(rows, r => r.genre, r => +r.count)
     : '<p class="muted">Nothing yet. Genres are recorded as things are watched on TVs with the add-on 1.5.21 or newer (titles deleted before that have no genre).</p>';
+  $('#statGenresTv').innerHTML = genres((st.genres || {}).shows); $('#statGenresMovies').innerHTML = genres((st.genres || {}).movies);
   if (wm + we > 0 && !(st.movie_hours + st.episode_hours))
     $('#statKpis .kpi .hint').textContent = 'recorded as things are watched (add-on 1.5.21 or newer)';
   $('#statWaiting').innerHTML = (st.waiting || []).length ? (st.waiting || []).map(w => `<div class="wl" ${w.id ? `data-open="movie:${esc(w.id)}" tabindex="0"` : ''}>${thumb(w.poster, w.title)}<span class="t"><span class="strong">${esc(w.title)}</span> <span class="muted">${esc(w.year)}</span></span><span class="muted nowrap">${esc(w.days)} days</span></div>`).join('') : '<p class="muted">Everything has been watched.</p>';

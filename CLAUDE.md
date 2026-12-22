@@ -134,7 +134,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.86 (add-on 1.5.86, setup 1.5.85).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.87 (add-on 1.5.86, setup 1.5.87).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -212,6 +212,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     da série) e a duração em segundos (`c11` / `c09`). `Get-Stats` lê vistos por mês, horas e géneros daí, e só usa a
     biblioteca para o que foi visto antes do primeiro registo do histórico. O marcador do trigger v3 contém também
     `ksl-log-v2`, para as TVs com add-on antigo não o substituírem.
+    - Os géneros contam títulos, não episódios (`Get-WatchedGenres`, setup 1.5.87): cada série uma vez por género desde o
+      primeiro episódio visto, cada filme uma vez, em separado e só dos últimos 12 meses. As horas e os vistos por mês
+      continuam a contar episódios.
 
 16. **MariaDB sem encriptação** (setup 1.5.41: `skip-ssl` no my.ini e nos `.cnf` do PC). O MariaDB 11.4+ encripta
     cada ligação por omissão e o Kodi abre dezenas de ligações curtas por cada lista; montar a encriptação no
@@ -255,6 +258,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     - O Kodi responde OK antes de acabar: o resultado confirma-se na base de dados, e o visto que falte é reposto.
 
 ## Pendentes
+
+- **Géneros vistos (setup 1.5.87):** por confirmar com o histórico real (só testado com respostas simuladas e na demo).
 
 - **Fix match (1.5.84 e 1.5.85):** por confirmar com o MariaDB, o Kodi, o TMDB e o Sonarr reais (só testado com
   respostas simuladas e na demo). Primeiro caso: "One Hundred Years of Solitude" (S02E02 a S02E07 e S01E16).

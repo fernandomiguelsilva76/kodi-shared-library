@@ -105,13 +105,29 @@ $ReadOnlyServer = $true
 if ((Get-Data '/api/update' $Req) -ne $NotFound) { Write-Host 'FAIL /api/update must not exist on the phone'; $fail++ }
 $ReadOnlyServer = $false
 
+# Genres: a show counts once per genre however many episodes were watched (also when the library and the history both
+# have it), a movie once even when watched again, and shows and movies are apart.
+$realQuery = ${function:Invoke-MariaQuery}
+function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+    if ($Sql -notmatch 'INTERVAL 12 MONTH') { Write-Host "FAIL genres without the 12 months: $Sql"; $script:fail++ }
+    if ($Sql -match 'kodi_shared\.activity') {
+        return ,@(@('episode', 'Long Show S01E01 - Pilot', 'Drama / Crime'), @('episode', 'Long Show S01E02 - S02E03 again', 'Drama / Crime'), @('episode', 'Long Show S02E10', 'Drama'),
+                  @('episode', 'Other S0?E0?', 'Drama'), @('movie', 'Film (2020)', 'Horror / Drama'), @('movie', 'Film (2020)', 'Horror'), @('movie', 'Second (2021)', 'Horror'))
+    }
+    return ,@(@('episode', 'Long Show', 'Drama'), @('movie', 'Film (2020)', 'Horror'), @('movie', 'Old (1999)', 'Comedy'))
+}
+$gn = Get-WatchedGenres 'myvideos131' '2026-12-01' $true
+$got = (@($gn.shows | ForEach-Object { "$($_.genre)=$($_.count)" }) -join ',') + '|' + (@($gn.movies | ForEach-Object { "$($_.genre)=$($_.count)" }) -join ',')
+if ($got -ne 'Drama=2,Crime=1|Horror=2,Comedy=1,Drama=1') { Write-Host "FAIL watched genres: $got"; $fail++ }
+${function:Invoke-MariaQuery} = $realQuery
+
 foreach ($n in 0, 1, 2) {
     $script:Rows = $n
     $label = "[$n rows]"
     $ov = ConvertTo-Json -InputObject (Get-Overview) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'in_progress', 'clients', 'tasks', 'sources', 'guard.limits', 'guard.recent', 'backups.copies') { Assert-List $ov $p "overview $label" }
     $st = ConvertTo-Json -InputObject (Get-Stats) -Depth 6 | ConvertFrom-Json
-    foreach ($p in 'added', 'watched', 'by_tv', 'genres', 'waiting') { Assert-List $st $p "stats $label" }
+    foreach ($p in 'added', 'watched', 'by_tv', 'genres.shows', 'genres.movies', 'waiting') { Assert-List $st $p "stats $label" }
     $hl = ConvertTo-Json -InputObject (Get-Health) -Depth 6 | ConvertFrom-Json
     foreach ($p in 'missing', 'duplicates', 'no_subtitles', 'not_in_library', 'shares') { Assert-List $hl $p "health $label" }
     $ar = ConvertTo-Json -InputObject (Get-ArrOverview) -Depth 6 | ConvertFrom-Json
