@@ -496,6 +496,16 @@ class NewMarkTests(unittest.TestCase):
         self.assertEqual(actions._new('Whalefall (2026)', today, False), 'Whalefall (2026)')
         self.assertEqual(actions._new('Old (2020)', old, True), 'Old (2020)')
         self.assertEqual(actions._new('No date', '', True), 'No date')
+        self.assertEqual(actions._new('Bad date', 'not-a-date', True), 'Bad date')
+
+    def test_no_strptime_in_the_addon(self):
+        # Inside Kodi datetime.strptime is None from the second time an add-on runs: Library > TV shows failed (1.5.83).
+        base = os.path.join(ROOT, 'addon', 'service.sharedlibrary')
+        for folder, _, files in os.walk(base):
+            for name in files:
+                if name.endswith('.py'):
+                    with open(os.path.join(folder, name), encoding='utf-8') as f:
+                        self.assertNotIn('.strptime(', f.read(), name)
 
 
 class FirstUnwatchedTests(unittest.TestCase):

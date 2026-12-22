@@ -130,7 +130,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.82 (add-on 1.5.82, setup 1.5.75).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.83 (add-on 1.5.83, setup 1.5.75).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -226,6 +226,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     - No máximo 4 por 30 minutos e sempre uma abaixo do limite da salvaguarda. Não usar `allow_mass_delete` para isto.
     - A data vem de `delete_log` (último episódio removido com o nome da série). Sem data, nunca é automático.
     - O lease do `clean` é só emprestado (`borrow_lease`), para não contar como um clean feito.
+
+18. **Não usar `datetime.strptime` no add-on.** Dentro do Kodi passa a `None` a partir da segunda vez que o add-on corre
+    (erro do Python com vários interpretadores). Há um teste que o impede.
 
 ## Pendentes
 

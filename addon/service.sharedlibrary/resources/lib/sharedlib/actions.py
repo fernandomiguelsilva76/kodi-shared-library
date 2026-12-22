@@ -436,10 +436,12 @@ def _is_new(dateadded, days=7):
     """Added in the last days (Kodi's 'YYYY-MM-DD HH:MM:SS')."""
     import datetime
     try:
-        added = datetime.datetime.strptime((dateadded or '')[:10], '%Y-%m-%d')
+        # Not strptime: inside Kodi it is None from the second time an add-on runs (a Python bug Kodi never got around).
+        year, month, day = (dateadded or '')[:10].split('-')
+        added = datetime.date(int(year), int(month), int(day))
     except ValueError:
         return False
-    return (datetime.datetime.now() - added).days < days
+    return (datetime.date.today() - added).days < days
 
 
 def _new(label, dateadded, unwatched):
