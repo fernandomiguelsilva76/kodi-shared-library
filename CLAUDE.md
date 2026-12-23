@@ -53,6 +53,8 @@ addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependência
     mysql.py          cliente MySQL mínimo em Python puro
     kodi.py           wrappers da API do Kodi (JSON-RPC, diálogos, now playing)
     emptyshows.py     séries que ficaram na biblioteca sem episódios (1.5.82): quais, estado da pasta, remoção aos poucos
+    imdbload.py       carrega as notas do IMDb em segundo plano quando começa uma atualização (1.5.90), com o módulo
+                      `script.module.imdbratings` do scraper de filmes (dependência opcional)
     rematch.py        executa na TV um pedido "Fix match" do PC (1.5.84): nomes novos (1.5.85), refresh da série pelo Kodi e resultado
     library.py        biblioteca local: watched state, definições de conteúdo, contagem de títulos
     xmlfiles.py       edição segura de advancedsettings.xml / sources.xml (.bak + escrita atómica)
@@ -136,7 +138,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.89 (add-on 1.5.89, setup 1.5.88).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.90 (add-on 1.5.90, setup 1.5.88).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -266,7 +268,16 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
       (`source = 'manual'`), e a escolha pode ser desfeita.
     - "Watched per TV" soma por TV (`device_id`), não por endereço.
 
+21. **Notas do IMDb em segundo plano** (`imdbload.py`, add-on 1.5.90). O scraper de filmes do Kodi, versão 4, carrega o
+    ficheiro inteiro do IMDb a meio da atualização (89 s em 108 s na KODI SALA). O add-on começa esse carregamento antes:
+    o scraper encontra o módulo ocupado, espera no máximo 5 s e usa a cópia que a TV já tem.
+    - Sem cópia nenhuma (primeira vez), não se carrega em segundo plano: os filmes ficariam sem nota do IMDb.
+    - Pára quando começa um vídeo. Um filme que ainda não esteja na cópia fica com a nota do TMDB até ao refresh do PC.
+
 ## Pendentes
+
+- **Notas do IMDb em segundo plano (1.5.90):** por confirmar numa TV (publicado sem esse teste, a pedido do utilizador). O módulo real foi testado no PC com dois
+  processos: o segundo respondeu em 5,4 s com a cópia guardada, enquanto o primeiro carregava.
 
 - **Fix match (1.5.84 e 1.5.85):** por confirmar com o MariaDB, o Kodi, o TMDB e o Sonarr reais (só testado com
   respostas simuladas e na demo). Primeiro caso: "One Hundred Years of Solitude" (S02E02 a S02E07 e S01E16).

@@ -1366,6 +1366,81 @@ class NetCheckTests(unittest.TestCase):
             kodi.rpc, kodi.log, kodi.setting_int, kodi.load_json, kodi.save_json, netcheck.last = old
 
 
+class ImdbLoadTests(unittest.TestCase):
+    """The IMDb ratings load in the background, so a new movie does not hold up the library update (1.5.90)."""
+
+    def setUp(self):
+        from sharedlib import imdbload, kodi
+        self.il, self.kodi = imdbload, kodi
+        self.saved = (sys.modules.get('imdbratings'), kodi.log, kodi.is_playing, imdbload._thread)
+        self.calls, self.logs = [], []
+        self.module = types.ModuleType('imdbratings')
+        self.module.dataset_date = lambda: 'Tue, 22 Dec 2026 00:38:06 GMT'
+        self.module.refresh = lambda abort=None: self.calls.append(abort) or True
+        sys.modules['imdbratings'] = self.module
+        kodi.log = lambda msg, level=1: self.logs.append(msg)
+        kodi.is_playing = lambda: False
+        imdbload._thread = None
+
+    def tearDown(self):
+        module, self.kodi.log, self.kodi.is_playing, self.il._thread = self.saved
+        if module is None:
+            sys.modules.pop('imdbratings', None)
+        else:
+            sys.modules['imdbratings'] = module
+
+    def test_loads_and_stops_for_a_video(self):
+        self.assertTrue(self.il.load())
+        self.assertEqual(self.calls, [self.kodi.is_playing])
+
+    def test_nothing_to_do(self):
+        self.module.dataset_date = lambda: None         # first load ever: left to the scraper, which waits for it
+        self.assertFalse(self.il.load())
+        sys.modules['imdbratings'] = None               # not installed on this TV
+        self.assertFalse(self.il.load())
+        self.assertEqual((self.calls, self.logs), ([], []))
+
+    def test_an_error_is_logged_and_goes_no_further(self):
+        def fail(abort=None):
+            raise OSError('disk full')
+        self.module.refresh = fail
+        self.assertFalse(self.il.load())
+        self.assertIn('disk full', self.logs[0])
+
+    def test_one_load_at_a_time(self):
+        go = threading.Event()
+        self.module.refresh = lambda abort=None: self.calls.append(1) or go.wait(10)
+        t = self.il.start()
+        self.assertIsNone(self.il.start())
+        go.set()
+        t.join(10)
+        self.assertEqual(self.calls, [1])
+        self.il.start().join(10)
+        self.assertEqual(self.calls, [1, 1])
+
+    def test_starts_before_the_update_and_not_for_a_clean(self):
+        from sharedlib import service_main
+        saved, order = (self.il.start, self.kodi.rpc), []
+        try:
+            self.il.start = lambda: order.append('ratings')
+            self.kodi.rpc = lambda method, params=None: order.append(method)
+            svc = service_main.Service()
+            svc.start_task(None, 'scan', 'dev1')
+            svc.start_task(None, 'clean', 'dev1')
+            self.assertEqual(order, ['ratings', 'VideoLibrary.Scan', 'VideoLibrary.Clean'])
+            svc.onScanStarted('music')
+            svc.onScanStarted('video')                  # an update started by hand
+            self.assertEqual(order[3:], ['ratings'])
+        finally:
+            self.il.start, self.kodi.rpc = saved
+
+    def test_the_ratings_module_is_an_optional_dependency(self):
+        import xml.etree.ElementTree as ET
+        root = ET.parse(os.path.join(ROOT, 'addon', 'service.sharedlibrary', 'addon.xml')).getroot()
+        found = [i for i in root.iter('import') if i.get('addon') == 'script.module.imdbratings']
+        self.assertEqual([i.get('optional') for i in found], ['true'])
+
+
 class RematchTests(unittest.TestCase):
     """"Fix match" of the PC dashboard, carried out by a TV."""
     REQUEST = {'id': '3', 'show_id': '12', 'path': "nfs://pc/G/SERIES/Cien a\u00f1os's/", 'title': 'Solitude', 'tmdb_id': '207333'}

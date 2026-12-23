@@ -6,7 +6,7 @@ import time
 import xbmc
 import xbmcvfs
 
-from . import actions, discovery, emptyshows, kodi, library, netcheck, server, xmlfiles
+from . import actions, discovery, emptyshows, imdbload, kodi, library, netcheck, server, xmlfiles
 from .mysql import MySQLError
 
 TICK_SECONDS = 300          # light heartbeat: one connection and a handful of indexed queries
@@ -58,6 +58,10 @@ class Service(xbmc.Monitor):
             self.ensure_video_buffer()
         except Exception as e:
             kodi.log('Could not set the video buffer: %r' % e, xbmc.LOGWARNING)
+
+    def onScanStarted(self, library_name):
+        if library_name == 'video':
+            imdbload.start()    # also for an update started by hand; does nothing when start_task just did it
 
     def onScanFinished(self, library_name):
         if library_name == 'video':
@@ -467,6 +471,8 @@ class Service(xbmc.Monitor):
         try:
             self.running = task
             self.running_since = time.time()
+            if task == 'scan':
+                imdbload.start()    # before the scan, so a new movie does not wait for it
             # Scan: show Kodi's usual progress bar (top right, does not block). Clean: its dialog is modal, so hide it.
             kodi.rpc(method, {'showdialogs': task == 'scan'})
             kodi.log('Started coordinated %s' % task)
