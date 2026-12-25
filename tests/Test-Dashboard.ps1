@@ -266,9 +266,67 @@ $x = [xml](Get-Content -LiteralPath "$nfoDir\One (2020).nfo" -Raw)
 if ($n -ne 1 -or $x.movie.trailer -ne 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI' -or $x.movie.title -ne 'One') { Write-Host "FAIL Set-NfoTrailer ($n): $($x.movie.trailer)"; $fail++ }
 if ((Get-Content -LiteralPath "$nfoDir\movie.nfo" -Raw).Trim() -ne 'https://www.themoviedb.org/movie/1') { Write-Host 'FAIL Set-NfoTrailer changed a URL-only .nfo'; $fail++ }
 foreach ($bad in @(@(5, 'short'), @(5, "abc'; DROP x"), @(0, 'm08TxIsFTRI'))) {
-    try { Set-MovieTrailer $bad[0] $bad[1] | Out-Null; Write-Host "FAIL Set-MovieTrailer accepted $($bad[0]) $($bad[1])"; $fail++ } catch { }
+    foreach ($kind in 'movie', 'tvshow') {
+        try { Set-TitleTrailer $kind $bad[0] $bad[1] | Out-Null; Write-Host "FAIL Set-TitleTrailer accepted $kind $($bad[0]) $($bad[1])"; $fail++ } catch { }
+    }
 }
+try { Set-TitleTrailer 'episode' 5 'm08TxIsFTRI' | Out-Null; Write-Host 'FAIL Set-TitleTrailer accepted an episode'; $fail++ } catch { }
 if ((Restore-ChosenTrailers) -ne 0) { Write-Host 'FAIL Restore-ChosenTrailers with no choices'; $fail++ }
+if ((Restore-ChosenTrailers 'tvshow') -ne 0) { Write-Host 'FAIL Restore-ChosenTrailers with no TV show choices'; $fail++ }
+# TV shows: one trailer per show, in tvshow.c16, with their own table of choices.
+& {
+    $dir = "$tmp\MEDIA\SERIES\Trailer Show"; $nfo = "$dir\tvshow.nfo"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $new = 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI'
+    $script:tr = @{ sql = @(); db = 'myvideos131'; trailer = ''; own = $false; asked = @() }
+    function Get-DashConfig { [pscustomobject]@{ shares = @("$tmp\MEDIA"); tmdb = [pscustomobject]@{ key = ('a' * 32) } } }
+    function Add-Activity { }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:tr.sql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@($script:tr.db)) }
+        if ($Sql -match '^SHOW TABLES') { return ,@(,@('x')) }
+        if ($Sql -match 'FROM kodi_shared\.show_trailer_choice') { return ,@(,@('1416', 'm08TxIsFTRI')) }
+        if ($Sql -match 'FROM kodi_shared\.trailer_choice') { return ,@() }
+        if ($Sql -match 'ROW_COUNT') { return ,@(,@('1')) }
+        if ($Sql -match "^SELECT type, value FROM \w+\.uniqueid WHERE media_type = 'tvshow'") { return ,@(@('tmdb', '1416'), @('imdb', 'tt0413573')) }
+        if ($Sql -match '^SELECT c00, IFNULL\(LEFT\(c05') { return ,@(,@('Trailer Show', '2005', $script:tr.trailer, 'nfs://pc/x/MEDIA/SERIES/Trailer Show/', '')) }
+        if ($Sql -match "^SELECT IFNULL\(v\.c16") { return ,@(,@($new, 'nfs://pc/x/MEDIA/SERIES/Trailer Show/', '')) }
+        if ($Sql -match "^SELECT IFNULL\(c16, ''\) FROM \w+\.tvshow ") { return ,@(,@($script:tr.trailer)) }
+        return ,@()
+    }
+    function Invoke-RestMethod { param($Uri, $Headers, $TimeoutSec)
+        $script:tr.asked += $Uri
+        $v = [pscustomobject]@{ site = 'YouTube'; key = 'm08TxIsFTRI'; type = 'Trailer'; iso_639_1 = 'en'; official = $true; size = 1080; published_at = '2025-01-01'; name = 'Official' }
+        if ($Uri -match '/season/2/videos') { return [pscustomobject]@{ results = @($v) } }
+        if ($Uri -match '/tv/1416/videos') { return [pscustomobject]@{ results = @($(if ($script:tr.own) { $v })) } }
+        if ($Uri -match '/tv/1416\?') { return [pscustomobject]@{ seasons = @(0, 1, 2 | ForEach-Object { [pscustomobject]@{ season_number = $_ } }) } }
+        return [pscustomobject]@{ results = @() }
+    }
+    $o = Get-TrailerOptions 'tvshow' 7
+    if (@($o.options).Count -ne 1 -or $o.options[0].name -ne 'Season 2: Official' -or ($script:tr.asked -match '/season/0/')) { Write-Host "FAIL show trailers from its seasons: $($o | ConvertTo-Json -Compress -Depth 4)"; $script:fail++ }
+    $script:tr.own = $true; $script:tr.asked = @()
+    $o = Get-TrailerOptions 'tvshow' 7
+    if (@($o.options).Count -ne 1 -or $o.options[0].name -ne 'Official' -or ($script:tr.asked -match '/season/')) { Write-Host "FAIL the show's own trailers: $($o | ConvertTo-Json -Compress -Depth 4)"; $script:fail++ }
+
+    # The .nfo made by Fix match (only an address) stays as it is; one with the show's data gets the trailer.
+    $url = 'https://www.themoviedb.org/tv/1416/episode_group/6a7364220da84991ce9c8198'
+    [IO.File]::WriteAllText($nfo, $url)
+    $script:tr.sql = @()
+    $msg = Set-TitleTrailer 'tvshow' 7 'm08TxIsFTRI'
+    $sql = $script:tr.sql -join "`n"
+    if ($sql -notmatch [regex]::Escape("UPDATE myvideos131.tvshow SET c16 = '$new' WHERE idShow = 7") -or $sql -notmatch "INTO kodi_shared\.show_trailer_choice .*'1416', 'm08TxIsFTRI'" -or
+        $sql -match 'INTO kodi_shared\.trailer_choice') { Write-Host "FAIL Set-TitleTrailer tvshow: $sql"; $script:fail++ }
+    if ([IO.File]::ReadAllText($nfo) -ne $url -or $msg -match 'nfo') { Write-Host "FAIL the Fix match .nfo was changed: $msg"; $script:fail++ }
+    [IO.File]::WriteAllText($nfo, "<?xml version=`"1.0`" encoding=`"utf-8`"?>`n<tvshow>`n  <title>Trailer Show</title>`n</tvshow>")
+    if ((Restore-ChosenTrailers 'tvshow') -ne 1) { Write-Host 'FAIL Restore-ChosenTrailers tvshow count'; $script:fail++ }
+    $x = [xml][IO.File]::ReadAllText($nfo)
+    if ($x.tvshow.trailer -ne $new -or $x.tvshow.title -ne 'Trailer Show') { Write-Host "FAIL tvshow.nfo trailer: $($x.OuterXml)"; $script:fail++ }
+    if ((Restore-ChosenTrailers 'movie') -ne 0) { Write-Host 'FAIL a TV show choice was applied to movies'; $script:fail++ }
+    # A Kodi library this was not written for: nothing is changed.
+    $script:tr.db = 'myvideos140'; $script:tr.sql = @()
+    try { Set-TitleTrailer 'tvshow' 7 'm08TxIsFTRI' | Out-Null; Write-Host 'FAIL Set-TitleTrailer on an unknown library'; $script:fail++ } catch { }
+    if ((Restore-ChosenTrailers 'tvshow') -ne 0 -or ($script:tr.sql -match '^(UPDATE|INSERT)')) { Write-Host 'FAIL trailers written to an unknown library'; $script:fail++ }
+}
 Write-Host 'checked trailers'
 # ---------------------------------------------------------------- fix match (TV shows)
 foreach ($t in @(@('Show - S01E09 - Title', 'S01E09'), @('show.s1e2.1080p', 'S01E02'), @('Show S01E01E02', 'S01E01,S01E02'), @('Show S01E01-E02 x', 'S01E01,S01E02'), @('Show 1x03', 'S01E03'),

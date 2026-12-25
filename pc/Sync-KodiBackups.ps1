@@ -12,7 +12,7 @@
   - Makes the rating Kodi shows the IMDb one (or the one chosen in the PC dashboard).
   - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
   - Puts back the trailers chosen on a TV or in the PC dashboard if a library refresh replaced them (and writes
-    them to the movie's .nfo); shares the TMDB key with the TVs.
+    them to the title's .nfo); shares the TMDB key with the TVs.
   Everything a TV sends is validated here; restoring is only possible on the PC.
 #>
 [CmdletBinding()]
@@ -125,8 +125,10 @@ try {
 
     # Trailers chosen on a TV or in the PC dashboard: put them back if a library refresh replaced them, keep the
     # .nfo in step, and share the TMDB key with the TVs.
-    try { Publish-TmdbKey; $n = Restore-ChosenTrailers; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
+    try { Publish-TmdbKey; $n = Restore-ChosenTrailers 'movie'; if ($n) { Log "chosen trailer put back on $n movie(s)" } }
     catch { Log "trailer check failed: $($_.Exception.Message)" }
+    try { $n = Restore-ChosenTrailers 'tvshow'; if ($n) { Log "chosen trailer put back on $n TV show(s)" } }
+    catch { Log "TV show trailer check failed: $($_.Exception.Message)" }
 
     # The slow query log, if it was still on from the diagnostics (setup 1.5.37 to 1.5.41): back to how it was.
     try { if (Get-Command Update-SlowLog -ErrorAction SilentlyContinue) { Update-SlowLog | Out-Null } }

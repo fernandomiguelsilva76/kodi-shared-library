@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Context menu of a movie in Kodi's library: Choose trailer."""
+"""Context menu of a movie or TV show in Kodi's library: Choose trailer."""
 import os
 import sys
 

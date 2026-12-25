@@ -268,6 +268,37 @@ def remember_trailer(conn, tmdb_id, video_key, by):
                (str(tmdb_id), video_key, (by or '')[:100]))
 
 
+# Kodi's API neither reads nor changes the trailer of a TV show (Kodi 21), so it is done in the shared library itself:
+# only that field, and only in the library version this was written for.
+SHOW_TRAILER_DBS = ('myvideos131',)
+
+
+def show_trailers_supported(conn, db_name):
+    """The PC setup has the table of the choices (1.5.91 or newer) and the library is one we know."""
+    return (str(db_name or '').lower() in SHOW_TRAILER_DBS
+            and bool(conn.query("SHOW TABLES FROM kodi_shared LIKE 'show_trailer_choice'", ())))
+
+
+def show_trailer(conn, db_name, show_id, title):
+    """The trailer of the TV show ('' when it has none), or None if the shared library has no such show. The title is
+    checked too: a Kodi still on its local library has other ids."""
+    rows = conn.query("SELECT IFNULL(c16, '') AS trailer FROM %s.tvshow WHERE idShow = %%s AND c00 = %%s" % quote_ident(db_name),
+                      (int(show_id), title))
+    return str(rows[0]['trailer'] or '') if rows else None
+
+
+def set_show_trailer(conn, db_name, show_id, title, path):
+    conn.query('UPDATE %s.tvshow SET c16 = %%s WHERE idShow = %%s AND c00 = %%s' % quote_ident(db_name),
+               (path, int(show_id), title))
+
+
+def remember_show_trailer(conn, tmdb_id, video_key, by):
+    """Like remember_trailer. Movies and shows are numbered separately by TMDB, so each has its own table."""
+    conn.query('INSERT INTO kodi_shared.show_trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES (%s, %s, %s, NOW()) '
+               'ON DUPLICATE KEY UPDATE video_key = VALUES(video_key), chosen_by = VALUES(chosen_by), chosen_at = NOW()',
+               (str(tmdb_id), video_key, (by or '')[:100]))
+
+
 def log_event(conn, kind, item, detail=''):
     """Adds a history entry from a TV (best effort: never fails the caller)."""
     try:

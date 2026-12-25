@@ -7,6 +7,11 @@ $script:Inv = [Globalization.CultureInfo]::InvariantCulture
 $script:ArtExt = @('.jpg', '.jpeg', '.png', '.webp', '.gif', '.tbn')
 # Kodi library database versions whose `rating` table this was written for (Kodi 19, 20, 21).
 $script:RatingSchemas = @('myvideos119', 'myvideos121', 'myvideos131')
+# Trailers, by kind: where Kodi keeps the trailer, the databases this was written for, and where the choices are kept.
+$script:TrailerKinds = @{
+    movie  = @{ name = 'movie'; table = 'movie'; id = 'idMovie'; col = 'c19'; schemas = $script:RatingSchemas; choices = 'trailer_choice' }
+    tvshow = @{ name = 'TV show'; table = 'tvshow'; id = 'idShow'; col = 'c16'; schemas = @('myvideos131'); choices = 'show_trailer_choice' }
+}
 
 # ---------------------------------------------------------------- artwork
 # Kodi keeps the address it scraped: TMDB images are asked in a smaller size (fast on phones),
@@ -119,14 +124,15 @@ function Get-TitleDetail([string]$Kind, [int]$Id) {
     }
     if ($Kind -eq 'tvshow') {
         $s = Rows ("SELECT c00, $(SqlFlat 'c01'), IFNULL(LEFT(c05, 4), ''), IFNULL(c08, ''), IFNULL(c14, ''), IFNULL(totalCount, 0), IFNULL(watchedcount, 0), " +
-                   "IFNULL(totalSeasons, 0), LEFT(IFNULL(dateAdded, ''), 10), IFNULL(LEFT(lastPlayed, 10), ''), IFNULL(strPath, ''), IFNULL(c04, '') " +
-                   "FROM $db.tvshow_view WHERE idShow = $Id") @('title', 'plot', 'year', 'genre', 'studio', 'episodes', 'watched', 'seasons', 'added', 'last', 'path', 'rating_id')
+                   "IFNULL(totalSeasons, 0), LEFT(IFNULL(dateAdded, ''), 10), IFNULL(LEFT(lastPlayed, 10), ''), IFNULL(strPath, ''), IFNULL(c04, ''), IFNULL(c16, '') " +
+                   "FROM $db.tvshow_view WHERE idShow = $Id") @('title', 'plot', 'year', 'genre', 'studio', 'episodes', 'watched', 'seasons', 'added', 'last', 'path', 'rating_id', 'trailer')
         if (-not $s) { throw 'This TV show is no longer in the library' }
         $s = $s[0]
         $art = Get-TitleArt $db 'tvshow' $Id
         return [ordered]@{
             kind = 'tvshow'; id = $Id; title = $s.title; year = $s.year; plot = $s.plot; genre = $s.genre; studio = $s.studio
             episodes = (Int $s.episodes); watched = (Int $s.watched); added = $s.added; last = $s.last; file = $s.path
+            trailer = (Convert-TrailerUrl $s.trailer)
             poster = (Convert-ArtUrl $art['poster'] 'w342'); fanart = (Convert-ArtUrl $art['fanart'] 'w1280'); logo = (Convert-ArtUrl $art['clearlogo'] 'w300')
             ratings = @(Get-TitleRatings $db 'tvshow' $Id $s.rating_id)
             ids = @(Rows "SELECT type, value FROM $db.uniqueid WHERE media_type = 'tvshow' AND media_id = $Id" @('type', 'value'))
@@ -344,13 +350,17 @@ function Update-Ratings([string]$By = 'PC dashboard') {
 }
 
 # ---------------------------------------------------------------- trailers
-# The movie's TMDB id: from the library, or found through its IMDb id.
-function Get-MovieTmdbId([string]$Db, [int]$Id) {
+# The title's TMDB id: from the library, or found through its IMDb (or, for a TV show, TheTVDB) id.
+function Get-TitleTmdbId([string]$Db, [string]$Kind, [int]$Id) {
     $u = @{}
-    foreach ($r in (Rows "SELECT type, value FROM $Db.uniqueid WHERE media_type = 'movie' AND media_id = $Id" @('type', 'value'))) { $u[$r.type] = $r.value }
+    foreach ($r in (Rows "SELECT type, value FROM $Db.uniqueid WHERE media_type = '$Kind' AND media_id = $Id" @('type', 'value'))) { $u[$r.type] = $r.value }
     if ("$($u.tmdb)" -match '^\d+$') { return $u.tmdb }
-    if ("$($u.imdb)" -match '^tt\d+$') {
-        $found = @((Invoke-Tmdb "/find/$($u.imdb)?external_source=imdb_id").movie_results)
+    $other = @()
+    if ("$($u.imdb)" -match '^tt\d+$') { $other += "/find/$($u.imdb)?external_source=imdb_id" }
+    if ($Kind -eq 'tvshow' -and "$($u.tvdb)" -match '^\d+$') { $other += "/find/$($u.tvdb)?external_source=tvdb_id" }
+    foreach ($path in $other) {
+        $r = Invoke-Tmdb $path
+        $found = @($(if ($Kind -eq 'tvshow') { $r.tv_results } else { $r.movie_results }))
         if ($found -and "$($found[0].id)" -match '^\d+$') { return "$($found[0].id)" }
     }
     return $null
@@ -371,90 +381,120 @@ function Select-TrailerOptions($Videos, [string]$CurrentKey) {
                                size = [int]$_.size; published = $pub.Substring(0, [math]::Min(10, $pub.Length)); current = ($_.key -eq $CurrentKey) } })
 }
 
-function Get-TrailerOptions([int]$Id) {
+# The videos TMDB has for the title. Many shows have none of their own: then the ones of their seasons are offered.
+$script:MaxTrailerSeasons = 10
+function Get-TmdbTrailers([string]$Kind, [string]$Tmdb, [string]$CurrentKey) {
+    $lang = 'include_video_language=en,pt,null'
+    if ($Kind -ne 'tvshow') { return Select-TrailerOptions (Invoke-Tmdb "/movie/$Tmdb/videos?$lang").results $CurrentKey }
+    $options = @(Select-TrailerOptions (Invoke-Tmdb "/tv/$Tmdb/videos?$lang").results $CurrentKey)
+    if ($options.Count) { return $options }
+    $videos = @()
+    $seasons = @((Invoke-Tmdb "/tv/$Tmdb").seasons | Where-Object { $_ -and [int]$_.season_number -gt 0 } | Select-Object -First $script:MaxTrailerSeasons)
+    foreach ($season in $seasons) {
+        $n = [int]$season.season_number
+        foreach ($v in @((Invoke-Tmdb "/tv/$Tmdb/season/$n/videos?$lang").results)) {
+            if ($v) { $v.name = "Season ${n}: $($v.name)"; $videos += $v }
+        }
+    }
+    return Select-TrailerOptions $videos $CurrentKey
+}
+
+function Get-TrailerOptions([string]$Kind, [int]$Id) {
+    $k = $script:TrailerKinds[$Kind]
+    if (-not $k) { throw 'Unknown kind' }
     $db = Get-VideoDb
     if (-not $db) { throw 'No library database yet' }
-    $m = @(Rows "SELECT IFNULL(c19, '') FROM $db.movie WHERE idMovie = $Id" @('trailer'))
-    if (-not $m) { throw 'This movie is no longer in the library' }
+    $m = @(Rows "SELECT IFNULL($($k.col), '') FROM $db.$($k.table) WHERE $($k.id) = $Id" @('trailer'))
+    if (-not $m) { throw "This $($k.name) is no longer in the library" }
     $current = Get-YouTubeKey $m[0].trailer
     if (-not (Get-DashConfig).tmdb.key) {
         return [ordered]@{ ready = $false; current = $current; options = @()
-                           message = 'Add your TMDB key in Settings (TMDB and ratings) to see the trailers available for this movie.' }
+                           message = "Add your TMDB key in Settings (TMDB and ratings) to see the trailers available for this $($k.name)." }
     }
-    $tmdb = Get-MovieTmdbId $db $Id
-    if (-not $tmdb) { return [ordered]@{ ready = $false; current = $current; options = @(); message = 'This movie has no TMDB or IMDb id in the library.' } }
-    $v = Invoke-Tmdb "/movie/$tmdb/videos?include_video_language=en,pt,null"
-    return [ordered]@{ ready = $true; current = $current; options = @(Select-TrailerOptions $v.results $current); message = '' }
+    $tmdb = Get-TitleTmdbId $db $Kind $Id
+    if (-not $tmdb) { return [ordered]@{ ready = $false; current = $current; options = @(); message = "This $($k.name) has no TMDB or IMDb id in the library." } }
+    return [ordered]@{ ready = $true; current = $current; options = @(Get-TmdbTrailers $Kind $tmdb $current); message = '' }
 }
 
-# Writes the trailer into the movie's .nfo (same name as the video, or movie.nfo), so a Kodi "refresh"
-# from the .nfo keeps it. Only well-formed <movie> files are touched.
+# Writes the trailer into one .nfo, so a Kodi "refresh" from it keeps the trailer. Only well-formed files with the
+# title's own data (<movie> or <tvshow>) are touched, not the ones with just an address. True when it has the trailer.
+function Set-NfoFileTrailer([string]$File, [string]$Root, [string]$TrailerPath) {
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return $false }
+    try {
+        $doc = New-Object Xml.XmlDocument
+        $doc.PreserveWhitespace = $true
+        $doc.Load($File)
+        if ($doc.DocumentElement.Name -ne $Root) { return $false }
+        $node = $doc.DocumentElement.SelectSingleNode('trailer')
+        if (-not $node) { $node = $doc.DocumentElement.AppendChild($doc.CreateElement('trailer')) }
+        if ($node.InnerText -ne $TrailerPath) { $node.InnerText = $TrailerPath; $doc.Save($File) }
+        return $true
+    } catch { return $false }
+}
+
+# A movie's .nfo has the name of the video, or is movie.nfo; a show's is tvshow.nfo in its folder. Returns how many.
 function Set-NfoTrailer([string]$VideoFile, [string]$TrailerPath) {
     if (-not $VideoFile -or -not (Test-Path -LiteralPath $VideoFile -PathType Leaf)) { return 0 }
     $dir = Split-Path $VideoFile -Parent
-    $done = 0
-    foreach ($nfo in @((Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($VideoFile) + '.nfo')), (Join-Path $dir 'movie.nfo')) | Select-Object -Unique) {
-        if (-not (Test-Path -LiteralPath $nfo -PathType Leaf)) { continue }
-        try {
-            $doc = New-Object Xml.XmlDocument
-            $doc.PreserveWhitespace = $true
-            $doc.Load($nfo)
-            if ($doc.DocumentElement.Name -ne 'movie') { continue }
-            $node = $doc.DocumentElement.SelectSingleNode('trailer')
-            if (-not $node) { $node = $doc.DocumentElement.AppendChild($doc.CreateElement('trailer')) }
-            if ($node.InnerText -eq $TrailerPath) { $done++; continue }
-            $node.InnerText = $TrailerPath
-            $doc.Save($nfo)
-            $done++
-        } catch { }
-    }
-    return $done
+    $files = @((Join-Path $dir ([IO.Path]::GetFileNameWithoutExtension($VideoFile) + '.nfo')), (Join-Path $dir 'movie.nfo')) | Select-Object -Unique
+    return @($files | Where-Object { Set-NfoFileTrailer $_ 'movie' $TrailerPath }).Count
+}
+function Set-ShowNfoTrailer([string]$Dir, [string]$TrailerPath) {
+    if (-not $Dir -or -not (Test-Path -LiteralPath $Dir -PathType Container)) { return 0 }
+    return [int](Set-NfoFileTrailer (Join-Path $Dir 'tvshow.nfo') 'tvshow' $TrailerPath)
 }
 
-function Set-MovieTrailer([int]$Id, [string]$Key) {
-    if ($Id -le 0) { throw 'Unknown movie' }
+function Set-TitleTrailer([string]$Kind, [int]$Id, [string]$Key) {
+    $k = $script:TrailerKinds[$Kind]
+    if (-not $k) { throw 'Unknown kind' }
+    if ($Id -le 0) { throw "Unknown $($k.name)" }
     if ($Key -notmatch $script:YtKey) { throw 'Invalid YouTube video' }
     $db = Get-VideoDb
     if (-not $db) { throw 'No library database yet' }
-    if ($script:RatingSchemas -notcontains $db.ToLower()) { throw "Choosing trailers is not ready for this Kodi version ($db): nothing was changed." }
-    $m = @(Rows ("SELECT c00, IFNULL(LEFT(premiered, 4), ''), IFNULL(c19, ''), IFNULL(strPath, ''), IFNULL(strFileName, '') " +
-                 "FROM $db.movie_view WHERE idMovie = $Id") @('title', 'year', 'trailer', 'path', 'file'))
-    if (-not $m) { throw 'This movie is no longer in the library' }
+    if ($k.schemas -notcontains $db.ToLower()) { throw "Choosing trailers is not ready for this Kodi version ($db): nothing was changed." }
+    $year, $file = $(if ($Kind -eq 'tvshow') { 'c05', "''" } else { 'premiered', "IFNULL(strFileName, '')" })
+    $m = @(Rows ("SELECT c00, IFNULL(LEFT($year, 4), ''), IFNULL($($k.col), ''), IFNULL(strPath, ''), $file " +
+                 "FROM $db.$($k.table)_view WHERE $($k.id) = $Id") @('title', 'year', 'trailer', 'path', 'file'))
+    if (-not $m) { throw "This $($k.name) is no longer in the library" }
     $m = $m[0]
     $path = Format-TrailerPath $Key $m.trailer
-    Q "UPDATE $db.movie SET c19 = '$path' WHERE idMovie = $Id" | Out-Null
-    # Remember the choice by TMDB id (it survives the movie being removed and added again), so the PC agent can
+    Q "UPDATE $db.$($k.table) SET $($k.col) = '$path' WHERE $($k.id) = $Id" | Out-Null
+    # Remember the choice by TMDB id (it survives the title being removed and added again), so the PC agent can
     # put it back if a Kodi refresh replaces it.
     $tmdb = $null
-    try { $tmdb = Get-MovieTmdbId $db $Id } catch { }
-    if ($tmdb) { Save-TrailerChoice $tmdb $Key 'PC dashboard' }
-    $nfo = Set-NfoTrailer (ConvertTo-LocalPath ($m.path + $m.file) @(Get-Shares)) $path
+    try { $tmdb = Get-TitleTmdbId $db $Kind $Id } catch { }
+    if ($tmdb) { Save-TrailerChoice $Kind $tmdb $Key 'PC dashboard' }
+    $local = ConvertTo-LocalPath ($m.path + $m.file) @(Get-Shares)
+    $nfo = $(if ($Kind -eq 'tvshow') { Set-ShowNfoTrailer $local $path } else { Set-NfoTrailer $local $path })
     $name = "$($m.title)$(if ($m.year) { " ($($m.year))" })"
     Add-Activity $bin $cnf 'trailer' "Trailer chosen: $name" 'PC dashboard'
     return "Trailer saved for $name. Every TV uses it now" + $(if ($nfo) { ' (also written to its .nfo).' } else { '.' })
 }
 
-function Test-TrailerTable { return [bool](Q "SHOW TABLES FROM kodi_shared LIKE 'trailer_choice'") }
+function Test-TrailerTable([string]$Table = 'trailer_choice') { return [bool](Q "SHOW TABLES FROM kodi_shared LIKE '$Table'") }
 
-# Choices live in kodi_shared.trailer_choice (setup 1.5.4) so the TVs can add them too. Setup 1.5.3 kept them
-# in dashboard.json: they are moved to the table the first time.
-function Save-TrailerChoice([string]$Tmdb, [string]$Key, [string]$By) {
+# Choices live in kodi_shared.trailer_choice (setup 1.5.4), and show_trailer_choice for TV shows (setup 1.5.91), so
+# the TVs can add them too. Setup 1.5.3 kept the movies' in dashboard.json: they are moved to the table the first time.
+function Save-TrailerChoice([string]$Kind, [string]$Tmdb, [string]$Key, [string]$By) {
     if ($Tmdb -notmatch '^\d+$' -or $Key -notmatch $script:YtKey) { return }
-    if (Test-TrailerTable) {
-        Q ("INSERT INTO kodi_shared.trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES ('$Tmdb', '$Key', '$(ConvertTo-SqlText $By 100)', NOW()) " +
+    $table = $script:TrailerKinds[$Kind].choices
+    if (Test-TrailerTable $table) {
+        Q ("INSERT INTO kodi_shared.$table (tmdb_id, video_key, chosen_by, chosen_at) VALUES ('$Tmdb', '$Key', '$(ConvertTo-SqlText $By 100)', NOW()) " +
            "ON DUPLICATE KEY UPDATE video_key = VALUES(video_key), chosen_by = VALUES(chosen_by), chosen_at = NOW()") | Out-Null
         return
     }
+    if ($Kind -ne 'movie') { return }
     $cfg = Get-DashConfig
     $t = if ($cfg.trailers) { $cfg.trailers } else { [pscustomobject]@{} }
     Set-Prop $t $Tmdb $Key; Set-Prop $cfg 'trailers' $t; Save-DashConfig $cfg
 }
 
-function Get-TrailerChoices {
+function Get-TrailerChoices([string]$Kind = 'movie') {
     $choices = @{}
+    $table = $script:TrailerKinds[$Kind].choices
+    $hasTable = Test-TrailerTable $table
     $cfg = Get-DashConfig
-    $hasTable = Test-TrailerTable
-    if ($cfg.trailers) {
+    if ($Kind -eq 'movie' -and $cfg.trailers) {
         foreach ($p in $cfg.trailers.PSObject.Properties) { $choices[$p.Name] = "$($p.Value)" }
         if ($hasTable) {
             foreach ($k in @($choices.Keys)) {
@@ -466,32 +506,36 @@ function Get-TrailerChoices {
             $choices = @{}
         }
     }
-    if ($hasTable) { foreach ($r in (Q "SELECT tmdb_id, video_key FROM kodi_shared.trailer_choice")) { $choices[$r[0]] = $r[1] } }
+    if ($hasTable) { foreach ($r in (Q "SELECT tmdb_id, video_key FROM kodi_shared.$table")) { $choices[$r[0]] = $r[1] } }
     return $choices
 }
 
-# PC agent: puts the chosen trailers back if a library refresh replaced them, and keeps the movie's .nfo in step
+# PC agent: puts the chosen trailers back if a library refresh replaced them, and keeps the title's .nfo in step
 # (a TV cannot write the .nfo; the PC can).
-function Restore-ChosenTrailers {
-    $chosen = Get-TrailerChoices
+function Restore-ChosenTrailers([string]$Kind = 'movie') {
+    $k = $script:TrailerKinds[$Kind]
+    $chosen = Get-TrailerChoices $Kind
     if (-not $chosen.Count) { return 0 }
     $db = Get-VideoDb
-    if (-not $db -or $script:RatingSchemas -notcontains $db.ToLower()) { return 0 }
+    if (-not $db -or $k.schemas -notcontains $db.ToLower()) { return 0 }
     $shares = @(Get-Shares)
+    $file = $(if ($Kind -eq 'tvshow') { "''" } else { "IFNULL(v.strFileName, '')" })
     $fixed = 0
     foreach ($tmdb in @($chosen.Keys)) {
         $key = "$($chosen[$tmdb])"
         if ($tmdb -notmatch '^\d+$' -or $key -notmatch $script:YtKey) { continue }
-        $r = Q ("UPDATE $db.movie m JOIN $db.uniqueid u ON u.media_id = m.idMovie AND u.media_type = 'movie' AND u.type = 'tmdb' " +
-                "SET m.c19 = IF(IFNULL(m.c19, '') LIKE '%action=play_video%', 'plugin://plugin.video.youtube/?action=play_video&videoid=$key', " +
-                "'plugin://plugin.video.youtube/play/?video_id=$key') WHERE u.value = '$tmdb' AND LOCATE('$key', IFNULL(m.c19, '')) = 0; SELECT ROW_COUNT();")
+        $r = Q ("UPDATE $db.$($k.table) m JOIN $db.uniqueid u ON u.media_id = m.$($k.id) AND u.media_type = '$Kind' AND u.type = 'tmdb' " +
+                "SET m.$($k.col) = IF(IFNULL(m.$($k.col), '') LIKE '%action=play_video%', 'plugin://plugin.video.youtube/?action=play_video&videoid=$key', " +
+                "'plugin://plugin.video.youtube/play/?video_id=$key') WHERE u.value = '$tmdb' AND LOCATE('$key', IFNULL(m.$($k.col), '')) = 0; SELECT ROW_COUNT();")
         if ($r) { $fixed += [int]$r[-1][0] }
-        foreach ($f in (Rows ("SELECT IFNULL(v.c19, ''), IFNULL(v.strPath, ''), IFNULL(v.strFileName, '') FROM $db.movie_view v JOIN $db.uniqueid u " +
-                              "ON u.media_id = v.idMovie AND u.media_type = 'movie' AND u.type = 'tmdb' WHERE u.value = '$tmdb'") @('trailer', 'path', 'file'))) {
-            if ($f.trailer -match [regex]::Escape($key)) { Set-NfoTrailer (ConvertTo-LocalPath ($f.path + $f.file) $shares) $f.trailer | Out-Null }
+        foreach ($f in (Rows ("SELECT IFNULL(v.$($k.col), ''), IFNULL(v.strPath, ''), $file FROM $db.$($k.table)_view v JOIN $db.uniqueid u " +
+                              "ON u.media_id = v.$($k.id) AND u.media_type = '$Kind' AND u.type = 'tmdb' WHERE u.value = '$tmdb'") @('trailer', 'path', 'file'))) {
+            if ($f.trailer -notmatch [regex]::Escape($key)) { continue }
+            $local = ConvertTo-LocalPath ($f.path + $f.file) $shares
+            if ($Kind -eq 'tvshow') { Set-ShowNfoTrailer $local $f.trailer | Out-Null } else { Set-NfoTrailer $local $f.trailer | Out-Null }
         }
     }
-    if ($fixed) { Add-Activity $bin $cnf 'trailer' "Chosen trailer put back on $fixed movie(s) after a library refresh" 'PC agent' }
+    if ($fixed) { Add-Activity $bin $cnf 'trailer' "Chosen trailer put back on $fixed $($k.name)(s) after a library refresh" 'PC agent' }
     return $fixed
 }
 
@@ -542,7 +586,7 @@ function Get-DemoDetail([string]$Kind, [int]$Id) {
             plot = 'Jack Reacher, a veteran military police investigator, has just recently entered civilian life. Reacher is a drifter, carrying no phone and the barest of essentials.'
             episodes = 24; watched = 10; added = '2026-11-28'; last = '2026-11-28'; file = 'G:\MEDIA\SERIES\Reacher'; poster = '/logo.png'; fanart = $null; logo = $null
             ratings = @([pscustomobject]@{ source = 'TMDB'; type = 'tmdb'; rating = 8.1; votes = 2610; default = $true })
-            ids = @([pscustomobject]@{ type = 'tmdb'; value = '108978' }); cast = @([pscustomobject]@{ name = 'Alan Ritchson'; role = 'Jack Reacher'; thumb = $null })
+            ids = @([pscustomobject]@{ type = 'tmdb'; value = '108978' }); trailer = 'https://www.youtube.com/watch?v=mHC6FzMhBeI'; cast = @([pscustomobject]@{ name = 'Alan Ritchson'; role = 'Jack Reacher'; thumb = $null })
             seasons = @([pscustomobject]@{ season = '1'; episodes = '8'; watched = '8' }, [pscustomobject]@{ season = '2'; episodes = '8'; watched = '2' }, [pscustomobject]@{ season = '3'; episodes = '8'; watched = '0' }) }
     }
     return [ordered]@{ kind = 'movie'; id = $Id; title = 'Project Hail Mary'; original = ''; year = '2026'; tagline = 'Science saves.'

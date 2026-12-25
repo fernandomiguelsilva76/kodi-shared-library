@@ -479,7 +479,7 @@ def library_screen():
             prog = _c(GREEN, 'All watched') if total and seen >= total else '%d of %d episodes watched' % (seen, total)
             rows.append((_new('%s (%s)' % (s['title'], s.get('year') or '?'), s.get('dateadded'), seen < total),
                          '%s  |  %s seasons  |  added %s' % (prog, s.get('season') or 0, (s.get('dateadded') or '')[:10]),
-                         'DefaultTVShows.png', _textview(s['title'], library.show_details(s)),
+                         'DefaultTVShows.png', lambda s=s: _show_menu(s),
                          (s.get('art') or {}).get('poster')))
         return rows
 
@@ -539,6 +539,16 @@ def _movie_menu(m):
         action()
 
 
+def _show_menu(s):
+    action = _pick('%s (%s)' % (s['title'], s.get('year') or '?'), [
+        ('Details', 'Plot, seasons, watched state', 'DefaultTVShows.png', _textview(s['title'], library.show_details(s))),
+        ('Watch trailer', 'Play the trailer in use', 'DefaultVideo.png', lambda: watch_show_trailer(s['tvshowid'])),
+        ('Choose trailer', 'One for the whole show, on every TV', 'DefaultVideo.png',
+         lambda: choose_show_trailer(s['tvshowid']))])
+    if action:
+        action()
+
+
 # -- trailers --------------------------------------------------------------------------------
 def _preview(path):
     """Plays a trailer full screen and waits until it is stopped, then the list comes back."""
@@ -552,8 +562,49 @@ def _preview(path):
     xbmc.sleep(300)
 
 
+def _choose_trailer(conn, name, uniqueid, current_path, find_id, find_options, save):
+    """Lists the YouTube trailers TMDB has for the title, with a preview; save(tmdb id, video key, path) keeps the
+    chosen one. True when one was saved."""
+    key = server.tmdb_key(conn)
+    if not key:
+        kodi.ok('First save your TMDB key in the dashboard on the PC (Settings > TMDB and ratings). '
+                'It needs the PC setup 1.5.4 or newer.')
+        return False
+    current = trailers.youtube_key(current_path)
+    xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
+    try:
+        tmdb = find_id(key, uniqueid)
+        opts = find_options(key, tmdb, current) if tmdb else []
+    except Exception as e:
+        xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
+        kodi.ok('Could not ask TMDB for the trailers: %s' % e)
+        return False
+    xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
+    if not tmdb:
+        kodi.ok('%s has no TMDB or IMDb id in the library, so its trailers cannot be looked up.' % name)
+        return False
+    if not opts:
+        kodi.ok('TMDB has no YouTube trailers for %s.' % name)
+        return False
+    while True:
+        rows = [(o['name'] + ('  ' + _c(GREEN, '(in use)') if o['current'] else ''), trailers.describe(o),
+                 'DefaultVideo.png', o, 'https://i.ytimg.com/vi/%s/mqdefault.jpg' % o['key']) for o in opts]
+        o = _pick('Trailer for %s' % name, rows)
+        if o is False:
+            return False
+        path = trailers.trailer_path(o['key'], current_path)
+        choice = xbmcgui.Dialog().select(o['name'], ['Preview (full screen; stop to come back here)',
+                                                     'Already in use' if o['current'] else 'Use this trailer on every TV'])
+        if choice == 0:
+            _preview(path)
+        elif choice == 1 and not o['current']:
+            save(tmdb, o['key'], path)
+            return True
+        xbmc.sleep(150)
+
+
 def choose_trailer(movieid):
-    """Lists the YouTube trailers TMDB has for the movie; the chosen one replaces the scraper's on every TV."""
+    """Another trailer for the movie; it replaces the scraper's on every TV."""
     try:
         m = (kodi.rpc('VideoLibrary.GetMovieDetails', {'movieid': int(movieid),
                                                         'properties': ['title', 'year', 'trailer', 'uniqueid']}) or {}).get('moviedetails')
@@ -566,72 +617,93 @@ def choose_trailer(movieid):
     name = '%s (%s)' % (m['title'], m.get('year') or '?')
 
     def body(conn):
-        key = server.tmdb_key(conn)
-        if not key:
-            kodi.ok('First save your TMDB key in the dashboard on the PC (Settings > TMDB and ratings). '
-                    'It needs the PC setup 1.5.4 or newer.')
-            return
-        current = trailers.youtube_key(m.get('trailer'))
-        xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
-        try:
-            tmdb = trailers.tmdb_movie_id(key, m.get('uniqueid'))
-            opts = trailers.options_for(key, tmdb, current) if tmdb else []
-        except Exception as e:
-            xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
-            kodi.ok('Could not ask TMDB for the trailers: %s' % e)
-            return
-        xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
-        if not tmdb:
-            kodi.ok('%s has no TMDB or IMDb id in the library, so its trailers cannot be looked up.' % name)
-            return
-        if not opts:
-            kodi.ok('TMDB has no YouTube trailers for %s.' % name)
-            return
-        while True:
-            rows = [(o['name'] + ('  ' + _c(GREEN, '(in use)') if o['current'] else ''), trailers.describe(o),
-                     'DefaultVideo.png', o, 'https://i.ytimg.com/vi/%s/mqdefault.jpg' % o['key']) for o in opts]
-            o = _pick('Trailer for %s' % name, rows)
-            if o is False:
-                return
-            path = trailers.trailer_path(o['key'], m.get('trailer'))
-            choice = xbmcgui.Dialog().select(o['name'], ['Preview (full screen; stop to come back here)',
-                                                         'Already in use' if o['current'] else 'Use this trailer on every TV'])
-            if choice == 0:
-                _preview(path)
-            elif choice == 1 and not o['current']:
-                kodi.rpc('VideoLibrary.SetMovieDetails', {'movieid': int(movieid), 'trailer': path})
-                kept = server.trailer_choices_available(conn)
-                if kept:
-                    server.remember_trailer(conn, tmdb, o['key'], kodi.device_name())
-                server.log_event(conn, 'trailer', 'Trailer chosen: %s' % name, 'on %s' % kodi.device_name())
-                if kept:
-                    kodi.notify('Trailer saved for %s on every TV.' % name)
-                else:
-                    kodi.ok('Trailer saved for %s on every TV. Update the PC setup (1.5.4 or newer) so it is kept '
-                            'when the library is refreshed.' % name)
-                return
-            xbmc.sleep(150)
+        def save(tmdb, video_key, path):
+            kodi.rpc('VideoLibrary.SetMovieDetails', {'movieid': int(movieid), 'trailer': path})
+            kept = server.trailer_choices_available(conn)
+            if kept:
+                server.remember_trailer(conn, tmdb, video_key, kodi.device_name())
+            server.log_event(conn, 'trailer', 'Trailer chosen: %s' % name, 'on %s' % kodi.device_name())
+            if kept:
+                kodi.notify('Trailer saved for %s on every TV.' % name)
+            else:
+                kodi.ok('Trailer saved for %s on every TV. Update the PC setup (1.5.4 or newer) so it is kept '
+                        'when the library is refreshed.' % name)
+        _choose_trailer(conn, name, m.get('uniqueid'), m.get('trailer'), trailers.tmdb_movie_id, trailers.options_for, save)
 
     _with_conn(body)
 
 
-def _context_movie_id():
-    """The library id of the movie whose context menu was opened, or -1."""
+def _show(showid):
+    """The TV show as Kodi knows it (without the trailer: its API leaves it out), or None after saying why."""
+    try:
+        s = (kodi.rpc('VideoLibrary.GetTVShowDetails', {'tvshowid': int(showid),
+                                                         'properties': ['title', 'year', 'uniqueid']}) or {}).get('tvshowdetails')
+    except kodi.RpcError as e:
+        kodi.ok('Could not read the TV show: %s' % e)
+        return None
+    if not s:
+        kodi.ok('This TV show is not in the library.')
+    return s or None
+
+
+def _show_trailer(conn, showid, title):
+    """(library database, trailer in use) of a TV show, or None after saying why it cannot be read."""
+    db = server.video_db_name(conn, kodi.kodi_version()[1], kodi.VIDEO_DB_VERSIONS)
+    if not server.show_trailers_supported(conn, db):
+        kodi.ok('Trailers of TV shows need the PC setup 1.5.91 or newer, and Kodi 21. Nothing was changed.')
+        return None
+    path = server.show_trailer(conn, db, showid, title)
+    if path is None:
+        kodi.ok('%s is not in the shared library. Is this TV using its local library?' % title)
+        return None
+    return db, path
+
+
+def choose_show_trailer(showid):
+    """Another trailer for the TV show (one per show), on every TV. True when one was saved."""
+    s = _show(showid)
+    if not s:
+        return False
+    name = '%s (%s)' % (s['title'], s.get('year') or '?')
+
+    def body(conn):
+        found = _show_trailer(conn, showid, s['title'])
+        if not found:
+            return False
+        db, current = found
+
+        def save(tmdb, video_key, path):
+            server.remember_show_trailer(conn, tmdb, video_key, kodi.device_name())
+            server.set_show_trailer(conn, db, showid, s['title'], path)
+            server.log_event(conn, 'trailer', 'Trailer chosen: %s' % name, 'on %s' % kodi.device_name())
+            kodi.notify('Trailer saved for %s on every TV.' % name)
+        return _choose_trailer(conn, name, s.get('uniqueid'), current, trailers.tmdb_show_id, trailers.show_options_for, save)
+
+    return bool(_with_conn(body))
+
+
+def _context_title():
+    """(kind, library id) of the title whose context menu was opened; the id is -1 when it is not in the library."""
     item = getattr(sys, 'listitem', None)
-    dbid = item.getVideoInfoTag().getDbId() if item is not None else -1
+    tag = item.getVideoInfoTag() if item is not None else None
+    dbid = tag.getDbId() if tag else -1
+    kind = tag.getMediaType() if tag else ''
     if not dbid or dbid < 0:
         dbid = int(xbmc.getInfoLabel('ListItem.DBID') or -1)
-    return dbid
+    return kind or xbmc.getInfoLabel('ListItem.DBType'), dbid
 
 
 def context_trailer():
-    """Context menu of a movie in Kodi's own library: Choose trailer."""
+    """Context menu of a movie or TV show in Kodi's own library: Choose trailer."""
     def run():
-        dbid = _context_movie_id()
-        if dbid < 0:
-            kodi.ok('Choose trailer works on movies of the library.')
-            return
-        choose_trailer(dbid)
+        kind, dbid = _context_title()
+        if dbid < 0 or kind not in ('movie', 'tvshow'):
+            kodi.ok('Choose trailer works on movies and TV shows of the library.')
+        elif kind == 'movie':
+            choose_trailer(dbid)
+        elif choose_show_trailer(dbid):
+            # Kodi does not know the show changed: read the list again, so Watch trailer and Information have it.
+            xbmc.executebuiltin('Container.Refresh')
     _guarded(run)
 
 
@@ -644,14 +716,28 @@ def watch_trailer(movieid):
     xbmc.Player().play(m['trailer'])
 
 
+def watch_show_trailer(showid):
+    """Plays the TV show's trailer, read now: another TV or the PC may have changed it since the list was opened."""
+    s = _show(showid)
+    found = _with_conn(lambda conn: _show_trailer(conn, showid, s['title'])) if s else None
+    if not found:
+        return
+    if not found[1]:
+        kodi.ok('%s has no trailer yet. Use "Choose trailer" to pick one.' % s['title'])
+        return
+    xbmc.Player().play(found[1])
+
+
 def context_watch_trailer():
-    """Context menu of a movie in Kodi's own library: Watch trailer."""
+    """Context menu of a movie or TV show in Kodi's own library: Watch trailer."""
     def run():
-        dbid = _context_movie_id()
-        if dbid < 0:
-            kodi.ok('Watch trailer works on movies of the library.')
-            return
-        watch_trailer(dbid)
+        kind, dbid = _context_title()
+        if dbid < 0 or kind not in ('movie', 'tvshow'):
+            kodi.ok('Watch trailer works on movies and TV shows of the library.')
+        elif kind == 'movie':
+            watch_trailer(dbid)
+        else:
+            watch_show_trailer(dbid)
     _guarded(run)
 
 

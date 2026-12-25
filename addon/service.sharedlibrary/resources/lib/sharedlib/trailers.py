@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
-"""Choosing a movie's trailer on the TV: the YouTube videos TMDB has for it, a full-screen preview, and the
+"""Choosing the trailer of a movie or TV show on the TV: the YouTube videos TMDB has for it, a full-screen preview, and the
 choice saved in the shared library for every TV (it replaces the scraper's trailer; the PC agent puts it back
-if a library refresh replaces it, and writes it to the movie's .nfo).
+if a library refresh replaces it, and writes it to the title's .nfo).
 
 The TMDB key is the one saved in the PC dashboard (Settings > TMDB and ratings), published by the PC."""
 import json
@@ -17,6 +17,7 @@ except ImportError:  # pragma: no cover
 YT_KEY = re.compile(r'^[A-Za-z0-9_-]{11}$')
 _YT_IN = re.compile(r'(?:video_?id=|youtube\.com/watch\?v=|youtu\.be/|youtube(?:-nocookie)?\.com/embed/)([A-Za-z0-9_-]{11})')
 VIDEO_TYPES = ('Trailer', 'Teaser', 'Clip', 'Featurette')
+MAX_SEASONS = 10     # one request each
 LANG_RANK = {'en': 0, 'pt': 1}
 LANG_NAMES = {'en': 'English', 'pt': 'Portuguese', 'es': 'Spanish', 'fr': 'French', 'de': 'German', 'it': 'Italian'}
 
@@ -81,6 +82,38 @@ def tmdb_movie_id(key, uniqueid):
     return None
 
 
+def tmdb_show_id(key, uniqueid):
+    """The TV show's TMDB id from Kodi's ids, or found through its IMDb or TheTVDB id."""
+    uniqueid = uniqueid or {}
+    tmdb = str(uniqueid.get('tmdb') or '')
+    if tmdb.isdigit():
+        return tmdb
+    for kind, pattern in (('imdb', r'^tt\d+$'), ('tvdb', r'^\d+$')):
+        other = str(uniqueid.get(kind) or '')
+        if re.match(pattern, other):
+            found = tmdb_get(key, '/find/%s' % quote(other), {'external_source': kind + '_id'}).get('tv_results') or []
+            if found and str(found[0].get('id', '')).isdigit():
+                return str(found[0]['id'])
+    return None
+
+
+def _videos(key, path):
+    return tmdb_get(key, path + '/videos', {'include_video_language': 'en,pt,null'}).get('results') or []
+
+
 def options_for(key, tmdb_id, current_key):
-    data = tmdb_get(key, '/movie/%s/videos' % tmdb_id, {'include_video_language': 'en,pt,null'})
-    return select_options(data.get('results'), current_key)
+    return select_options(_videos(key, '/movie/%s' % tmdb_id), current_key)
+
+
+def show_options_for(key, tmdb_id, current_key):
+    """The show's own videos. Many shows have none: then the ones of their seasons. Same as the PC dashboard."""
+    show = '/tv/%s' % tmdb_id
+    options = select_options(_videos(key, show), current_key)
+    if options:
+        return options
+    seasons = [s['season_number'] for s in tmdb_get(key, show).get('seasons') or [] if s.get('season_number')]
+    videos = []
+    for n in seasons[:MAX_SEASONS]:
+        videos += [dict(v, name='Season %d: %s' % (n, v.get('name') or v.get('type')))
+                   for v in _videos(key, '%s/season/%d' % (show, n))]
+    return select_options(videos, current_key)

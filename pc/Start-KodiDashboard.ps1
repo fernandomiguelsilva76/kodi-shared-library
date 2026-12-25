@@ -464,7 +464,7 @@ function Invoke-Action([string]$Path, $Body) {
         '/api/ratings/refresh' { return @{ ok = $true; message = (Update-Ratings 'PC dashboard') } }
         '/api/match/apply' { return (Set-ShowMatch ([int]$Body.id) ([string]$Body.tmdb) ([string]$Body.group) @($Body.files) ($Body.sonarr -ne $false)) }
         '/api/match/undo' { return (Undo-ShowMatch ([int]$Body.id)) }
-        '/api/trailer/set' { return @{ ok = $true; message = (Set-MovieTrailer ([int]$Body.id) ([string]$Body.key)) } }
+        '/api/trailer/set' { return @{ ok = $true; message = (Set-TitleTrailer $(if ($Body.kind) { [string]$Body.kind } else { 'movie' }) ([int]$Body.id) ([string]$Body.key)) } }
         default { throw "Unknown action $Path" }
     }
 }
@@ -728,9 +728,9 @@ function Get-Data([string]$Path, $Req) {
             return $(if ($Demo) { Get-DemoDetail $kind $id } else { Get-TitleDetail $kind $id })
         }
         '/api/trailers' {
-            $id = 0
-            if ($ReadOnlyServer -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
-            return $(if ($Demo) { Get-DemoTrailers } else { Get-TrailerOptions $id })
+            $kind = $(if ($q['kind']) { $q['kind'] } else { 'movie' }); $id = 0
+            if ($ReadOnlyServer -or $kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            return $(if ($Demo) { Get-DemoTrailers } else { Get-TrailerOptions $kind $id })
         }
         # Fix match (TV shows): what the library has, the search, the episode orders, and how a request is going.
         '/api/match' {

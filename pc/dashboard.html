@@ -1743,9 +1743,9 @@ async function openTitle(key) {
     <div class="d-body">
       <div>${status}</div>
       ${t.plot ? `<p class="plot">${esc(t.plot)}</p>` : ''}
-      ${kind === 'movie' ? `<div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+      <div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <p class="section-title" style="margin:0">Trailer</p><span class="muted">${t.trailer ? 'The TVs play the one linked above.' : 'None set.'}</span>
-        <button class="btn sm" id="trChoose" data-id="${esc(t.id)}">Choose trailer</button></div><div id="trPick"></div></div>` : ''}
+        <button class="btn sm" id="trChoose" data-kind="${esc(kind)}" data-id="${esc(t.id)}">Choose trailer</button></div><div id="trPick"></div></div>
       ${kind === 'tvshow' ? `<div class="act"><div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
         <p class="section-title" style="margin:0">Match</p><span class="muted">Wrong series, or episodes missing or with the wrong number?</span>
         <button class="btn sm" id="mtOpen" data-id="${esc(t.id)}">Fix match</button></div><div id="mtBox"></div></div>` : ''}
@@ -1758,16 +1758,16 @@ async function openTitle(key) {
         <span style="min-width:0"><span class="strong">${esc(c.name)}</span><em>${esc(c.role)}</em></span></div>`).join('')}</div></div>` : ''}
     </div>`;
 }
-/* ---------- trailer picker (in the movie details) ---------- */
+/* ---------- trailer picker (in the title's details) ---------- */
 const LANGS = {en: 'English', pt: 'Portuguese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian'};
-async function loadTrailers(id) {
+async function loadTrailers(kind, id) {
   const box = $('#trPick');
   box.innerHTML = '<p class="muted">Looking for trailers…</p>';
   let r;
-  try { r = await api(`/api/trailers?id=${id}`); if (r.ok === false) throw new Error(r.message); }
+  try { r = await api(`/api/trailers?kind=${kind}&id=${id}`); if (r.ok === false) throw new Error(r.message); }
   catch (e) { box.innerHTML = `<p class="muted">Could not get the trailers: ${esc(e.message)}</p>`; return; }
   const opts = [].concat(r.options || []);
-  if (!r.ready || !opts.length) { box.innerHTML = `<p class="muted">${esc(r.message || 'TMDB has no YouTube trailers for this movie.')}</p>`; return; }
+  if (!r.ready || !opts.length) { box.innerHTML = `<p class="muted">${esc(r.message || `TMDB has no YouTube trailers for this ${kind === 'movie' ? 'movie' : 'TV show'}.`)}</p>`; return; }
   box.innerHTML = `<div id="trPreview" style="margin:12px 0"></div><div class="trlist">` + opts.map(o => `
     <div class="tr${o.current ? ' cur' : ''}">
       <button class="trthumb" data-preview="${esc(o.key)}" aria-label="Preview ${esc(o.name)}"><img src="https://i.ytimg.com/vi/${esc(o.key)}/mqdefault.jpg" alt="" loading="lazy"><span>&#9654;</span></button>
@@ -1780,7 +1780,7 @@ async function loadTrailers(id) {
 document.addEventListener('click', e => {
   const b = e.target.closest('#trChoose, [data-preview], [data-use]');
   if (!b || !b.closest('#detailDlg')) return;
-  if (b.id === 'trChoose') { b.hidden = true; loadTrailers(b.dataset.id); return; }
+  if (b.id === 'trChoose') { b.hidden = true; loadTrailers(b.dataset.kind, b.dataset.id); return; }
   if (b.dataset.preview) {
     $('#trPreview').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(b.dataset.preview)}?autoplay=1&rel=0" title="Trailer preview"
       allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000"></iframe>`;
@@ -1788,8 +1788,8 @@ document.addEventListener('click', e => {
     return;
   }
   if (b.dataset.use) {
-    const id = $('#trChoose').dataset.id;
-    act(b, '/api/trailer/set', {id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle('movie:' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(id); }); });
+    const {kind, id} = $('#trChoose').dataset;
+    act(b, '/api/trailer/set', {kind, id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle(kind + ':' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(kind, id); }); });
   }
 });
 /* ---------- fix match (in the TV show details) ---------- */

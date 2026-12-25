@@ -487,6 +487,146 @@ class TrailerTests(unittest.TestCase):
         self.assertEqual(server.tmdb_key(c), '')
 
 
+class ShowTrailerTests(unittest.TestCase):
+    """Trailers of TV shows: Kodi's API has none, so the add-on uses the shared library itself."""
+    class Conn(FakeConn):
+        def __init__(self, table=True, trailer='', key='k' * 32):
+            FakeConn.__init__(self)
+            self.table, self.trailer, self.key = table, trailer, key
+
+        def query(self, sql, params=None):
+            rows = FakeConn.query(self, sql, params)
+            sql = self.sql[-1]
+            if 'show_trailer_choice' in sql and sql.startswith('SHOW TABLES'):
+                return [{'t': 'show_trailer_choice'}] if self.table else []
+            if 'tmdb_key' in sql:
+                return [{'v': self.key}]
+            if 'c16' in sql and sql.startswith('SELECT'):
+                return [] if self.trailer is None else [{'trailer': self.trailer}]
+            return rows
+
+        def wrote(self):
+            return [q for q in self.sql if q.startswith(('UPDATE', 'INSERT', 'DELETE'))]
+
+    def setUp(self):
+        from sharedlib import actions, kodi, trailers
+        self.actions, self.trailers = actions, trailers
+        self.said, self.played, self.built, self.picks = [], [], [], []
+        xbmc, gui = sys.modules['xbmc'], sys.modules['xbmcgui']
+        played, picks = self.played, self.picks
+
+        class Player(object):
+            def play(self, path):
+                played.append(path)
+
+        class Dialog(object):
+            def select(self, heading, items, **kw):
+                return picks.pop(0)
+        self.conn = self.Conn()
+        for obj, name, value in (
+                (kodi, 'rpc', lambda method, params=None: {'tvshowdetails': {'title': "Grey's", 'year': 2005, 'uniqueid': {'tmdb': '1416'}}}),
+                (kodi, 'ok', self.said.append), (kodi, 'notify', self.said.append),
+                (kodi, 'kodi_version', lambda: ('21.2', 21)), (kodi, 'device_name', lambda: 'SALA'),
+                (actions, '_with_conn', lambda fn: fn(self.conn)), (actions, '_guarded', lambda fn: fn()),
+                (actions, '_item', lambda *a: a),
+                (trailers, 'show_options_for', lambda key, tmdb, cur: trailers.select_options([self._video('m08TxIsFTRI')], cur)),
+                (xbmc, 'executebuiltin', self.built.append), (xbmc, 'sleep', lambda ms: None), (xbmc, 'Player', Player),
+                (xbmc, 'getInfoLabel', lambda label: ''), (gui, 'Dialog', Dialog)):
+            self._set(obj, name, value)
+
+    def _set(self, obj, name, value):
+        missing = object()
+        old = getattr(obj, name, missing)
+        self.addCleanup(lambda: delattr(obj, name) if old is missing else setattr(obj, name, old))
+        setattr(obj, name, value)
+
+    @staticmethod
+    def _video(key, name='Official Trailer'):
+        return {'site': 'YouTube', 'key': key, 'type': 'Trailer', 'iso_639_1': 'en', 'official': True, 'size': 1080,
+                'published_at': '2025-01-01', 'name': name}
+
+    def _open_context_menu(self, kind, dbid):
+        tag = types.SimpleNamespace(getDbId=lambda: dbid, getMediaType=lambda: kind)
+        self._set(sys, 'listitem', types.SimpleNamespace(getVideoInfoTag=lambda: tag))
+
+    def test_choose_saves_for_every_tv_and_reads_the_list_again(self):
+        self._open_context_menu('tvshow', 7)
+        self.picks[:] = [0, 1]            # the first trailer > use it
+        self.actions.context_trailer()
+        writes = self.conn.wrote()
+        self.assertEqual(len(writes), 2, writes)
+        self.assertIn("INTO kodi_shared.show_trailer_choice (tmdb_id, video_key, chosen_by, chosen_at) VALUES ('1416', 'm08TxIsFTRI', 'SALA'", writes[0])
+        self.assertIn("tvshow SET c16 = 'plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI' WHERE idShow = 7 AND c00 = 'Grey", writes[1])
+        self.assertIn('Container.Refresh', self.built)
+
+    def test_nothing_is_written_when_it_cannot_be_kept(self):
+        for conn in (self.Conn(table=False), self.Conn(trailer=None), self.Conn(key='')):   # old setup, local library, no key
+            self.conn, self.said[:] = conn, []
+            self.assertFalse(self.actions.choose_show_trailer(7))
+            self.assertEqual(conn.wrote(), [])
+            self.assertEqual(len(self.said), 1)
+        self.assertFalse(server.show_trailers_supported(self.Conn(), 'MyVideos140'))        # a Kodi not checked yet
+        self.assertFalse(server.show_trailers_supported(self.Conn(), None))
+
+    def test_leaving_the_list_changes_nothing(self):
+        self.picks[:] = [-1]
+        self.assertFalse(self.actions.choose_show_trailer(7))
+        self.assertEqual(self.conn.wrote(), [])
+
+    def test_watch_plays_the_one_in_the_library(self):
+        self.conn = self.Conn(trailer='plugin://plugin.video.youtube/play/?video_id=mHC6FzMhBeI')
+        self._open_context_menu('tvshow', 7)
+        self.actions.context_watch_trailer()
+        self.assertEqual(self.played, ['plugin://plugin.video.youtube/play/?video_id=mHC6FzMhBeI'])
+        self.conn = self.Conn()
+        self.actions.context_watch_trailer()
+        self.assertEqual(len(self.played), 1)
+        self.assertIn('has no trailer yet', self.said[-1])
+
+    def test_context_menu_tells_movies_from_shows(self):
+        called = []
+        self._set(self.actions, 'choose_trailer', lambda i: called.append(('movie', i)))
+        self._set(self.actions, 'choose_show_trailer', lambda i: called.append(('tvshow', i)))
+        for kind in ('movie', 'tvshow', 'episode'):
+            self._open_context_menu(kind, 5)
+            self.actions.context_trailer()
+        self.assertEqual(called, [('movie', 5), ('tvshow', 5)])
+        self.assertNotIn('Container.Refresh', self.built)
+
+
+class ShowTrailerTmdbTests(unittest.TestCase):
+    def setUp(self):
+        from sharedlib import trailers
+        self.t, self.asked, self.saved = trailers, [], trailers.tmdb_get
+        self.addCleanup(setattr, trailers, 'tmdb_get', self.saved)
+
+    def _answers(self, answers):
+        def get(key, path, params=None, timeout=10):
+            self.asked.append(path)
+            return answers.get(path, {})
+        self.t.tmdb_get = get
+
+    def test_the_shows_own_videos_first(self):
+        v = ShowTrailerTests._video
+        self._answers({'/tv/9/videos': {'results': [v('aaaaaaaaaaa')]}})
+        self.assertEqual([o['key'] for o in self.t.show_options_for('k', '9', None)], ['aaaaaaaaaaa'])
+        self.assertEqual(self.asked, ['/tv/9/videos'])
+
+    def test_season_videos_when_the_show_has_none(self):
+        v = ShowTrailerTests._video
+        self._answers({'/tv/9': {'seasons': [{'season_number': 0}, {'season_number': 1}, {'season_number': 2}]},
+                       '/tv/9/season/2/videos': {'results': [v('bbbbbbbbbbb', 'Trailer')]}})
+        opts = self.t.show_options_for('k', '9', None)
+        self.assertEqual([(o['key'], o['name']) for o in opts], [('bbbbbbbbbbb', 'Season 2: Trailer')])
+        self.assertNotIn('/tv/9/season/0/videos', self.asked)
+
+    def test_show_id(self):
+        self._answers({'/find/tt1': {'tv_results': []}, '/find/77': {'tv_results': [{'id': 12}], 'movie_results': [{'id': 99}]}})
+        self.assertEqual(self.t.tmdb_show_id('k', {'tmdb': '5'}), '5')
+        self.assertEqual(self.t.tmdb_show_id('k', {'imdb': 'tt1', 'tvdb': '77'}), '12')
+        self.assertIsNone(self.t.tmdb_show_id('k', {}))
+
+
 class NewMarkTests(unittest.TestCase):
     def test_new_mark(self):
         import datetime

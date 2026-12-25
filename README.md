@@ -150,6 +150,9 @@ new titles on each run.
 YouTube videos TMDB has for it (trailers first, official first, English then Portuguese, best quality), each with a
 preview that plays on the page. *Use this* saves it for every TV (Kodi plays it with its YouTube add-on), writes it to
 the movie's `.nfo` when there is one, and the PC agent puts it back if a library refresh replaces it.
+TV shows have it too (setup and add-on 1.5.91): one trailer per show. When TMDB has none for the show, the list has the
+ones of its seasons. It is written to `tvshow.nfo` only when that file has the show's data, not when it is the one
+*Fix match* makes. Needs Kodi 21.
 
 **Fixing a TV show** (setup and add-on 1.5.84; file by file since 1.5.85; needs the TMDB key): when a show has the wrong name, or episodes are
 missing or have the wrong number, open its details and choose *Fix match*. Pick the right series (it searches TMDB) and
@@ -168,10 +171,10 @@ up in the History and may be announced as new. Not for shows kept in several fol
 mass-delete guard lets through, or shows that do not use Kodi's *TMDb TV Shows* scraper. If Sonarr also writes
 `tvshow.nfo` files, it can undo the choice.
 
-**Choosing the trailer on the TV** (add-on and setup 1.5.4): in Kodi's *Movies*, open a movie's context menu
-(menu key, or long press OK) > **Choose trailer** (and **Watch trailer**, 1.5.6, to play the one in use); or in the add-on: *Library > Movies >* a movie *> Choose trailer*.
+**Choosing the trailer on the TV** (add-on and setup 1.5.4): in Kodi's *Movies*, or *TV shows* since 1.5.91, open a title's context menu
+(menu key, or long press OK) > **Choose trailer** (and **Watch trailer**, 1.5.6, to play the one in use); or in the add-on: *Library > Movies* (or *TV shows*) *>* a title *> Choose trailer*.
 The same list as on the PC, a full-screen preview (stop it to come back to the list), and *Use this trailer on every
-TV*. The choice is kept in the shared database (`kodi_shared.trailer_choice`), so the PC agent puts it back after a
+TV*. The choice is kept in the shared database (`kodi_shared.trailer_choice`, `show_trailer_choice` for TV shows), so the PC agent puts it back after a
 refresh and writes it to the `.nfo`. The TVs use the TMDB key saved in the PC dashboard, which the PC shares with
 them through the shared database.
 

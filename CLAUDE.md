@@ -34,7 +34,7 @@ acrescenta:
   - no PC, no browser em `localhost:8790`, com uma versão só de leitura para o telemóvel na rede de casa,
     protegida por PIN.
 - **Media e Radarr/Sonarr no PC:**
-  - posters, detalhe dos títulos, refresh de ratings, escolha do trailer (também na TV), estatísticas,
+  - posters, detalhe dos títulos, refresh de ratings, escolha do trailer de filmes e séries (também na TV), estatísticas,
     limpeza sugerida e saúde dos ficheiros;
   - integração com Radarr/Sonarr.
 - **Recurso à biblioteca local** da TV quando o servidor não está acessível.
@@ -45,7 +45,7 @@ acrescenta:
 addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependências externas)
   service.py                          ponto de entrada do serviço → sharedlib/service_main.py
   default.py                          menu do add-on (Program add-ons) → sharedlib/actions.py
-  context_trailer.py / context_watch_trailer.py   menu de contexto dos filmes (Choose / Watch trailer)
+  context_trailer.py / context_watch_trailer.py   menu de contexto dos filmes e séries (Choose / Watch trailer)
   resources/lib/sharedlib/
     service_main.py   ciclo do serviço: heartbeat, tarefas coordenadas, salvaguardas, arranque sem rede, offline
     actions.py        ecrãs e diálogos (dashboard, Library, History, backups, trailers, marca NEW)
@@ -71,7 +71,7 @@ addon/repository.kodisharedlibrary/   repositório Kodi (instala e atualiza o ad
 pc/                                   lado Windows (PowerShell 5.1)
   Install-KodiSharedServer.ps1        instalação: MariaDB, schema.sql, firewall, tarefas agendadas, config na partilha;
                                       copia os scripts para C:\ProgramData\KodiSharedLibrary (só administradores)
-  schema.sql                          base de controlo kodi_shared (schema_version 12) e permissões da conta das TVs
+  schema.sql                          base de controlo kodi_shared (schema_version 13) e permissões da conta das TVs
   common.ps1                          Invoke-MariaQuery, ConvertTo-SqlText, Add-Activity, ...
   Start-KodiDashboard.ps1             servidor HTTP do dashboard (loopback; modo -Demo sem MariaDB)
   dashboard.html                      a página inteira (HTML + CSS + JS num só ficheiro)
@@ -98,7 +98,7 @@ tests/Test-Dashboard.ps1              testes do dashboard e do agente em Windows
 | `sources` | lista de fontes partilhada por todas as TVs |
 | `tasks` | leases do update/clean coordenado |
 | `backup_settings`, `backups`, `backup_requests` | backups e pedidos feitos a partir das TVs |
-| `trailer_choice` | trailers escolhidos, por id TMDB |
+| `trailer_choice`, `show_trailer_choice` | trailers escolhidos dos filmes e das séries (1.5.91), por id TMDB |
 | `match_requests` | pedidos "Fix match" do PC e o que a TV respondeu (1.5.84); `renames`: ficheiros a que o PC mudou o nome (1.5.85) |
 | `art_cache` | cópia dos endereços dos posters, para os títulos removidos continuarem com poster no dashboard |
 | `activity` | histórico |
@@ -138,7 +138,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.90 (add-on 1.5.90, setup 1.5.88).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.91 (add-on 1.5.91, setup 1.5.91).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -174,6 +174,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 7. **Trailers:** escolhas guardadas em `kodi_shared.trailer_choice`, por id TMDB. O agente repõe-nas depois de um
    novo scraping e atualiza o `.nfo` (só `.nfo` XML `<movie>`). O formato do caminho do YouTube já usado no filme
    mantém-se. A chave TMDB chega às TVs por `kodi_shared.meta`, legível só pela conta das TVs.
+   - **Séries (1.5.91): um trailer por série** (decisão do utilizador), em `tvshow.c16`. A API do Kodi 21 não o lê nem o
+     muda, por isso o add-on usa a base partilhada, só esse campo e só na `myvideos131` (`SHOW_TRAILER_DBS` na TV,
+     `$script:TrailerKinds` no PC), e confirma o título: um Kodi na biblioteca local tem outros ids.
+   - Tabela própria (`show_trailer_choice`), porque no TMDB um filme e uma série podem ter o mesmo número.
+   - Se a série não tiver vídeos no TMDB, a lista mostra os das temporadas (até 10).
+   - O `tvshow.nfo` só recebe o trailer se for XML `<tvshow>`; o do Fix match (só o endereço) não é tocado.
 8. **Rating principal:** o Kodi mostra um só rating (`movie.c05` / `tvshow.c04` apontam para uma linha de `rating`).
    A opção do PC (IMDb por omissão, TMDB quando não há IMDb) só muda esse ponteiro. Não fazer média de ratings: o
    Kodi mostrá-la-ia como se fosse um dos dois.
@@ -276,6 +282,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
 
 ## Pendentes
 
+- **Trailers das séries (1.5.91):** por confirmar com o MariaDB, o TMDB e o Kodi reais (só testado com respostas
+  simuladas e na demo): menu de contexto, "Watch trailer" logo a seguir a escolher, e a reposição depois de um refresh.
+
 - **Notas do IMDb em segundo plano (1.5.90):** por confirmar numa TV (publicado sem esse teste, a pedido do utilizador). O módulo real foi testado no PC com dois
   processos: o segundo respondeu em 5,4 s com a cópia guardada, enquanto o primeiro carregava.
 
@@ -294,8 +303,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `kodi_shared.activity`), "Last 7 days" e "Disk space" (tabela `disk_space`, previsão ao fim de 7 dias).
 - **Confirmar o trigger v3 numa base real** (só testado com o MySQL simulado): depois de ver algo numa TV com o
   add-on 1.5.21, `kodi_shared.activity` deve ter `genre` e `runtime` preenchidos nessa linha.
-- **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on e a
-  `$script:RatingSchemas` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
+- **Kodi 22.** Quando sair a versão final, acrescentar a versão da nova base de dados ao add-on (também a
+  `SHOW_TRAILER_DBS`) e a `$script:RatingSchemas` e `$script:TrailerKinds` em `LibraryMedia.ps1` **antes** de as TVs atualizarem.
 - **Som em HDMI ARC (KODI SALA):** testado a 14-12: renegociar o ARC, reiniciar o CEC, desligar o eARC e
   desligar/ligar a soundbar não resolvem; só reiniciar a TV resolve (a falha é o controlador CEC da TV). Decidido
   (14-12): primeiro o utilizador desliga o arranque rápido da TV e monta o bloqueador de CEC (Lindy) do lado da
