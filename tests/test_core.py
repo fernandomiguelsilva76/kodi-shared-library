@@ -1029,7 +1029,7 @@ class SubtitleTests(unittest.TestCase):
         self.assertEqual(parse_delay('0,500 s'), 0.5)
         self.assertIsNone(parse_delay(''))
 
-    def _run_handle(self, delay_label, settings, on_after=0, files=('a.mkv',)):
+    def _run_handle(self, delay_label, settings, on_after=0, files=('a.mkv',), item='nfs://pc/a.mkv'):
         """Runs handle() on a simulated clock. The subtitles report as on from look number `on_after` (None: never);
         `files` is what is playing at each look (the last one repeats; '' is nothing playing)."""
         import xbmc
@@ -1052,6 +1052,9 @@ class SubtitleTests(unittest.TestCase):
             return 'OK'
 
         class Player(object):
+            def getPlayingItem(self):
+                return types.SimpleNamespace(getPath=lambda: item)
+
             def getPlayingFile(self):
                 name = files.pop(0) if len(files) > 1 else files[0]
                 if not name:
@@ -1081,6 +1084,16 @@ class SubtitleTests(unittest.TestCase):
         done, calls, pressed, _ = self._run_handle('0.500 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5))
         self.assertEqual(pressed, [])                       # the file already has an offset: never twice
         self.assertIn('already has an offset', done)
+
+    def test_youtube_videos_are_left_alone(self):
+        # The file being played is the address of the stream; only the item says it comes from YouTube.
+        for item in ('plugin://plugin.video.youtube/play/?video_id=abc',
+                     'plugin://plugin.video.youtube/?action=play_video&videoid=abc'):
+            done, calls, pressed, _ = self._run_handle('0.000 s', (True, ['pt-pt', 'pt-br', 'en'], 0.5), item=item,
+                                                       files=('http://127.0.0.1:50152/youtube/manifest/dash',))
+            self.assertEqual(done, 'YouTube video: left alone')
+            self.assertEqual([c[0] for c in calls], ['Player.GetActivePlayers'])
+            self.assertEqual(pressed, [])
 
     def test_offset_waits_for_kodi_to_switch_the_subtitles_on(self):
         # Kodi answers SetSubtitle before the subtitles are on (KODI SALA, 17 December 2026: offset skipped).
@@ -1215,23 +1228,25 @@ class SubtitleTests(unittest.TestCase):
     def test_going_back_only_up_to_kodi_21(self):
         import xbmc
         from sharedlib import kodi, subtitles
-        names = ('handle', '_video_player', '_playing_file', 'follow_changes')
+        names = ('handle', '_video_player', '_playing_file', 'follow_changes', 'is_youtube')
         old = [getattr(subtitles, n) for n in names], kodi.kodi_version, kodi.log
         followed, at_start = [], []
         subtitles.handle = lambda seeks: at_start.append(seeks is not None) or 'ok'
-        subtitles._video_player = lambda: 1
+        subtitles._video_player, subtitles.is_youtube = lambda: 1, lambda: False
         subtitles._playing_file, kodi.log = lambda: 'a.mkv', lambda *a: None
         subtitles.follow_changes = lambda *a: followed.append(kodi.kodi_version()[1])
         try:
             for major in (0, 21, 22):
                 kodi.kodi_version = lambda: ('', major)
                 subtitles._run(lambda: True, lambda: 0)
+            subtitles.is_youtube, kodi.kodi_version = lambda: True, lambda: ('', 21)
+            subtitles._run(lambda: True, lambda: 0)             # a trailer: not followed
         finally:
             for n, value in zip(names, old[0]):
                 setattr(subtitles, n, value)
             kodi.kodi_version, kodi.log = old[1:]
         self.assertEqual(followed, [21])
-        self.assertEqual(at_start, [False, True, False])
+        self.assertEqual(at_start, [False, True, False, True])
 
     def _start(self, times, streams=None, files=('a.mkv',), jumped_at=None, kodi_does_it=False, **fixed):
         """Starts a video in which Kodi has the subtitles off. `times` is the playing time at each look (the last one
@@ -1249,6 +1264,9 @@ class SubtitleTests(unittest.TestCase):
                     'Player.GetProperties': props}.get(method, 'OK')
 
         class Player(object):
+            def getPlayingItem(self):
+                return types.SimpleNamespace(getPath=lambda: 'nfs://pc/a.mkv')
+
             def getPlayingFile(self):
                 return files.pop(0) if len(files) > 1 else files[0]
 

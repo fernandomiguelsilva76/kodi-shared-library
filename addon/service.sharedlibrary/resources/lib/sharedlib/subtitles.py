@@ -15,6 +15,8 @@ A track changed by hand: Kodi 21 reads up to 8 s ahead and throws away the subti
 track stays empty until playback gets there. Going back 1 s makes Kodi read that part again with the new track (see
 follow_changes). Kodi 22 does it by itself (xbmc issue 21086, pull requests 27770 and 30423). The same happens when a
 video starts and the add-on sets the track or turns the subtitles on, so it goes back there too (see show_from_start).
+
+YouTube videos (trailers) are left alone: no track, no offset, no going back.
 """
 import re
 import threading
@@ -28,6 +30,7 @@ from . import kodi, mkvtags
 # Setting values 'sub_lang1..3' (enum index) -> language key.
 LANGUAGES = ('pt-pt', 'pt-br', 'en', 'es', 'fr', '')
 DEFAULT_ORDER = (0, 1, 2)
+YOUTUBE = 'plugin://plugin.video.youtube/'
 STEP = 0.1                 # seconds Kodi moves the offset per press of its offset buttons
 PRESS_PAUSE = 0.05         # seconds between presses
 ON_LIMIT = 3.0             # longest wait, in seconds, for Kodi to report the subtitles as on
@@ -178,6 +181,15 @@ def _playing_file():
         return ''
 
 
+def is_youtube():
+    """True while a YouTube video plays, such as a trailer. getPlayingFile() gives the address of the stream; the item
+    keeps the one that was asked for."""
+    try:
+        return xbmc.Player().getPlayingItem().getPath().lower().startswith(YOUTUBE)
+    except RuntimeError:       # Kodi raises it when nothing is playing
+        return False
+
+
 def handle(seeks=None):
     """At the start of a video: choose the track, then the offset, then go back a little if the track was set here.
     `seeks()` counts the jumps so far (None: never go back, for Kodi versions that do not need it). Returns what was
@@ -186,6 +198,8 @@ def handle(seeks=None):
     pid = _video_player()
     if pid is None:
         return 'not a video'
+    if is_youtube():
+        return 'YouTube video: left alone'
     playing = _playing_file()
     done, picked, jumps = [], None, seeks() if seeks else 0
     if on:
@@ -348,7 +362,7 @@ def _run(is_current, seeks):
         kodi.log('Subtitles: could not apply the preferences: %r' % e, xbmc.LOGWARNING)
     try:
         pid, playing = _video_player(), _playing_file()
-        if pid is not None and playing and needs_help:
+        if pid is not None and playing and needs_help and not is_youtube():
             follow_changes(pid, playing, is_current, seeks)
     except Exception as e:
         kodi.log('Subtitles: stopped following track changes: %r' % e, xbmc.LOGWARNING)

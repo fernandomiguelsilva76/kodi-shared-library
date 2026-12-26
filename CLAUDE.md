@@ -63,7 +63,8 @@ addon/service.sharedlibrary/          add-on Kodi (Python 3.11, sem dependência
     subtitles.py      ao começar um vídeo: faixa de legendas pela ordem de línguas e atraso fixo (1.5.78; espera que o
                       Kodi dê as legendas como ligadas, 1.5.79); recua 1 s quando a faixa é mudada à mão, só até ao
                       Kodi 21 (`RESEEK_MAX_KODI`; o 22 já o faz, 1.5.80)
-                      e recua também no arranque, quando foi o add-on a pôr a faixa ou a ligar as legendas (1.5.89)
+                      e recua também no arranque, quando foi o add-on a pôr a faixa ou a ligar as legendas (1.5.89);
+                      nada disto se aplica aos vídeos do YouTube, como os trailers (1.5.92)
     mkvtags.py        região das faixas de legendas (pt-PT, pt-BR) lida do próprio MKV (`LanguageIETF`), que o Kodi 21
                       ignora; só quando há várias faixas portuguesas e os nomes não as distinguem (1.5.81; sem imports
                       do Kodi). Se falhar, escolhe só pelos nomes
@@ -138,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.91 (add-on 1.5.91, setup 1.5.91).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.92 (add-on 1.5.92, setup 1.5.91).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
