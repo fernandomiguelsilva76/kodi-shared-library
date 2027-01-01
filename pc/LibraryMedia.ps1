@@ -75,11 +75,11 @@ $script:RatingNames = @{ imdb = 'IMDb'; themoviedb = 'TMDB'; tmdb = 'TMDB'; trak
                          tomatometerallcritics = 'Rotten Tomatoes'; tomatometerallaudience = 'RT Audience'; anidb = 'AniDB'; default = 'Rating' }
 
 function Get-TitleRatings([string]$Db, [string]$MediaType, [int]$Id, [string]$DefaultId) {
-    return @(Rows "SELECT rating_id, rating_type, rating, votes FROM $Db.rating WHERE media_type = '$MediaType' AND media_id = $Id ORDER BY rating_type" @('id', 'type', 'rating', 'votes') |
-        ForEach-Object {
-            $v = ConvertTo-Num $_.rating
-            [pscustomobject]@{ source = $(if ($script:RatingNames[$_.type]) { $script:RatingNames[$_.type] } else { $_.type }); type = $_.type
-                               rating = $(if ($null -ne $v) { [math]::Round($v, 1) } else { $null }); votes = [long](ConvertTo-Num $_.votes); default = ($_.id -eq $DefaultId) } })
+    # Rows gives the whole list as one object: always foreach (or a variable), never a pipe or @(Rows ...).
+    return @(foreach ($r in (Rows "SELECT rating_id, rating_type, rating, votes FROM $Db.rating WHERE media_type = '$MediaType' AND media_id = $Id ORDER BY rating_type" @('id', 'type', 'rating', 'votes'))) {
+            $v = ConvertTo-Num $r.rating
+            [pscustomobject]@{ source = $(if ($script:RatingNames[$r.type]) { $script:RatingNames[$r.type] } else { $r.type }); type = $r.type
+                               rating = $(if ($null -ne $v) { [math]::Round($v, 1) } else { $null }); votes = [long](ConvertTo-Num $r.votes); default = ($r.id -eq $DefaultId) } })
 }
 
 function Get-TitleArt([string]$Db, [string]$MediaType, [int]$Id) {
@@ -89,10 +89,10 @@ function Get-TitleArt([string]$Db, [string]$MediaType, [int]$Id) {
 }
 
 function Get-TitleCast([string]$Db, [string]$MediaType, [int]$Id) {
-    return @(Rows ("SELECT a.name, IFNULL(l.role, ''), IFNULL(t.url, '') FROM $Db.actor_link l JOIN $Db.actor a ON a.actor_id = l.actor_id " +
+    return @(foreach ($r in (Rows ("SELECT a.name, IFNULL(l.role, ''), IFNULL(t.url, '') FROM $Db.actor_link l JOIN $Db.actor a ON a.actor_id = l.actor_id " +
                    "LEFT JOIN $Db.art t ON t.media_id = a.actor_id AND t.media_type = 'actor' AND t.type = 'thumb' " +
-                   "WHERE l.media_type = '$MediaType' AND l.media_id = $Id ORDER BY l.cast_order LIMIT 12") @('name', 'role', 'thumb') |
-        ForEach-Object { [pscustomobject]@{ name = $_.name; role = $_.role; thumb = (Convert-ArtUrl $_.thumb 'w185') } })
+                   "WHERE l.media_type = '$MediaType' AND l.media_id = $Id ORDER BY l.cast_order LIMIT 12") @('name', 'role', 'thumb'))) {
+            [pscustomobject]@{ name = $r.name; role = $r.role; thumb = (Convert-ArtUrl $r.thumb 'w185') } })
 }
 
 # Plot and tagline can hold line breaks and tabs, which would split the CLI output into wrong rows.
@@ -118,7 +118,7 @@ function Get-TitleDetail([string]$Kind, [int]$Id) {
             trailer = (Convert-TrailerUrl $m.trailer)
             poster = (Convert-ArtUrl $art['poster'] 'w342'); fanart = (Convert-ArtUrl $art['fanart'] 'w1280'); logo = (Convert-ArtUrl $art['clearlogo'] 'w300')
             ratings = @(Get-TitleRatings $db 'movie' $Id $m.rating_id)
-            ids = @(Rows "SELECT type, value FROM $db.uniqueid WHERE media_type = 'movie' AND media_id = $Id" @('type', 'value'))
+            ids = @(foreach ($r in (Rows "SELECT type, value FROM $db.uniqueid WHERE media_type = 'movie' AND media_id = $Id" @('type', 'value'))) { $r })
             cast = @(Get-TitleCast $db 'movie' $Id)
         }
     }
@@ -135,10 +135,10 @@ function Get-TitleDetail([string]$Kind, [int]$Id) {
             trailer = (Convert-TrailerUrl $s.trailer)
             poster = (Convert-ArtUrl $art['poster'] 'w342'); fanart = (Convert-ArtUrl $art['fanart'] 'w1280'); logo = (Convert-ArtUrl $art['clearlogo'] 'w300')
             ratings = @(Get-TitleRatings $db 'tvshow' $Id $s.rating_id)
-            ids = @(Rows "SELECT type, value FROM $db.uniqueid WHERE media_type = 'tvshow' AND media_id = $Id" @('type', 'value'))
+            ids = @(foreach ($r in (Rows "SELECT type, value FROM $db.uniqueid WHERE media_type = 'tvshow' AND media_id = $Id" @('type', 'value'))) { $r })
             cast = @(Get-TitleCast $db 'tvshow' $Id)
-            seasons = @(Rows ("SELECT c12, COUNT(*), SUM(IFNULL(playCount, 0) > 0) FROM $db.episode_view WHERE idShow = $Id " +
-                              "GROUP BY c12 ORDER BY CAST(c12 AS UNSIGNED)") @('season', 'episodes', 'watched'))
+            seasons = @(foreach ($r in (Rows ("SELECT c12, COUNT(*), SUM(IFNULL(playCount, 0) > 0) FROM $db.episode_view WHERE idShow = $Id " +
+                              "GROUP BY c12 ORDER BY CAST(c12 AS UNSIGNED)") @('season', 'episodes', 'watched'))) { $r })
         }
     }
     throw 'Unknown kind'
@@ -490,8 +490,11 @@ function Update-BlockedTrailers([string]$Kind, [int]$MaxChecks = 60, [int]$MaxRe
     $k = $script:TrailerKinds[$Kind]
     $db = Get-VideoDb
     if (-not $db -or $k.schemas -notcontains $db.ToLower() -or -not (Get-DashConfig).tmdb.key -or -not (Test-TrailerTable $k.choices)) { return 0 }
-    $titles = @(Rows "SELECT $($k.id), $($k.col) FROM $db.$($k.table) WHERE $($k.col) LIKE '%youtube%'" @('id', 'trailer') |
-        ForEach-Object { [pscustomobject]@{ id = [int]$_.id; key = (Get-YouTubeKey $_.trailer) } } | Where-Object { $_.key })
+    # foreach, not a pipe: Rows gives the whole list as one object.
+    $titles = @(foreach ($r in (Rows "SELECT $($k.id), $($k.col) FROM $db.$($k.table) WHERE $($k.col) LIKE '%youtube%'" @('id', 'trailer'))) {
+        $key = Get-YouTubeKey $r.trailer
+        if ($key) { [pscustomobject]@{ id = [int]$r.id; key = $key } }
+    })
     if (-not $titles.Count) { return 0 }
     $country = Get-YouTubeCountry
     if (-not $country) { return 0 }
@@ -531,7 +534,7 @@ function Get-TrailerOptions([string]$Kind, [int]$Id) {
     if (-not $k) { throw 'Unknown kind' }
     $db = Get-VideoDb
     if (-not $db) { throw 'No library database yet' }
-    $m = @(Rows "SELECT IFNULL($($k.col), '') FROM $db.$($k.table) WHERE $($k.id) = $Id" @('trailer'))
+    $m = Rows "SELECT IFNULL($($k.col), '') FROM $db.$($k.table) WHERE $($k.id) = $Id" @('trailer')
     if (-not $m) { throw "This $($k.name) is no longer in the library" }
     $current = Get-YouTubeKey $m[0].trailer
     if (-not (Get-DashConfig).tmdb.key) {
@@ -581,8 +584,8 @@ function Set-TitleTrailer([string]$Kind, [int]$Id, [string]$Key, [string]$By = '
     if (-not $db) { throw 'No library database yet' }
     if ($k.schemas -notcontains $db.ToLower()) { throw "Choosing trailers is not ready for this Kodi version ($db): nothing was changed." }
     $year, $file = $(if ($Kind -eq 'tvshow') { 'c05', "''" } else { 'premiered', "IFNULL(strFileName, '')" })
-    $m = @(Rows ("SELECT c00, IFNULL(LEFT($year, 4), ''), IFNULL($($k.col), ''), IFNULL(strPath, ''), $file " +
-                 "FROM $db.$($k.table)_view WHERE $($k.id) = $Id") @('title', 'year', 'trailer', 'path', 'file'))
+    $m = Rows ("SELECT c00, IFNULL(LEFT($year, 4), ''), IFNULL($($k.col), ''), IFNULL(strPath, ''), $file " +
+                 "FROM $db.$($k.table)_view WHERE $($k.id) = $Id") @('title', 'year', 'trailer', 'path', 'file')
     if (-not $m) { throw "This $($k.name) is no longer in the library" }
     $m = $m[0]
     $path = Format-TrailerPath $Key $m.trailer

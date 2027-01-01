@@ -241,6 +241,36 @@ Write-DashLog 'stopped: test'
 if (-not (Select-String -Path (Join-Path $tmp 'dashboard.log') -Pattern 'PC  stopped: test' -Quiet)) { Write-Host 'FAIL Write-DashLog'; $fail++ }
 $script:KslRoot = $keepRoot
 Write-Host 'checked library media'
+# ---------------------------------------------------------------- title details
+# Rows and Q give the whole list as ONE object: piped, or inside @(), several rows became one (a cast of one person with
+# every name, ratings without a value). No script may read them that way.
+foreach ($file in Get-ChildItem (Join-Path $repo 'pc\*.ps1')) {
+    $tree = [System.Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$null, [ref]$null)
+    foreach ($c in $tree.FindAll({ param($n) $n -is [System.Management.Automation.Language.CommandAst] -and @('Rows', 'Q', 'Invoke-MariaQuery') -contains $n.GetCommandName() }, $true)) {
+        $line = $c.Parent
+        $piped = $line.PipelineElements.Count -gt 1 -and $line.PipelineElements[1].Extent.Text -ne 'Out-Null'
+        if ($piped -or $line.Parent.Parent -is [System.Management.Automation.Language.ArrayExpressionAst]) { Write-Host "FAIL $($file.Name):$($c.Extent.StartLineNumber) reads the rows as one object"; $fail++ }
+    }
+}
+& {
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match 'FROM \w+\.rating ') { return ,@(@('1', 'imdb', '6.14', '1200'), @('2', 'themoviedb', '5.9', '50')) }
+        if ($Sql -match 'actor_link') { return ,@(@('Ann', 'A', ''), @('Bob', 'B', 'https://image.tmdb.org/t/p/original/b.jpg')) }
+        if ($Sql -match 'FROM \w+\.uniqueid ') { return ,@(@('imdb', 'tt1'), @('tmdb', '77')) }
+        if ($Sql -match 'episode_view') { return ,@(@('1', '8', '8'), @('2', '6', '0')) }
+        if ($Sql -match 'FROM \w+\.movie_view') { return ,@(,@('One', '', '', '2020', '60', '', '', '', '0', '', '', '0', '0', '', '', '1', '')) }
+        if ($Sql -match 'FROM \w+\.tvshow_view') { return ,@(,@('Show', '', '2020', '', '', '14', '8', '2', '', '', '', '1', '')) }
+        return ,@()
+    }
+    foreach ($kind in 'movie', 'tvshow') {
+        $t = Get-TitleDetail $kind 5
+        $got = "$(($t.ratings | ForEach-Object { "$($_.source) $(Format-Num $_.rating) $($_.votes) $($_.default)" }) -join ';')|$(($t.cast | ForEach-Object { "$($_.name) $($_.role) $($_.thumb)" }) -join ';')|$(($t.ids | ForEach-Object { "$($_.type) $($_.value)" }) -join ';')"
+        if ($got -ne 'IMDb 6.1 1200 True;TMDB 5.9 50 False|Ann A ;Bob B https://image.tmdb.org/t/p/w185/b.jpg|imdb tt1;tmdb 77') { Write-Host "FAIL details of a $kind with two of each: $got"; $script:fail++ }
+    }
+    if ((($t.seasons | ForEach-Object { "$($_.season):$($_.watched)/$($_.episodes)" }) -join ';') -ne '1:8/8;2:0/6') { Write-Host "FAIL seasons: $($t.seasons | ConvertTo-Json -Compress)"; $script:fail++ }
+}
+Write-Host 'checked title details'
 # ---------------------------------------------------------------- trailers
 foreach ($t in @(@('plugin://plugin.video.youtube/play/?video_id=m08TxIsFTRI', 'm08TxIsFTRI'), @('plugin://plugin.video.youtube/?action=play_video&videoid=KzZf7EJ3W9s', 'KzZf7EJ3W9s'),
                  @('https://www.youtube.com/watch?v=mHC6FzMhBeI', 'mHC6FzMhBeI'), @('https://youtu.be/x1yfGmXWvS8', 'x1yfGmXWvS8'), @('', $null), @('/movies/trailer.mkv', $null))) {
@@ -345,7 +375,7 @@ if ((Restore-ChosenTrailers 'tvshow') -ne 0) { Write-Host 'FAIL Restore-ChosenTr
         if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
         if ($Sql -match '^SHOW TABLES') { return ,@(,@('x')) }
         if ($Sql -match '^SELECT chosen_by') { if ($script:bl.by) { return ,@(,@($script:bl.by)) }; return ,@() }
-        if ($Sql -match '^SELECT (idMovie|idShow), (c19|c16) FROM') { return ,@(,@('5', "plugin://plugin.video.youtube/play/?video_id=$($script:bl.trailer)")) }
+        if ($Sql -match '^SELECT (idMovie|idShow), (c19|c16) FROM') { return ,@(@('5', "plugin://plugin.video.youtube/play/?video_id=$($script:bl.trailer)"), @('6', 'plugin://plugin.video.youtube/play/?video_id=ccccccccccc')) }
         if ($Sql -match '^SELECT type, value FROM') { return ,@(,@('tmdb', '77')) }
         if ($Sql -match '^SELECT c00, ') { return ,@(,@('One', '2020', "plugin://plugin.video.youtube/play/?video_id=$($script:bl.trailer)", 'nfs://pc/x/MEDIA/MOVIES/None/', 'None.mkv')) }
         return ,@()

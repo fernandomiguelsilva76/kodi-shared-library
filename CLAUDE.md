@@ -166,7 +166,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
      que o verifica; foi isto que partiu a 1.5.1.
 5. **Resultados de `Q` / `Invoke-MariaQuery`.** A função devolve todas as linhas como **um único objeto**. Usar
    `foreach ($r in (Q ...))` ou `$x = Q ...`; nunca `Q ... | ForEach-Object` nem `@(Q ...)`, que só veem a primeira
-   linha. Foi a causa do erro do Refresh ratings na 1.5.9.
+   linha. Foi a causa do erro do Refresh ratings na 1.5.9. O mesmo vale para `Rows`: nunca `Rows ... | ...` nem `@(Rows ...)`.
+   Foi a causa do elenco e das notas juntos numa só entrada, e de a troca de trailers bloqueados da 1.5.93 falhar; um teste
+   procura agora estes casos em todos os `.ps1`.
 6. **PowerShell 5.1** (é o que corre no PC do utilizador):
    - números em SQL com cultura invariante (`Format-Num`), porque o Windows em português usa vírgula;
    - caminhos comparados na forma completa dos dois lados (nomes 8.3);
