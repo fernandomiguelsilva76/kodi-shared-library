@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.94 (add-on 1.5.93, setup 1.5.94).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.95 (add-on e setup 1.5.95).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -289,10 +289,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     - O país e a lista de países de cada vídeo vêm de pedidos ao YouTube sem chave e não oficiais. Sem resposta, ou sem lista,
       o vídeo conta como "não se sabe" e nada muda. O `playabilityStatus` dessa resposta não serve (diz UNPLAYABLE em vídeos bons).
     - O que o YouTube respondeu fica 7 dias em `youtube-countries.json`, na pasta só de administradores.
+    - **Search YouTube** (1.5.95, `search_options` na TV, `Find-YouTubeTrailers` no PC, as mesmas regras): só por escolha do
+      utilizador, nunca automático, porque a pesquisa também traz outros filmes. Primeiro os que têm o título no nome.
 
 ## Pendentes
 
-- **Trailers bloqueados (1.5.93):** por confirmar com o MariaDB real e numa TV. Primeiro caso: "The Cycle (2026)". A consulta ao
+- **Trailers bloqueados (1.5.93 a 1.5.95) e Search YouTube:** por confirmar com o MariaDB real e numa TV. Primeiro caso: "The Cycle (2026)". A consulta ao
   YouTube foi testada a sério no PC.
 
 - **Trailers das séries (1.5.91):** por confirmar com o MariaDB, o TMDB e o Kodi reais (só testado com respostas

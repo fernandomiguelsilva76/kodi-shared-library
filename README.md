@@ -157,6 +157,8 @@ Trailers that do not play in your country (setup and add-on 1.5.93): both lists 
 Kodi's scraper picked is blocked, the PC agent replaces it with the first of the list that plays, for every TV, also for
 titles already in the library; a trailer you chose is never replaced. It asks YouTube without a key, in a way that is not
 an official API: if that stops working, nothing is marked or replaced.
+*Search YouTube* (setup and add-on 1.5.95), in both lists, finds trailers TMDB does not have; it is offered first when none
+of TMDB's plays in your country. You always choose, with a preview: a search also finds other videos.
 
 **Fixing a TV show** (setup and add-on 1.5.84; file by file since 1.5.85; needs the TMDB key): when a show has the wrong name, or episodes are
 missing or have the wrong number, open its details and choose *Fix match*. Pick the right series (it searches TMDB) and

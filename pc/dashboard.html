@@ -1760,28 +1760,35 @@ async function openTitle(key) {
 }
 /* ---------- trailer picker (in the title's details) ---------- */
 const LANGS = {en: 'English', pt: 'Portuguese', es: 'Spanish', fr: 'French', de: 'German', it: 'Italian'};
-async function loadTrailers(kind, id) {
-  const box = $('#trPick');
-  box.innerHTML = '<p class="muted">Looking for trailers…</p>';
+async function loadTrailers(kind, id, from = 'tmdb') {
+  const box = $('#trPick'), yt = from === 'youtube';
+  box.dataset.from = from;
+  box.innerHTML = `<p class="muted" role="status">${yt ? 'Searching YouTube…' : 'Looking for trailers…'}</p>`;
+  const other = main => `<button class="btn sm${main ? ' primary' : ''}" data-trfrom="${yt ? 'tmdb' : 'youtube'}">${yt ? 'Back to TMDB’s list' : 'Search YouTube'}</button>`;
+  const say = (text, main) => `<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:12px 0"><span class="muted">${esc(text)}</span>${other(main)}</div>`;
   let r;
-  try { r = await api(`/api/trailers?kind=${kind}&id=${id}`); if (r.ok === false) throw new Error(r.message); }
-  catch (e) { box.innerHTML = `<p class="muted">Could not get the trailers: ${esc(e.message)}</p>`; return; }
+  try { r = await api(`/api/trailers?kind=${kind}&id=${id}${yt ? '&from=youtube' : ''}`); if (r.ok === false) throw new Error(r.message); }
+  catch (e) { box.innerHTML = say('Could not get the trailers: ' + e.message); return; }
   const opts = [].concat(r.options || []);
-  if (!r.ready || !opts.length) { box.innerHTML = `<p class="muted">${esc(r.message || `TMDB has no YouTube trailers for this ${kind === 'movie' ? 'movie' : 'TV show'}.`)}</p>`; return; }
-  box.innerHTML = `<div id="trPreview" style="margin:12px 0"></div><div class="trlist">` + opts.map(o => `
+  if (!r.ready || !opts.length) { box.innerHTML = say(r.message || `TMDB has no YouTube trailers for this ${kind === 'movie' ? 'movie' : 'TV show'}.`, !yt); return; }
+  const nonePlays = opts.every(o => o.blocked);
+  box.innerHTML = (yt ? say('From a YouTube search. Preview it before you choose: a search also finds other videos.')
+                      : nonePlays ? say(`None of TMDB’s trailers plays in ${r.country || 'your country'}.`, true) : '') +
+    `<div id="trPreview" style="margin:12px 0"></div><div class="trlist">` + opts.map(o => `
     <div class="tr${o.current ? ' cur' : ''}">
       <button class="trthumb" data-preview="${esc(o.key)}" aria-label="Preview ${esc(o.name)}"><img src="https://i.ytimg.com/vi/${esc(o.key)}/mqdefault.jpg" alt="" loading="lazy"><span>&#9654;</span></button>
       <div style="min-width:0;flex:1"><div class="strong" style="overflow:hidden;text-overflow:ellipsis">${esc(o.name)}</div>
-        <div class="muted" style="font-size:12px">${[o.type, LANGS[o.lang] || o.lang, o.size ? o.size + 'p' : '', o.published].filter(Boolean).map(esc).join(' · ')}</div>
-        <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${o.official ? '<span class="badge ok">Official</span>' : '<span class="badge">Not official</span>'}
+        <div class="muted" style="font-size:12px">${(yt ? [o.channel, o.length, o.published] : [o.type, LANGS[o.lang] || o.lang, o.size ? o.size + 'p' : '', o.published]).filter(Boolean).map(esc).join(' · ')}</div>
+        <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${yt ? '' : o.official ? '<span class="badge ok">Official</span>' : '<span class="badge">Not official</span>'}
           ${o.blocked ? `<span class="badge warn">Not available in ${esc(r.country || 'your country')}</span>` : ''}
           ${o.current ? '<span class="badge brand">In use</span>' : `<button class="btn sm${o.blocked ? '' : ' primary'}" data-use="${esc(o.key)}">Use this</button>`}</div></div>
-    </div>`).join('') + '</div>';
+    </div>`).join('') + '</div>' + (yt || nonePlays ? '' : say('Not here?'));
 }
 document.addEventListener('click', e => {
-  const b = e.target.closest('#trChoose, [data-preview], [data-use]');
+  const b = e.target.closest('#trChoose, [data-trfrom], [data-preview], [data-use]');
   if (!b || !b.closest('#detailDlg')) return;
   if (b.id === 'trChoose') { b.hidden = true; loadTrailers(b.dataset.kind, b.dataset.id); return; }
+  if (b.dataset.trfrom) { const {kind, id} = $('#trChoose').dataset; loadTrailers(kind, id, b.dataset.trfrom).then(() => $('#trPick [data-trfrom]')?.focus()); return; }
   if (b.dataset.preview) {
     $('#trPreview').innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${encodeURIComponent(b.dataset.preview)}?autoplay=1&rel=0" title="Trailer preview"
       allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen style="width:100%;aspect-ratio:16/9;border:0;border-radius:10px;background:#000"></iframe>`;
@@ -1789,8 +1796,8 @@ document.addEventListener('click', e => {
     return;
   }
   if (b.dataset.use) {
-    const {kind, id} = $('#trChoose').dataset;
-    act(b, '/api/trailer/set', {kind, id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle(kind + ':' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(kind, id); }); });
+    const {kind, id} = $('#trChoose').dataset, from = $('#trPick').dataset.from;
+    act(b, '/api/trailer/set', {kind, id: +id, key: b.dataset.use}, r => { if (r.ok) openTitle(kind + ':' + id).then(() => { $('#trChoose').hidden = true; loadTrailers(kind, id, from); }); });
   }
 });
 /* ---------- fix match (in the TV show details) ---------- */

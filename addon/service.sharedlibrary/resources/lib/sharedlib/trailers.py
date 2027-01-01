@@ -7,6 +7,7 @@ The TMDB key is the one saved in the PC dashboard (Settings > TMDB and ratings),
 import json
 import re
 import threading
+import unicodedata
 
 try:  # Kodi's Python 3
     from urllib.parse import quote, urlencode
@@ -108,7 +109,47 @@ def mark_blocked(options, wait=8):
     return [o for o in options if not o.get('blocked')] + [o for o in options if o.get('blocked')]
 
 
+# -- searching YouTube, for the titles whose trailers on TMDB are all blocked or missing ------
+# The user always chooses: a search also brings other movies, reviews and recaps. Same rules as the PC dashboard.
+def _words(text):
+    plain = unicodedata.normalize('NFKD', text or '')
+    return ' %s ' % ' '.join(re.findall(r'\w+', ''.join(c for c in plain if not unicodedata.combining(c)).lower()))
+
+
+def _seconds(length):
+    total = 0
+    for part in (length or '').split(':'):
+        total = total * 60 + (int(part) if part.isdigit() else 0)
+    return total
+
+
+def search_options(name, current_key=None, limit=15):
+    """YouTube videos for "Title (year)", the ones with the title in their name first. Raises when YouTube fails."""
+    name = re.sub(r' \(\?\)$', '', name)
+    title = _words(re.sub(r' \(\d{4}\)$', '', name))
+    answer = json.loads(_youtube('/youtubei/v1/search?prettyPrint=false', {
+        'query': name + ' trailer', 'params': 'EgIQAQ==',     # videos only
+        'context': {'client': {'clientName': 'WEB', 'clientVersion': '2.20261201.00.00', 'hl': 'en'}}}, timeout=10))
+    found = []
+    for section in answer['contents']['twoColumnSearchResultsRenderer']['primaryContents']['sectionListRenderer']['contents']:
+        for item in (section.get('itemSectionRenderer') or {}).get('contents') or []:
+            v = item.get('videoRenderer') or {}
+            length = (v.get('lengthText') or {}).get('simpleText') or ''
+            if not YT_KEY.match(str(v.get('videoId') or '')) or not 15 <= _seconds(length) <= 600:
+                continue
+            label = ''.join(r.get('text', '') for r in (v.get('title') or {}).get('runs') or [])
+            owner = ''.join(r.get('text', '') for r in (v.get('ownerText') or {}).get('runs') or [])
+            found.append({'key': v['videoId'], 'name': label, 'channel': owner, 'length': length,
+                          'published': (v.get('publishedTimeText') or {}).get('simpleText') or '',
+                          'current': v['videoId'] == current_key})
+    found.sort(key=lambda o: title not in _words(o['name']))
+    return found[:limit]
+
+
 def describe(o):
+    if 'channel' in o:
+        parts = ['Not available in %s' % o['blocked'] if o.get('blocked') else '', o['channel'], o['length'], o['published']]
+        return '  |  '.join(p for p in parts if p)
     parts = ['Not available in %s' % o['blocked'] if o.get('blocked') else '', o['type'], LANG_NAMES.get(o['lang'], o['lang']), '%dp' % o['size'] if o['size'] else '', o['published'],
              'official' if o['official'] else 'not official']
     return '  |  '.join(p for p in parts if p)

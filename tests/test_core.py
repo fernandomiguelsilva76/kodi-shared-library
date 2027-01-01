@@ -630,6 +630,61 @@ class BlockedTrailerTests(unittest.TestCase):
         self.assertEqual(self.t.mark_blocked([]), [])
 
 
+class SearchTrailerTests(ShowTrailerTests):
+    """Choose trailer > Search YouTube, through the same screens (inherits the ones of TMDB's list)."""
+    @staticmethod
+    def _answer(*videos):
+        return json.dumps({'contents': {'twoColumnSearchResultsRenderer': {'primaryContents': {'sectionListRenderer': {'contents': [
+            {'itemSectionRenderer': {'contents': [{'adSlotRenderer': {}}] + [{'videoRenderer': {
+                'videoId': key, 'title': {'runs': [{'text': name}]}, 'ownerText': {'runs': [{'text': 'IGN'}]},
+                'lengthText': {'simpleText': length}, 'publishedTimeText': {'simpleText': '3 months ago'}}} for key, name, length in videos]}},
+            {'continuationItemRenderer': {}}]}}}}})
+
+    def setUp(self):
+        ShowTrailerTests.setUp(self)
+        self.asked = []
+        self.answers = {
+            'The Cycle (2026)': [('aaaaaaaaaaa', 'The Circle | Official Trailer', '0:41'), ('bbbbbbbbbbb', 'THE CYCLE review', '26:10'),
+                                 ('ccccccccccc', 'THE CYCLE Official Trailer (2026)', '2:31')],
+            'It (2017)': [('ddddddddddd', 'Wait for it', '1:00'), ('eeeeeeeeeee', 'Italy by train', '2:00'), ('fffffffffff', 'IT - Official Trailer 1', '2:24')],
+            u'Am\u00e9lie (2001)': [('ggggggggggg', 'Another film', '1:00'), ('hhhhhhhhhhh', 'AMELIE | Official Trailer', '1:11')],
+            'Nothing': []}
+
+        def youtube(path, body=None, timeout=5):
+            self.asked.append(body['query'])
+            return self._answer(*self.answers[body['query'][:-len(' trailer')]])
+        self._set(self.trailers, '_youtube', youtube)
+
+    def test_the_right_title_first_for_several_titles(self):
+        for name, keys in (('The Cycle (2026)', 'ca'), ('It (2017)', 'dfe'), (u'Am\u00e9lie (2001)', 'hg'), ('Nothing (?)', '')):
+            self.assertEqual(''.join(o['key'][0] for o in self.trailers.search_options(name)), keys, name)
+        o = self.trailers.search_options('The Cycle (2026)', 'ccccccccccc')[0]
+        self.assertTrue(o['current'])
+        self.assertEqual(self.trailers.describe(o), 'IGN  |  2:31  |  3 months ago')
+        self.assertEqual(self.trailers.describe(dict(o, blocked='Portugal')), 'Not available in Portugal  |  IGN  |  2:31  |  3 months ago')
+
+    def test_search_choose_and_save(self):
+        self.answers["Grey's (2005)"] = [('iiiiiiiiiii', "Grey's trailer", '1:00')]
+        self.picks[:] = [1, 0, 1]         # after TMDB's only one: Search YouTube > the first > use it
+        self.assertTrue(self.actions.choose_show_trailer(7))
+        self.assertIn("VALUES ('1416', 'iiiiiiiiiii', 'SALA'", self.conn.wrote()[0])
+
+    def test_search_comes_first_when_nothing_plays_and_can_go_back(self):
+        self.answers["Grey's (2005)"] = [('iiiiiiiiiii', "Grey's trailer", '1:00')]
+        for listed in ([], [dict(self.trailers.select_options([self._video('m08TxIsFTRI')])[0], blocked='Portugal')]):
+            self._set(self.trailers, 'show_options_for', lambda key, tmdb, cur, listed=listed: listed)
+            self.asked[:] = []
+            self.picks[:] = [0, 1, -1]    # Search YouTube (first) > Back to TMDB's list (last) > leave
+            self.assertFalse(self.actions.choose_show_trailer(7))
+            self.assertEqual(self.asked, ["Grey's (2005) trailer"])
+        self.assertEqual(self.conn.wrote(), [])
+
+    def test_a_failed_search_says_so_and_keeps_the_list(self):
+        self.picks[:] = [1, -1]           # no answer prepared for this title: the search fails
+        self.assertFalse(self.actions.choose_show_trailer(7))
+        self.assertIn('Could not search YouTube', self.said[-1])
+
+
 class ShowTrailerTmdbTests(unittest.TestCase):
     def setUp(self):
         from sharedlib import trailers

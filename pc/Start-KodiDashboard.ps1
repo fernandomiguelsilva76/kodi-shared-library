@@ -730,6 +730,7 @@ function Get-Data([string]$Path, $Req) {
         '/api/trailers' {
             $kind = $(if ($q['kind']) { $q['kind'] } else { 'movie' }); $id = 0
             if ($ReadOnlyServer -or $kind -notin @('movie', 'tvshow') -or -not [int]::TryParse("$($q['id'])", [ref]$id) -or $id -le 0) { return $NotFound }
+            if ($q['from'] -eq 'youtube') { return $(if ($Demo) { Get-DemoTrailerSearch } else { Find-YouTubeTrailers $kind $id }) }
             return $(if ($Demo) { Get-DemoTrailers } else { Get-TrailerOptions $kind $id })
         }
         # Fix match (TV shows): what the library has, the search, the episode orders, and how a request is going.

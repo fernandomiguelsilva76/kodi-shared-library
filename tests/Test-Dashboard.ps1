@@ -413,6 +413,28 @@ if ((Restore-ChosenTrailers 'tvshow') -ne 0) { Write-Host 'FAIL Restore-ChosenTr
     $script:bl.country = 'PT'
     $list = @(Set-BlockedOptions @('aaaaaaaaaaa', 'ddddddddddd', 'ccccccccccc' | ForEach-Object { [pscustomobject]@{ key = $_ } }))
     if (($list | ForEach-Object { "$($_.key[0])$([int]$_.blocked)" }) -join ',' -ne 'd0,c0,a1') { Write-Host "FAIL blocked trailers in the list: $($list | ConvertTo-Json -Compress)"; $script:fail++ }
+    # Searching YouTube: several titles; the ones with the title in their name first, no reviews of half an hour.
+    function New-Video([string]$Key, [string]$Name, [string]$Length) {
+        [pscustomobject]@{ videoRenderer = [pscustomobject]@{ videoId = $Key; title = [pscustomobject]@{ runs = @([pscustomobject]@{ text = $Name }) }; ownerText = [pscustomobject]@{ runs = @([pscustomobject]@{ text = 'IGN' }) }
+            lengthText = [pscustomobject]@{ simpleText = $Length }; publishedTimeText = [pscustomobject]@{ simpleText = '3 months ago' } } }
+    }
+    function New-Answer($Videos) { [pscustomobject]@{ contents = [pscustomobject]@{ twoColumnSearchResultsRenderer = [pscustomobject]@{ primaryContents = [pscustomobject]@{ sectionListRenderer = [pscustomobject]@{
+        contents = @([pscustomobject]@{ itemSectionRenderer = [pscustomobject]@{ contents = @([pscustomobject]@{ adSlotRenderer = 1 }) + @($Videos) } }, [pscustomobject]@{ continuationItemRenderer = 1 }) } } } } } }
+    $amelie = "Am$([char]0xE9)lie"
+    foreach ($case in @(@('The Cycle', @((New-Video 'aaaaaaaaaaa' 'The Circle | Official Trailer' '0:41'), (New-Video 'bbbbbbbbbbb' 'THE CYCLE review' '26:10'), (New-Video 'ccccccccccc' 'THE CYCLE Official Trailer (2026)' '2:31')), 'ca'),
+                        @('It', @((New-Video 'ddddddddddd' 'Wait for it' '1:00'), (New-Video 'eeeeeeeeeee' 'Italy by train' '2:00'), (New-Video 'fffffffffff' 'IT - Official Trailer 1' '2:24')), 'dfe'),
+                        @($amelie, @((New-Video 'ggggggggggg' 'Another film' '1:00'), (New-Video 'hhhhhhhhhhh' 'AMELIE | Official Trailer' '1:11')), 'hg'), @('Nothing', @(), ''))) {
+        $got = (@(Select-SearchOptions (New-Answer $case[1]) $case[0] '') | ForEach-Object { $_.key[0] }) -join ''
+        if ($got -ne $case[2]) { Write-Host "FAIL YouTube search for $($case[0]): $got"; $script:fail++ }
+    }
+    function Invoke-YouTubeSearch([string]$Query) { $script:bl.query = $Query; if ($script:bl.down) { throw 'no network' }; New-Answer @((New-Video 'aaaaaaaaaaa' 'One trailer' '1:00'), (New-Video 'ccccccccccc' 'One | Trailer' '2:00')) }
+    foreach ($kind in 'movie', 'tvshow') {
+        $r = Find-YouTubeTrailers $kind 5
+        $got = ($r.options | ForEach-Object { "$($_.key[0])$([int]$_.blocked)$([int]$_.current) $($_.channel) $($_.length)" }) -join ';'
+        if ($script:bl.query -ne 'One (2020) trailer' -or $got -ne 'c00 IGN 2:00;a11 IGN 1:00' -or $r.country -ne 'Portugal') { Write-Host "FAIL Find-YouTubeTrailers ${kind}: $($script:bl.query) -> $got"; $script:fail++ }
+    }
+    $script:bl.down = $true
+    try { Find-YouTubeTrailers 'movie' 5 | Out-Null; Write-Host 'FAIL a failed YouTube search was not reported'; $script:fail++ } catch { if ("$_" -notmatch 'did not answer') { Write-Host "FAIL search error: $_"; $script:fail++ } }
     if (@(Set-BlockedOptions @()).Count -ne 0) { Write-Host 'FAIL empty trailer list'; $script:fail++ }
 }
 Write-Host 'checked trailers'

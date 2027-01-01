@@ -562,8 +562,22 @@ def _preview(path):
     xbmc.sleep(300)
 
 
+def _search_trailers(name, current):
+    """What YouTube finds for the title, or [] after saying why."""
+    xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
+    try:
+        found, problem = trailers.mark_blocked(trailers.search_options(name, current)), 'YouTube found no trailers for %s.' % name
+    except Exception as e:
+        found, problem = [], 'Could not search YouTube. Try again later. (%s)' % e
+    finally:
+        xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
+    if not found:
+        kodi.ok(problem)
+    return found
+
+
 def _choose_trailer(conn, name, uniqueid, current_path, find_id, find_options, save):
-    """Lists the YouTube trailers TMDB has for the title, with a preview; save(tmdb id, video key, path) keeps the
+    """Lists the YouTube trailers TMDB has for the title (or what a YouTube search finds), with a preview; save(tmdb id, video key, path) keeps the
     chosen one. True when one was saved."""
     key = server.tmdb_key(conn)
     if not key:
@@ -583,15 +597,29 @@ def _choose_trailer(conn, name, uniqueid, current_path, find_id, find_options, s
     if not tmdb:
         kodi.ok('%s has no TMDB or IMDb id in the library, so its trailers cannot be looked up.' % name)
         return False
-    if not opts:
-        kodi.ok('TMDB has no YouTube trailers for %s.' % name)
-        return False
+    from_tmdb, searching = opts, False
     while True:
+        other = (("Back to TMDB's list", '', 'DefaultFolderBack.png', 'tmdb') if searching else
+                 ('Search YouTube', 'For a trailer TMDB does not have. Check that it is the right one: a search also finds other videos',
+                  'DefaultAddonsSearch.png', 'search'))
         rows = [(o['name'] + ('  ' + _c(GREEN, '(in use)') if o['current'] else ''), trailers.describe(o),
                  'DefaultVideo.png', o, 'https://i.ytimg.com/vi/%s/mqdefault.jpg' % o['key']) for o in opts]
-        o = _pick('Trailer for %s' % name, rows)
+        none_plays = not any(not o.get('blocked') for o in opts)
+        rows = [other] + rows if none_plays else rows + [other]
+        heading = 'Trailer for %s' % name
+        if none_plays and not searching:
+            heading = ('TMDB\'s trailers do not play here: %s' if opts else 'TMDB has no trailers for %s') % name
+        o = _pick(heading, rows)
         if o is False:
             return False
+        if o == 'tmdb':
+            opts, searching = from_tmdb, False
+            continue
+        if o == 'search':
+            found = _search_trailers(name, current)
+            if found:
+                opts, searching = found, True
+            continue
         path = trailers.trailer_path(o['key'], current_path)
         choice = xbmcgui.Dialog().select(o['name'], ['Preview (full screen; stop to come back here)',
                                                      'Already in use' if o['current'] else 'Use this trailer on every TV'])

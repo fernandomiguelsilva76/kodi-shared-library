@@ -461,6 +461,49 @@ function Set-BlockedOptions($Options) {
     return @(@($Options | Where-Object { -not $_.blocked }) + @($Options | Where-Object { $_.blocked }))
 }
 
+# Searching YouTube, for the titles whose trailers on TMDB are all blocked or missing. The user always chooses: a search
+# also brings other movies, reviews and recaps. Same rules as the add-on (trailers.py).
+function ConvertTo-PlainWords([string]$Text) {
+    $plain = $Text.Normalize([Text.NormalizationForm]::FormKD) -replace '\p{M}', ''
+    return ' ' + (@([regex]::Matches($plain.ToLowerInvariant(), '\w+') | ForEach-Object { $_.Value }) -join ' ') + ' '
+}
+function Invoke-YouTubeSearch([string]$Query) {
+    $body = @{ query = $Query; params = 'EgIQAQ=='; context = @{ client = @{ clientName = 'WEB'; clientVersion = '2.20261201.00.00'; hl = 'en' } } } | ConvertTo-Json -Depth 5 -Compress
+    return Invoke-RestMethod -Uri 'https://www.youtube.com/youtubei/v1/search?prettyPrint=false' -Method Post -TimeoutSec 15 -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($body))
+}
+function Select-SearchOptions($Answer, [string]$Title, [string]$CurrentKey) {
+    $words = ConvertTo-PlainWords $Title
+    $found = @(foreach ($section in @($Answer.contents.twoColumnSearchResultsRenderer.primaryContents.sectionListRenderer.contents)) {
+        foreach ($item in @($section.itemSectionRenderer.contents)) {
+            $v = $item.videoRenderer
+            if (-not $v -or "$($v.videoId)" -notmatch $script:YtKey) { continue }
+            $length = "$($v.lengthText.simpleText)"; $seconds = 0
+            foreach ($part in $length.Split(':')) { $seconds = $seconds * 60 + (Int $part) }
+            if ($seconds -lt 15 -or $seconds -gt 600) { continue }
+            $name = @($v.title.runs | ForEach-Object { $_.text }) -join ''
+            [pscustomobject]@{ key = "$($v.videoId)"; name = $name; channel = (@($v.ownerText.runs | ForEach-Object { $_.text }) -join ''); length = $length
+                               published = "$($v.publishedTimeText.simpleText)"; current = ($v.videoId -eq $CurrentKey); match = (ConvertTo-PlainWords $name).Contains($words) }
+        }
+    })
+    # The ones with the title in their name first, in YouTube's order.
+    return @(@($found | Where-Object { $_.match }) + @($found | Where-Object { -not $_.match }) | Select-Object -First 15 -Property * -ExcludeProperty match)
+}
+function Find-YouTubeTrailers([string]$Kind, [int]$Id) {
+    $k = $script:TrailerKinds[$Kind]
+    if (-not $k) { throw 'Unknown kind' }
+    $db = Get-VideoDb
+    if (-not $db) { throw 'No library database yet' }
+    $year = $(if ($Kind -eq 'tvshow') { 'c05' } else { 'premiered' })
+    $m = Rows "SELECT c00, IFNULL(LEFT($year, 4), ''), IFNULL($($k.col), '') FROM $db.$($k.table)_view WHERE $($k.id) = $Id" @('title', 'year', 'trailer')
+    if (-not $m) { throw "This $($k.name) is no longer in the library" }
+    $current = Get-YouTubeKey $m[0].trailer
+    try { $answer = Invoke-YouTubeSearch ("$($m[0].title)$(if ($m[0].year) { " ($($m[0].year))" }) trailer") }
+    catch { throw "YouTube did not answer the search. Try again later. ($($_.Exception.Message))" }
+    $options = @(Set-BlockedOptions (Select-SearchOptions $answer $m[0].title $current))
+    return [ordered]@{ ready = $true; current = $current; options = $options; country = (Get-CountryName $script:YouTubeCountry)
+                       message = $(if ($options.Count) { '' } else { "YouTube found no trailers for this $($k.name)." }) }
+}
+
 # PC agent: Kodi's scraper takes the first trailer TMDB has, even one that does not play in this country. Each of
 # those is replaced by the first of the list that does, for every TV. A trailer the user chose is never replaced.
 # What YouTube said is kept in a file for a week (a day when there was nothing to replace it with).
@@ -669,6 +712,13 @@ function Restore-ChosenTrailers([string]$Kind = 'movie') {
     }
     if ($fixed) { Add-Activity $bin $cnf 'trailer' "Chosen trailer put back on $fixed $($k.name)(s) after a library refresh" 'PC agent' }
     return $fixed
+}
+
+function Get-DemoTrailerSearch {
+    $v = @(@('m08TxIsFTRI', 'Project Hail Mary - Official Trailer', 'Amazon MGM Studios', '2:59', '1 year ago'), @('P0XN3-n-2Lo', 'Project Hail Mary | Final Trailer', 'Amazon MGM Studios', '2:44', '10 months ago'),
+           @('QurZzARCihA', 'Honest Trailers | Project Hail Mary', 'Screen Junkies', '8:03', '7 months ago')) |
+         ForEach-Object { [pscustomobject]@{ key = $_[0]; name = $_[1]; channel = $_[2]; length = $_[3]; published = $_[4]; current = $false; blocked = $false } }
+    return [ordered]@{ ready = $true; current = 'mHC6FzMhBeI'; options = @($v); country = 'Portugal'; message = '' }
 }
 
 function Get-DemoTrailers {
