@@ -13,6 +13,7 @@
   - Once a week, refreshes the ratings in the library from Radarr / TMDB (if connected in the PC dashboard).
   - Puts back the trailers chosen on a TV or in the PC dashboard if a library refresh replaced them (and writes
     them to the title's .nfo); shares the TMDB key with the TVs.
+  - Replaces the trailers Kodi's scraper chose that do not play in this country (never one the user chose).
   Everything a TV sends is validated here; restoring is only possible on the PC.
 #>
 [CmdletBinding()]
@@ -129,6 +130,12 @@ try {
     catch { Log "trailer check failed: $($_.Exception.Message)" }
     try { $n = Restore-ChosenTrailers 'tvshow'; if ($n) { Log "chosen trailer put back on $n TV show(s)" } }
     catch { Log "TV show trailer check failed: $($_.Exception.Message)" }
+
+    # Trailers Kodi's scraper chose that do not play in this country: replaced by one that does.
+    foreach ($kind in 'movie', 'tvshow') {
+        try { if (Get-Command Update-BlockedTrailers -ErrorAction SilentlyContinue) { $n = Update-BlockedTrailers $kind; if ($n) { Log "blocked trailer replaced on $n $kind(s)" } } }
+        catch { Log "blocked trailers check failed ($kind): $($_.Exception.Message)" }
+    }
 
     # The slow query log, if it was still on from the diagnostics (setup 1.5.37 to 1.5.41): back to how it was.
     try { if (Get-Command Update-SlowLog -ErrorAction SilentlyContinue) { Update-SlowLog | Out-Null } }

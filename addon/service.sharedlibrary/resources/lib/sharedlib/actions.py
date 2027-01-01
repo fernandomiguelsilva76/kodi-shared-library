@@ -574,7 +574,7 @@ def _choose_trailer(conn, name, uniqueid, current_path, find_id, find_options, s
     xbmc.executebuiltin('ActivateWindow(busydialognocancel)')
     try:
         tmdb = find_id(key, uniqueid)
-        opts = find_options(key, tmdb, current) if tmdb else []
+        opts = trailers.mark_blocked(find_options(key, tmdb, current)) if tmdb else []
     except Exception as e:
         xbmc.executebuiltin('Dialog.Close(busydialognocancel)')
         kodi.ok('Could not ask TMDB for the trailers: %s' % e)

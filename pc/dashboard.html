@@ -1774,7 +1774,8 @@ async function loadTrailers(kind, id) {
       <div style="min-width:0;flex:1"><div class="strong" style="overflow:hidden;text-overflow:ellipsis">${esc(o.name)}</div>
         <div class="muted" style="font-size:12px">${[o.type, LANGS[o.lang] || o.lang, o.size ? o.size + 'p' : '', o.published].filter(Boolean).map(esc).join(' · ')}</div>
         <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap">${o.official ? '<span class="badge ok">Official</span>' : '<span class="badge">Not official</span>'}
-          ${o.current ? '<span class="badge brand">In use</span>' : `<button class="btn sm primary" data-use="${esc(o.key)}">Use this</button>`}</div></div>
+          ${o.blocked ? `<span class="badge warn">Not available in ${esc(r.country || 'your country')}</span>` : ''}
+          ${o.current ? '<span class="badge brand">In use</span>' : `<button class="btn sm${o.blocked ? '' : ' primary'}" data-use="${esc(o.key)}">Use this</button>`}</div></div>
     </div>`).join('') + '</div>';
 }
 document.addEventListener('click', e => {

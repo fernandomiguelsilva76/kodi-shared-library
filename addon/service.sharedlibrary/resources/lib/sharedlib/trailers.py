@@ -6,6 +6,7 @@ if a library refresh replaces it, and writes it to the title's .nfo).
 The TMDB key is the one saved in the PC dashboard (Settings > TMDB and ratings), published by the PC."""
 import json
 import re
+import threading
 
 try:  # Kodi's Python 3
     from urllib.parse import quote, urlencode
@@ -18,6 +19,7 @@ YT_KEY = re.compile(r'^[A-Za-z0-9_-]{11}$')
 _YT_IN = re.compile(r'(?:video_?id=|youtube\.com/watch\?v=|youtu\.be/|youtube(?:-nocookie)?\.com/embed/)([A-Za-z0-9_-]{11})')
 VIDEO_TYPES = ('Trailer', 'Teaser', 'Clip', 'Featurette')
 MAX_SEASONS = 10     # one request each
+COUNTRY_NAMES = {'PT': 'Portugal'}
 LANG_RANK = {'en': 0, 'pt': 1}
 LANG_NAMES = {'en': 'English', 'pt': 'Portuguese', 'es': 'Spanish', 'fr': 'French', 'de': 'German', 'it': 'Italian'}
 
@@ -49,8 +51,65 @@ def select_options(videos, current_key=None, limit=30):
              'published': str(v.get('published_at') or '')[:10], 'current': v['key'] == current_key} for v in ok[:limit]]
 
 
+# -- videos blocked in this country ----------------------------------------------------------
+# What YouTube's own page uses, without a key. It is not an official API: whatever fails counts as "not known", and a
+# video is only called blocked when YouTube gives its list of countries and this one is not there.
+def _youtube(path, body=None, timeout=5):
+    headers = {'User-Agent': 'Mozilla/5.0', 'Content-Type': 'application/json'}
+    data = json.dumps(body).encode('utf-8') if body is not None else None
+    with urlopen(Request('https://www.youtube.com' + path, data=data, headers=headers), timeout=timeout) as r:
+        return r.read().decode('utf-8', 'replace')
+
+
+def youtube_country():
+    """The country YouTube sees this home in ('PT'), or None."""
+    try:
+        m = re.search(r'"yt\.sw\.adr",null,\[\[\["[^"]*","([A-Z]{2})"', _youtube('/sw.js_data'))
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def video_countries(key):
+    """The countries a video can be played in; [] when YouTube does not say."""
+    try:
+        answer = json.loads(_youtube('/youtubei/v1/player?prettyPrint=false', {
+            'videoId': key, 'context': {'client': {'clientName': 'WEB', 'clientVersion': '2.20261201.00.00', 'hl': 'en'}}}))
+        return list(answer['microformat']['playerMicroformatRenderer']['availableCountries'])
+    except Exception:
+        return []
+
+
+def mark_blocked(options, wait=8):
+    """Sets o['blocked'] to the country's name on the videos that do not play here, and moves them to the end."""
+    country = youtube_country() if options else None
+    if not country:
+        return options
+    found, pending = {}, [o['key'] for o in options]
+
+    def work():
+        while True:
+            try:
+                key = pending.pop()
+            except IndexError:
+                return
+            found[key] = video_countries(key)
+    threads = [threading.Thread(target=work) for _ in range(min(8, len(options)))]
+    for t in threads:
+        t.daemon = True
+        t.start()
+    for t in threads:
+        t.join(wait / float(len(threads)))
+    del pending[:]
+    for o in options:
+        countries = found.get(o['key'])
+        if countries and country not in countries:
+            o['blocked'] = COUNTRY_NAMES.get(country, 'your country')
+    return [o for o in options if not o.get('blocked')] + [o for o in options if o.get('blocked')]
+
+
 def describe(o):
-    parts = [o['type'], LANG_NAMES.get(o['lang'], o['lang']), '%dp' % o['size'] if o['size'] else '', o['published'],
+    parts = ['Not available in %s' % o['blocked'] if o.get('blocked') else '', o['type'], LANG_NAMES.get(o['lang'], o['lang']), '%dp' % o['size'] if o['size'] else '', o['published'],
              'official' if o['official'] else 'not official']
     return '  |  '.join(p for p in parts if p)
 

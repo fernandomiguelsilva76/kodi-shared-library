@@ -153,6 +153,10 @@ the movie's `.nfo` when there is one, and the PC agent puts it back if a library
 TV shows have it too (setup and add-on 1.5.91): one trailer per show. When TMDB has none for the show, the list has the
 ones of its seasons. It is written to `tvshow.nfo` only when that file has the show's data, not when it is the one
 *Fix match* makes. Needs Kodi 21.
+Trailers that do not play in your country (setup and add-on 1.5.93): both lists mark them and put them last. When the one
+Kodi's scraper picked is blocked, the PC agent replaces it with the first of the list that plays, for every TV, also for
+titles already in the library; a trailer you chose is never replaced. It asks YouTube without a key, in a way that is not
+an official API: if that stops working, nothing is marked or replaced.
 
 **Fixing a TV show** (setup and add-on 1.5.84; file by file since 1.5.85; needs the TMDB key): when a show has the wrong name, or episodes are
 missing or have the wrong number, open its details and choose *Fix match*. Pick the right series (it searches TMDB) and

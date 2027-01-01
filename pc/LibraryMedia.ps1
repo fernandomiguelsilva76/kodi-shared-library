@@ -399,6 +399,133 @@ function Get-TmdbTrailers([string]$Kind, [string]$Tmdb, [string]$CurrentKey) {
     return Select-TrailerOptions $videos $CurrentKey
 }
 
+# ---------------------------------------------------------------- trailers blocked in this country
+# What YouTube's own page uses, without a key. It is not an official API: whatever fails counts as "not known", and a
+# video is only called blocked when YouTube gives its list of countries and this one is not there.
+$script:YouTubeCountry = $null
+function Get-YouTubeCountry {
+    if (-not $script:YouTubeCountry) {
+        try {
+            $r = Invoke-WebRequest -Uri 'https://www.youtube.com/sw.js_data' -UseBasicParsing -TimeoutSec 8
+            $text = $(if ($r.Content -is [byte[]]) { [Text.Encoding]::UTF8.GetString($r.Content) } else { "$($r.Content)" })
+            if ($text -match '"yt\.sw\.adr",null,\[\[\["[^"]*","([A-Z]{2})"') { $script:YouTubeCountry = $Matches[1] }
+        } catch { }
+    }
+    return $script:YouTubeCountry
+}
+
+function Get-CountryName([string]$Code) { try { return ([Globalization.RegionInfo]$Code).EnglishName } catch { return 'your country' } }
+
+# The countries each video can be played in (@() when YouTube answers without them). Videos it did not answer for are
+# left out. Asked 8 at a time.
+function Get-YouTubeCountries([string[]]$Keys) {
+    $found = @{}
+    $Keys = @($Keys | Where-Object { $_ -match $script:YtKey } | Select-Object -Unique)
+    if (-not $Keys.Count) { return $found }
+    $client = $null
+    try {
+        Add-Type -AssemblyName System.Net.Http
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        $url = 'https://www.youtube.com/youtubei/v1/player?prettyPrint=false'
+        [Net.ServicePointManager]::FindServicePoint([uri]$url).ConnectionLimit = 8
+        $client = New-Object Net.Http.HttpClient
+        $client.Timeout = [TimeSpan]::FromSeconds(10)
+        $client.DefaultRequestHeaders.Add('User-Agent', 'Mozilla/5.0')
+        $asked = @(foreach ($key in $Keys) {
+            $body = @{ videoId = $key; context = @{ client = @{ clientName = 'WEB'; clientVersion = '2.20261201.00.00'; hl = 'en' } } } | ConvertTo-Json -Depth 5 -Compress
+            @{ key = $key; task = $client.PostAsync($url, (New-Object Net.Http.StringContent($body, [Text.Encoding]::UTF8, 'application/json'))) }
+        })
+        foreach ($a in $asked) {
+            try {
+                $answer = $a.task.GetAwaiter().GetResult()
+                if (-not $answer.IsSuccessStatusCode) { continue }
+                $data = $answer.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json
+                if (-not $data.playabilityStatus) { continue }
+                $found[$a.key] = @($data.microformat.playerMicroformatRenderer.availableCountries | Where-Object { $_ })
+            } catch { }
+        }
+    } catch { }
+    finally { if ($client) { $client.Dispose() } }
+    return $found
+}
+
+# Marks the videos that do not play in this country and moves them to the end.
+function Set-BlockedOptions($Options) {
+    $Options = @($Options | Where-Object { $_ })
+    $country = $(if ($Options.Count) { Get-YouTubeCountry })
+    $known = $(if ($country) { Get-YouTubeCountries @($Options | ForEach-Object { $_.key }) } else { @{} })
+    foreach ($o in $Options) {
+        $c = @($known[$o.key] | Where-Object { $_ })
+        $o | Add-Member -NotePropertyName blocked -NotePropertyValue ([bool]($c.Count -and $c -notcontains $country)) -Force
+    }
+    return @(@($Options | Where-Object { -not $_.blocked }) + @($Options | Where-Object { $_.blocked }))
+}
+
+# PC agent: Kodi's scraper takes the first trailer TMDB has, even one that does not play in this country. Each of
+# those is replaced by the first of the list that does, for every TV. A trailer the user chose is never replaced.
+# What YouTube said is kept in a file for a week (a day when there was nothing to replace it with).
+$script:AutoTrailerBy = 'PC agent (automatic)'
+$script:TrailerCheckFile = Join-Path $script:KslRoot 'youtube-countries.json'
+function Read-TrailerChecks([string]$Country) {
+    $checks = @{}
+    try {
+        $saved = Get-Content -LiteralPath $script:TrailerCheckFile -Raw -ErrorAction Stop | ConvertFrom-Json
+        $oldest = (Get-Date).AddDays(-7).ToString('yyyy-MM-dd')
+        if ($saved.country -eq $Country) {
+            foreach ($p in $saved.videos.PSObject.Properties) {
+                if ("$($p.Value.at)" -gt $oldest) { $checks[$p.Name] = @{ blocked = [bool]$p.Value.blocked; at = "$($p.Value.at)"; tried = "$($p.Value.tried)" } }
+            }
+        }
+    } catch { }
+    return $checks
+}
+function Save-TrailerChecks([string]$Country, [hashtable]$Checks) {
+    [IO.File]::WriteAllText($script:TrailerCheckFile, (@{ country = $Country; videos = $Checks } | ConvertTo-Json -Depth 4 -Compress))
+}
+function Test-UserTrailer([string]$Kind, [string]$Tmdb) {
+    $by = @(foreach ($r in (Q "SELECT chosen_by FROM kodi_shared.$($script:TrailerKinds[$Kind].choices) WHERE tmdb_id = '$Tmdb'")) { "$($r[0])" })
+    return [bool]($by.Count -and $by[0] -ne $script:AutoTrailerBy)
+}
+function Update-BlockedTrailers([string]$Kind, [int]$MaxChecks = 60, [int]$MaxReplaced = 10) {
+    $k = $script:TrailerKinds[$Kind]
+    $db = Get-VideoDb
+    if (-not $db -or $k.schemas -notcontains $db.ToLower() -or -not (Get-DashConfig).tmdb.key -or -not (Test-TrailerTable $k.choices)) { return 0 }
+    $titles = @(Rows "SELECT $($k.id), $($k.col) FROM $db.$($k.table) WHERE $($k.col) LIKE '%youtube%'" @('id', 'trailer') |
+        ForEach-Object { [pscustomobject]@{ id = [int]$_.id; key = (Get-YouTubeKey $_.trailer) } } | Where-Object { $_.key })
+    if (-not $titles.Count) { return 0 }
+    $country = Get-YouTubeCountry
+    if (-not $country) { return 0 }
+    $today = Get-Date -Format 'yyyy-MM-dd'
+    $checks = Read-TrailerChecks $country
+    $new = @($titles | Where-Object { -not $checks.ContainsKey($_.key) } | ForEach-Object { $_.key } | Select-Object -Unique -First $MaxChecks)
+    $known = Get-YouTubeCountries $new
+    foreach ($key in $known.Keys) {
+        $c = @($known[$key])
+        $checks[$key] = @{ blocked = [bool]($c.Count -and $c -notcontains $country); at = $today; tried = '' }
+    }
+    $done = 0; $looked = 0
+    try {
+        foreach ($t in $titles) {
+            $check = $checks[$t.key]
+            if (-not $check -or -not $check.blocked -or $check.tried -eq $today) { continue }
+            if ($looked -ge $MaxReplaced) { break }
+            $looked++
+            $check.tried = $today
+            $tmdb = Get-TitleTmdbId $db $Kind $t.id
+            if (-not $tmdb -or (Test-UserTrailer $Kind $tmdb)) { continue }
+            $options = @(Get-TmdbTrailers $Kind $tmdb '' | Where-Object { $_.key -ne $t.key })
+            $plays = Get-YouTubeCountries @($options | ForEach-Object { $_.key })
+            $pick = @($options | Where-Object { @($plays[$_.key]) -contains $country }) | Select-Object -First 1
+            # Asked again: someone may have chosen one meanwhile.
+            if (-not $pick -or (Test-UserTrailer $Kind $tmdb)) { continue }
+            Set-TitleTrailer $Kind $t.id $pick.key $script:AutoTrailerBy | Out-Null
+            $check.tried = ''     # a library refresh may bring the blocked one back
+            $done++
+        }
+    } finally { Save-TrailerChecks $country $checks }
+    return $done
+}
+
 function Get-TrailerOptions([string]$Kind, [int]$Id) {
     $k = $script:TrailerKinds[$Kind]
     if (-not $k) { throw 'Unknown kind' }
@@ -413,7 +540,8 @@ function Get-TrailerOptions([string]$Kind, [int]$Id) {
     }
     $tmdb = Get-TitleTmdbId $db $Kind $Id
     if (-not $tmdb) { return [ordered]@{ ready = $false; current = $current; options = @(); message = "This $($k.name) has no TMDB or IMDb id in the library." } }
-    return [ordered]@{ ready = $true; current = $current; options = @(Get-TmdbTrailers $Kind $tmdb $current); message = '' }
+    return [ordered]@{ ready = $true; current = $current; options = @(Set-BlockedOptions (Get-TmdbTrailers $Kind $tmdb $current))
+                       country = (Get-CountryName $script:YouTubeCountry); message = '' }
 }
 
 # Writes the trailer into one .nfo, so a Kodi "refresh" from it keeps the trailer. Only well-formed files with the
@@ -444,7 +572,7 @@ function Set-ShowNfoTrailer([string]$Dir, [string]$TrailerPath) {
     return [int](Set-NfoFileTrailer (Join-Path $Dir 'tvshow.nfo') 'tvshow' $TrailerPath)
 }
 
-function Set-TitleTrailer([string]$Kind, [int]$Id, [string]$Key) {
+function Set-TitleTrailer([string]$Kind, [int]$Id, [string]$Key, [string]$By = 'PC dashboard') {
     $k = $script:TrailerKinds[$Kind]
     if (-not $k) { throw 'Unknown kind' }
     if ($Id -le 0) { throw "Unknown $($k.name)" }
@@ -463,11 +591,12 @@ function Set-TitleTrailer([string]$Kind, [int]$Id, [string]$Key) {
     # put it back if a Kodi refresh replaces it.
     $tmdb = $null
     try { $tmdb = Get-TitleTmdbId $db $Kind $Id } catch { }
-    if ($tmdb) { Save-TrailerChoice $Kind $tmdb $Key 'PC dashboard' }
+    if ($tmdb) { Save-TrailerChoice $Kind $tmdb $Key $By }
     $local = ConvertTo-LocalPath ($m.path + $m.file) @(Get-Shares)
     $nfo = $(if ($Kind -eq 'tvshow') { Set-ShowNfoTrailer $local $path } else { Set-NfoTrailer $local $path })
     $name = "$($m.title)$(if ($m.year) { " ($($m.year))" })"
-    Add-Activity $bin $cnf 'trailer' "Trailer chosen: $name" 'PC dashboard'
+    if ($By -eq $script:AutoTrailerBy) { Add-Activity $bin $cnf 'trailer' "Trailer replaced: $name" "the other one is not available in $(Get-CountryName $script:YouTubeCountry)" }
+    else { Add-Activity $bin $cnf 'trailer' "Trailer chosen: $name" $By }
     return "Trailer saved for $name. Every TV uses it now" + $(if ($nfo) { ' (also written to its .nfo).' } else { '.' })
 }
 
@@ -543,7 +672,9 @@ function Get-DemoTrailers {
     $v = @(@('m08TxIsFTRI', 'Official Trailer', 'Trailer', 'en', $true, 2160, '2025-06-24'), @('KzZf7EJ3W9s', 'Trailer oficial (legendado)', 'Trailer', 'pt', $true, 1080, '2025-06-25'),
            @('mHC6FzMhBeI', 'Official Teaser', 'Teaser', 'en', $true, 1080, '2025-02-10'), @('x1yfGmXWvS8', 'Fan made trailer', 'Trailer', 'en', $false, 1080, '2025-01-02')) |
          ForEach-Object { [pscustomobject]@{ site = 'YouTube'; key = $_[0]; name = $_[1]; type = $_[2]; iso_639_1 = $_[3]; official = $_[4]; size = $_[5]; published_at = $_[6] } }
-    return [ordered]@{ ready = $true; current = 'mHC6FzMhBeI'; options = @(Select-TrailerOptions $v 'mHC6FzMhBeI'); message = '' }
+    $options = @(Select-TrailerOptions $v 'mHC6FzMhBeI')
+    foreach ($o in $options) { $o | Add-Member -NotePropertyName blocked -NotePropertyValue ($o.key -eq 'x1yfGmXWvS8') }
+    return [ordered]@{ ready = $true; current = 'mHC6FzMhBeI'; options = $options; country = 'Portugal'; message = '' }
 }
 
 # ---------------------------------------------------------------- history repair

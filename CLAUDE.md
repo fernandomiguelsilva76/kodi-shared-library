@@ -139,7 +139,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
   `git tag -a vX.Y.Z -m "..."`, com as notas na mensagem (uma alteração por linha, em inglês). A versão do setup vem
   da tag e o CI publica a release já com essas notas, que o aviso de versão nova do dashboard mostra. Não publicar
   sem notas e editá-las depois: um dashboard que veja a release nesse intervalo mostra-a sem notas.
-  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.92 (add-on 1.5.92, setup 1.5.91).
+  - A próxima versão do add-on tem de ser maior do que a última tag. A última é a v1.5.93 (add-on e setup 1.5.93).
 - **Commits:** autor `fernandomiguelsilva76` com o email noreply do GitHub.
 - **Tags remotas:** apagar tags remotas é bloqueado. Se uma release falhar, publicar uma versão nova.
 
@@ -281,7 +281,17 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tests\Test-Dashboard.ps1
     - Sem cópia nenhuma (primeira vez), não se carrega em segundo plano: os filmes ficariam sem nota do IMDb.
     - Pára quando começa um vídeo. Um filme que ainda não esteja na cópia fica com a nota do TMDB até ao refresh do PC.
 
+22. **Trailers bloqueados no país** (`Update-BlockedTrailers` no agente, `mark_blocked` na TV, 1.5.93). O trailer automático é
+    o primeiro do TMDB, escolhido pelo scraper do Kodi, que não vê o país. O agente troca-o pelo primeiro da lista que funcione.
+    - Nunca troca um escolhido pelo utilizador: as trocas automáticas têm `chosen_by = 'PC agent (automatic)'`.
+    - O país e a lista de países de cada vídeo vêm de pedidos ao YouTube sem chave e não oficiais. Sem resposta, ou sem lista,
+      o vídeo conta como "não se sabe" e nada muda. O `playabilityStatus` dessa resposta não serve (diz UNPLAYABLE em vídeos bons).
+    - O que o YouTube respondeu fica 7 dias em `youtube-countries.json`, na pasta só de administradores.
+
 ## Pendentes
+
+- **Trailers bloqueados (1.5.93):** por confirmar com o MariaDB real e numa TV. Primeiro caso: "The Cycle (2026)". A consulta ao
+  YouTube foi testada a sério no PC.
 
 - **Trailers das séries (1.5.91):** por confirmar com o MariaDB, o TMDB e o Kodi reais (só testado com respostas
   simuladas e na demo): menu de contexto, "Watch trailer" logo a seguir a escolher, e a reposição depois de um refresh.

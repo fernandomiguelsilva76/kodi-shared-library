@@ -529,6 +529,7 @@ class ShowTrailerTests(unittest.TestCase):
                 (kodi, 'kodi_version', lambda: ('21.2', 21)), (kodi, 'device_name', lambda: 'SALA'),
                 (actions, '_with_conn', lambda fn: fn(self.conn)), (actions, '_guarded', lambda fn: fn()),
                 (actions, '_item', lambda *a: a),
+                (trailers, 'youtube_country', lambda: None),
                 (trailers, 'show_options_for', lambda key, tmdb, cur: trailers.select_options([self._video('m08TxIsFTRI')], cur)),
                 (xbmc, 'executebuiltin', self.built.append), (xbmc, 'sleep', lambda ms: None), (xbmc, 'Player', Player),
                 (xbmc, 'getInfoLabel', lambda label: ''), (gui, 'Dialog', Dialog)):
@@ -592,6 +593,41 @@ class ShowTrailerTests(unittest.TestCase):
             self.actions.context_trailer()
         self.assertEqual(called, [('movie', 5), ('tvshow', 5)])
         self.assertNotIn('Container.Refresh', self.built)
+
+
+class BlockedTrailerTests(unittest.TestCase):
+    """Videos YouTube does not play in this country."""
+    PLAYER = '{"playabilityStatus":{"status":"UNPLAYABLE"},"microformat":{"playerMicroformatRenderer":{"availableCountries":%s}}}'
+
+    def setUp(self):
+        from sharedlib import trailers
+        self.t = trailers
+        self.addCleanup(setattr, trailers, '_youtube', trailers._youtube)
+        self.country = ')]}\'\n[["yt.sw.adr",null,[[["pt-PT","PT",null,"x"]]]]]'
+        self.videos = {'aaaaaaaaaaa': '["US","CA"]', 'bbbbbbbbbbb': '["PT","US"]', 'ccccccccccc': '[]'}
+        trailers._youtube = self._youtube
+
+    def _youtube(self, path, body=None, timeout=5):
+        if body is None:
+            return self.country
+        if body['videoId'] not in self.videos:
+            raise IOError('no answer')
+        return self.PLAYER % self.videos[body['videoId']]
+
+    def _options(self):
+        return [{'key': k * 11, 'type': 'Trailer', 'lang': 'en', 'size': 0, 'published': '', 'official': True} for k in 'abcd']
+
+    def test_blocked_go_last_and_say_so(self):
+        opts = self.t.mark_blocked(self._options())
+        self.assertEqual([o['key'][0] for o in opts], ['b', 'c', 'd', 'a'])
+        self.assertEqual([bool(o.get('blocked')) for o in opts], [False, False, False, True])   # no list, no answer: not known
+        self.assertTrue(self.t.describe(opts[3]).startswith('Not available in Portugal  |  Trailer'))
+        self.assertTrue(self.t.describe(opts[0]).startswith('Trailer'))
+
+    def test_nothing_is_marked_without_the_country(self):
+        self.country = 'something else'
+        self.assertEqual([o['key'][0] for o in self.t.mark_blocked(self._options())], ['a', 'b', 'c', 'd'])
+        self.assertEqual(self.t.mark_blocked([]), [])
 
 
 class ShowTrailerTmdbTests(unittest.TestCase):

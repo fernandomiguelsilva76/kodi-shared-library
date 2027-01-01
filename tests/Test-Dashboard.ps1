@@ -281,6 +281,7 @@ if ((Restore-ChosenTrailers 'tvshow') -ne 0) { Write-Host 'FAIL Restore-ChosenTr
     $script:tr = @{ sql = @(); db = 'myvideos131'; trailer = ''; own = $false; asked = @() }
     function Get-DashConfig { [pscustomobject]@{ shares = @("$tmp\MEDIA"); tmdb = [pscustomobject]@{ key = ('a' * 32) } } }
     function Add-Activity { }
+    function Get-YouTubeCountry { $null }
     function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
         $script:tr.sql += $Sql
         if ($Sql -match '^SHOW DATABASES') { return ,@(,@($script:tr.db)) }
@@ -326,6 +327,63 @@ if ((Restore-ChosenTrailers 'tvshow') -ne 0) { Write-Host 'FAIL Restore-ChosenTr
     $script:tr.db = 'myvideos140'; $script:tr.sql = @()
     try { Set-TitleTrailer 'tvshow' 7 'm08TxIsFTRI' | Out-Null; Write-Host 'FAIL Set-TitleTrailer on an unknown library'; $script:fail++ } catch { }
     if ((Restore-ChosenTrailers 'tvshow') -ne 0 -or ($script:tr.sql -match '^(UPDATE|INSERT)')) { Write-Host 'FAIL trailers written to an unknown library'; $script:fail++ }
+}
+# Trailers that do not play in this country: the scraper's are replaced, the user's are not.
+& {
+    $script:TrailerCheckFile = Join-Path $tmp 'youtube-countries.json'
+    $script:bl = @{ sql = @(); acts = @(); by = ''; choice = ''; trailer = 'aaaaaaaaaaa'; country = 'PT'; asked = @(); videos = @('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ccccccccccc') }
+    $plays = @{ aaaaaaaaaaa = @('US', 'CA'); bbbbbbbbbbb = @('US'); ccccccccccc = @('PT', 'US'); ddddddddddd = @() }
+    function Get-DashConfig { [pscustomobject]@{ shares = @("$tmp\MEDIA"); tmdb = [pscustomobject]@{ key = ('a' * 32) } } }
+    function Add-Activity([string]$B, [string]$C, [string]$Kind, [string]$Item, [string]$Detail) { $script:bl.acts += "$Item | $Detail" }
+    function Get-YouTubeCountry { $script:YouTubeCountry = $script:bl.country; return $script:bl.country }
+    function Get-YouTubeCountries([string[]]$Keys) { $f = @{}; foreach ($x in $Keys) { $script:bl.asked += $x; if ($plays.ContainsKey($x)) { $f[$x] = $plays[$x] } }; return $f }
+    function Invoke-Tmdb([string]$Path) {
+        return [pscustomobject]@{ results = @($script:bl.videos | ForEach-Object { [pscustomobject]@{ site = 'YouTube'; key = $_; type = 'Trailer'; iso_639_1 = 'en'; official = $true; size = 1080; published_at = '2025-01-01'; name = $_ } }) }
+    }
+    function Invoke-MariaQuery([string]$BinDir, [string]$Cnf, [string]$Sql) {
+        $script:bl.sql += $Sql
+        if ($Sql -match '^SHOW DATABASES') { return ,@(,@('myvideos131')) }
+        if ($Sql -match '^SHOW TABLES') { return ,@(,@('x')) }
+        if ($Sql -match '^SELECT chosen_by') { if ($script:bl.by) { return ,@(,@($script:bl.by)) }; return ,@() }
+        if ($Sql -match '^SELECT (idMovie|idShow), (c19|c16) FROM') { return ,@(,@('5', "plugin://plugin.video.youtube/play/?video_id=$($script:bl.trailer)")) }
+        if ($Sql -match '^SELECT type, value FROM') { return ,@(,@('tmdb', '77')) }
+        if ($Sql -match '^SELECT c00, ') { return ,@(,@('One', '2020', "plugin://plugin.video.youtube/play/?video_id=$($script:bl.trailer)", 'nfs://pc/x/MEDIA/MOVIES/None/', 'None.mkv')) }
+        return ,@()
+    }
+    function Reset-Blocked { $script:bl.sql = @(); $script:bl.acts = @(); $script:bl.asked = @(); Remove-Item -LiteralPath $script:TrailerCheckFile -ErrorAction SilentlyContinue }
+    function Get-Writes { return (@($script:bl.sql | Where-Object { $_ -match '^(UPDATE|INSERT|DELETE)' }) -join "`n") }
+    foreach ($case in @(@('movie', 'movie SET c19', 'trailer_choice'), @('tvshow', 'tvshow SET c16', 'show_trailer_choice'))) {
+        Reset-Blocked
+        $n = Update-BlockedTrailers $case[0]; $w = Get-Writes
+        if ($n -ne 1 -or $w -notmatch "$($case[1]) = '[^']*ccccccccccc' WHERE" -or $w -notmatch "kodi_shared\.$($case[2]) .*'77', 'ccccccccccc', 'PC agent \(automatic\)'") { Write-Host "FAIL blocked $($case[0]) trailer not replaced ($n): $w"; $script:fail++ }
+        if ("$($script:bl.acts)" -ne 'Trailer replaced: One (2020) | the other one is not available in Portugal') { Write-Host "FAIL history of the replaced trailer: $($script:bl.acts)"; $script:fail++ }
+    }
+    # One replaced by the agent before may be replaced again; the user's never.
+    Reset-Blocked; $script:bl.by = 'PC agent (automatic)'
+    if ((Update-BlockedTrailers 'movie') -ne 1) { Write-Host 'FAIL an automatic trailer that got blocked was kept'; $script:fail++ }
+    foreach ($by in 'KODI SALA', 'PC dashboard') {
+        Reset-Blocked; $script:bl.by = $by
+        if ((Update-BlockedTrailers 'movie') -ne 0 -or (Get-Writes)) { Write-Host "FAIL the trailer chosen by $by was replaced"; $script:fail++ }
+    }
+    $script:bl.by = ''
+    # Nothing that plays here: kept, and not looked for again the same day.
+    Reset-Blocked; $script:bl.videos = @('aaaaaaaaaaa', 'bbbbbbbbbbb', 'ddddddddddd')
+    if ((Update-BlockedTrailers 'movie') -ne 0 -or (Get-Writes)) { Write-Host 'FAIL replaced by a trailer not known to play'; $script:fail++ }
+    $script:bl.asked = @()
+    if ((Update-BlockedTrailers 'movie') -ne 0 -or $script:bl.asked.Count) { Write-Host "FAIL asked YouTube again the same day: $($script:bl.asked)"; $script:fail++ }
+    # Plays here, not known, no answer from YouTube, or no country: nothing changes.
+    $script:bl.videos = @('ccccccccccc')
+    foreach ($t in 'ccccccccccc', 'ddddddddddd', 'eeeeeeeeeee') {
+        Reset-Blocked; $script:bl.trailer = $t
+        if ((Update-BlockedTrailers 'movie') -ne 0 -or (Get-Writes)) { Write-Host "FAIL trailer $t was replaced"; $script:fail++ }
+    }
+    Reset-Blocked; $script:bl.trailer = 'aaaaaaaaaaa'; $script:bl.country = $null
+    if ((Update-BlockedTrailers 'movie') -ne 0 -or (Get-Writes)) { Write-Host 'FAIL replaced without knowing the country'; $script:fail++ }
+    # The list: blocked ones last, marked; one video is still a list.
+    $script:bl.country = 'PT'
+    $list = @(Set-BlockedOptions @('aaaaaaaaaaa', 'ddddddddddd', 'ccccccccccc' | ForEach-Object { [pscustomobject]@{ key = $_ } }))
+    if (($list | ForEach-Object { "$($_.key[0])$([int]$_.blocked)" }) -join ',' -ne 'd0,c0,a1') { Write-Host "FAIL blocked trailers in the list: $($list | ConvertTo-Json -Compress)"; $script:fail++ }
+    if (@(Set-BlockedOptions @()).Count -ne 0) { Write-Host 'FAIL empty trailer list'; $script:fail++ }
 }
 Write-Host 'checked trailers'
 # ---------------------------------------------------------------- fix match (TV shows)
